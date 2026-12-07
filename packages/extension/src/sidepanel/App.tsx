@@ -1823,6 +1823,12 @@ export function App() {
   // 是用户动作、频率极低）。回合结束、面板关闭（pagehide / visibilitychange 的 flush）
   // 这两个节点也照写。
   const persistTimer = useRef<number>(0);
+  const checkpointRef = useRef<() => void>(() => undefined);
+  const checkpointVersions = useRef(new Map<string, string>());
+  useEffect(() => {
+    const timer = window.setInterval(() => checkpointRef.current(), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
   /** 最近一次写出去的 payload 指纹：没变过就不再写一遍。 */
   const persistDigest = useRef("");
   /** 最近一次写出去的设置指纹：正文在流式、但设置变了时不跟着一起憋着。 */
@@ -1908,6 +1914,16 @@ export function App() {
       persistSettingsDigest.current = settingsDigest;
       // 归档流程用它和 Host 的 ui.state.saved 回执配对（见 archiveOldSessions）。
       return hostMirrorReady ? payload.savedAt : undefined;
+    };
+    checkpointRef.current = () => {
+      if (!anyTurnRunning || !hostMirrorReady) return;
+      const changed = sessions.filter(session => runningIdsRef.current.has(session.id) && checkpointVersions.current.get(session.id) !== session.updatedAt);
+      if (!changed.length) return;
+      const payload = toPersistedState({ locale, theme, selectedId, selectedModelId, selectedModelByProvider, agentMode, agentModeByProvider, agentOptionByProvider, selectedProviderId, onboardingCompleted, sessionsOpen, sessionDrawerWidth: drawerWidth, sessions, queues });
+      void saveState(payload).then(() => {
+        sendRef.current({ type: "ui.state.set", state: { checkpoint: true, savedAt: payload.savedAt, sessions: payload.sessions.filter(session => changed.some(item => item.id === session.id)) } });
+      });
+      for (const session of changed) checkpointVersions.current.set(session.id, session.updatedAt);
     };
     persistFlush.current = write;
     if (digest === persistDigest.current) return;

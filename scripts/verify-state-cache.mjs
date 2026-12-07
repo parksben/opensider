@@ -54,7 +54,10 @@ try {
   await composer.fill('Run a streaming turn');
   await panel.keyboard.press('Enter');
   await panel.locator('.cs-composer.is-running').waitFor({ timeout: 30000 });
-  await panel.waitForTimeout(1500);
+  await panel.waitForTimeout(6500);
+  const checkpoint = JSON.parse(readFileSync(join(sandbox.home, '.opensider/sessions/active.json'), 'utf8'));
+  assert.ok(checkpoint.messages.some(message => message.role === 'assistant' && message.content.some(part => part.type === 'text' && part.text.includes('T1.'))), 'running transcript must reach disk before turn end');
+  console.log('ok running transcript checkpoint reaches Host disk before turn ends');
   const started = Date.now();
   await composer.fill('Typing while the agent streams');
   assert.equal(await composer.innerText(), 'Typing while the agent streams');

@@ -333,3 +333,47 @@ func TestArchiveSessionsRefusesRunningSessions(t *testing.T) {
 		t.Fatalf("archived = %v", archived)
 	}
 }
+
+func TestCheckpointPreservesOtherSessions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	initial := map[string]any{"version": 1, "sessions": []any{map[string]any{"id": "a", "messages": []any{map[string]any{"id": "old"}}}, map[string]any{"id": "b", "messages": []any{map[string]any{"id": "keep"}}}}}
+	if err := Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	patch := map[string]any{"checkpoint": true, "savedAt": "now", "sessions": []any{map[string]any{"id": "a", "messages": []any{map[string]any{"id": "new"}}}}}
+	if err := Save(patch); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := LoadMap()
+	if !ok {
+		t.Fatal("missing state")
+	}
+	items := sessionList(got["sessions"])
+	if len(items) != 2 {
+		t.Fatal("checkpoint removed another session")
+	}
+	if items[0]["messages"].([]any)[0].(map[string]any)["id"] != "new" {
+		t.Fatal("checkpoint not restored")
+	}
+}
+
+func TestRecoverySurvivesStalePanelSave(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	state := map[string]any{"version": 1, "sessions": []any{map[string]any{"id": "old", "messages": []any{map[string]any{"id": "m"}}}}}
+	if err := Save(state); err != nil {
+		t.Fatal(err)
+	}
+	recovery := map[string]any{"savedAt": "2099-01-01T00:00:00Z", "sessions": []any{map[string]any{"id": "recovered", "recoveryPending": true, "messages": []any{map[string]any{"id": "restored"}}}}}
+	raw, _ := json.Marshal(recovery)
+	if err := os.WriteFile(filepath.Join(home, ".opensider", "recovered-sessions.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(state); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := LoadMap()
+	if !ok || len(sessionList(got["sessions"])) != 2 {
+		t.Fatal("stale panel wiped recovery")
+	}
+}

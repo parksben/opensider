@@ -54,6 +54,18 @@ func loadSplit(path string) (map[string]any, map[string]string, error) {
 	}
 	hashes := indexHashes(state)
 	hydrate(path, state)
+	if recovery, ok := readMap(filepath.Join(filepath.Dir(path), "recovered-sessions.json")); ok {
+		seen := map[string]bool{}
+		for _, session := range sessionList(state["sessions"]) {
+			seen[str(session["id"])] = true
+		}
+		for _, session := range sessionList(recovery["sessions"]) {
+			if !seen[str(session["id"])] {
+				state["sessions"] = append(state["sessions"].([]any), session)
+				state["savedAt"] = recovery["savedAt"]
+			}
+		}
+	}
 	return state, hashes, nil
 }
 

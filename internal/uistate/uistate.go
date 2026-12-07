@@ -88,6 +88,42 @@ func Save(state map[string]any) error {
 	if !HasHistory(state) && HasHistory(existing) {
 		return nil
 	}
+	if checkpoint, _ := state["checkpoint"].(bool); checkpoint {
+		if existing == nil {
+			existing = map[string]any{"version": 1}
+		}
+		items := sessionList(existing["sessions"])
+		for _, incoming := range sessionList(state["sessions"]) {
+			found := false
+			for i, item := range items {
+				if str(item["id"]) == str(incoming["id"]) {
+					items[i] = incoming
+					found = true
+					break
+				}
+			}
+			if !found {
+				items = append(items, incoming)
+			}
+		}
+		merged := make([]any, len(items))
+		for i, item := range items {
+			merged[i] = item
+		}
+		existing["sessions"] = merged
+		existing["savedAt"] = state["savedAt"]
+		return writeSplit(path, existing, hashes)
+	}
+	// Recovery imports must survive a save from a panel that predates the import.
+	incomingIDs := map[string]bool{}
+	for _, item := range sessionList(state["sessions"]) {
+		incomingIDs[str(item["id"])] = true
+	}
+	for _, item := range sessionList(existing["sessions"]) {
+		if pending, _ := item["recoveryPending"].(bool); pending && !incomingIDs[str(item["id"])] {
+			state["sessions"] = append(state["sessions"].([]any), item)
+		}
+	}
 	return writeSplit(path, state, hashes)
 }
 

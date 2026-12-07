@@ -1,4 +1,5 @@
 import type { ExtToHost, HostToExt } from "@shared";
+import { splitStateText } from "../state-transfer";
 
 type Listener = (msg: HostToExt) => void;
 
@@ -184,6 +185,16 @@ export function connectSidebar(onMessage: Listener, name = "sidebar"): {
       if (!shared.port && shared.attaching && portName === "preview") {
         shared.pending.push(msg);
         return;
+      }
+      if (msg.type === "ui.state.set" && "state" in msg && shared.port) {
+        const parts = splitStateText(JSON.stringify(msg.state));
+        if (parts.length > 1) {
+          for (let index = 0; index < parts.length; index++) {
+            const sent = postTo(shared.port, { type: "ui.state.set", index, total: parts.length, data: parts[index] });
+            if (!sent.ok) { void attach(); break; }
+          }
+          return;
+        }
       }
       const first = postTo(shared.port, msg);
       if (first.ok) return;
