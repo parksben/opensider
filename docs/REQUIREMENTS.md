@@ -86,6 +86,11 @@ First read https://raw.githubusercontent.com/parksben/opensider/main/skills/open
 
 - 超过扩展单消息上限的历史镜像必须在 Native、SW 与 sidebar 全链路分片；不能因历史过大移除侧栏订阅或阻塞连接。
 
+### 恢复消息完整性
+
+- 已有结构化多轮消息的恢复记录不得被首条 fork 上下文替代；恢复必须保持所有用户轮次和工具步骤。
+- 修复后的恢复数据须能够替换旧版截短的恢复缓存，不能覆盖恢复后新增的用户消息。
+
 ### 长任务历史保护
 
 - 恢复会话即使整份 Host 镜像被拒绝，也必须按 id 合并进列表；不能覆盖已有消息、当前 Agent 设置或当前选择。

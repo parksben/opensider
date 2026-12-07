@@ -18,6 +18,10 @@
 
 恢复后镜像约 71MB，SW 将 Native 分片重组后单条广播，超过扩展端口上限并移除 sidebar 订阅。SW 对 ui.state 广播与回放均分片，侧栏 bridge 重组后再交给 React，保留订阅和连接事件。验证必须超过 64MiB，而非只测试小型恢复记录。
 
+## Fork 历史修复边界
+
+`repairCollapsedMessages` 旧分支从首条 fork prompt 拆历史后只保留 rest 最后一条 assistant，导致恢复记录 50/12 条用户输入被裁掉。存在多条结构化 user 消息时仅剥离环境包装，不执行旧单 prompt 迁移；恢复 session 显式跳过折叠修复。完整恢复件使用独立 id 重新导入，保留旧恢复会话以免覆盖用户在其上新增的内容；置顶完整恢复件，旧件解除置顶。
+
 ## 总览
 
 ```

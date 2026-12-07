@@ -245,7 +245,7 @@ export function repairCollapsedMessages(messages: ChatMessage[]): ChatMessage[] 
   if (messages.length === 0) return messages;
   const firstUser = messages.find((message) => message.role === "user");
   const raw = firstUser ? textOf(firstUser.content) : "";
-  if (firstUser && looksCollapsed(raw)) {
+  if (firstUser && messages.filter(message => message.role === "user").length === 1 && looksCollapsed(raw)) {
     const split = trySplitForkTranscript(raw);
     if (split) {
       const rest = messages.filter((message) => message.id !== firstUser.id);
@@ -273,7 +273,7 @@ export function repairCollapsedMessages(messages: ChatMessage[]): ChatMessage[] 
 }
 
 export function hydrateSession(session: PersistedState["sessions"][number]): Session {
-  const messages = repairCollapsedMessages(
+  const messages = (session.recoveryPending ? (messages: ChatMessage[]) => messages : repairCollapsedMessages)(
     session.messages.map((message) => {
       const next = {
         ...message,
