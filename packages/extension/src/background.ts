@@ -303,7 +303,7 @@ function replay(port: chrome.runtime.Port): void {
     if (lastPage) port.postMessage(lastPage);
     if (lastModels) port.postMessage(lastModels);
     if (lastRelease) port.postMessage(lastRelease);
-    if (lastUiState) port.postMessage(lastUiState);
+    if (lastUiState) postSidebar(port, lastUiState);
     if (lastControl) port.postMessage(lastControl);
     if (lastTakeover) {
       if (Date.now() - lastTakeoverAt <= HANDOFF_CARD_TTL_MS) port.postMessage(lastTakeover);
@@ -322,11 +322,22 @@ function replay(port: chrome.runtime.Port): void {
   }
 }
 
+function postSidebar(port: chrome.runtime.Port, msg: HostToExt): void {
+  if (msg.type === "ui.state" && "state" in msg) {
+    const parts = splitStateText(JSON.stringify(msg.state));
+    if (parts.length > 1) {
+      parts.forEach((data, index) => port.postMessage({ type: "ui.state", index, total: parts.length, data }));
+      return;
+    }
+  }
+  port.postMessage(msg);
+}
+
 function broadcast(msg: HostToExt): void {
   remember(msg);
   for (const port of sidebars) {
     try {
-      port.postMessage(msg);
+      postSidebar(port, msg);
     } catch {
       sidebars.delete(port);
     }

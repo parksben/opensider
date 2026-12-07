@@ -340,6 +340,24 @@ func (h *Host) sendHello() {
 	if providerID != "" {
 		msg["providerId"] = providerID
 	}
+	if state, ok := uistate.LoadMap(); ok {
+		var recoveries []any
+		if sessions, ok := state["sessions"].([]any); ok {
+			for _, raw := range sessions {
+				if session, ok := raw.(map[string]any); ok && session["recoveryPending"] == true {
+					meta := map[string]any{}
+					for _, key := range []string{"id", "title", "titleManual", "createdAt", "updatedAt", "pinnedAt", "recoveryPending", "acpSessionId", "acpByProvider"} {
+						meta[key] = session[key]
+					}
+					meta["messages"] = []any{}
+					meta["todos"] = []any{}
+					meta["archivedAt"] = session["updatedAt"]
+					recoveries = append(recoveries, meta)
+				}
+			}
+		}
+		msg["recoveries"] = recoveries
+	}
 	h.send(msg)
 	h.sendUIState()
 }
@@ -401,6 +419,19 @@ func (h *Host) sendUIState() {
 	if !ok {
 		h.send(map[string]any{"type": "ui.state", "state": nil})
 		return
+	}
+	var recovered []any
+	if sessions, ok := state["sessions"].([]any); ok {
+		for _, raw := range sessions {
+			if session, ok := raw.(map[string]any); ok && session["recoveryPending"] == true {
+				recovered = append(recovered, session)
+			}
+		}
+	}
+	if len(recovered) > 0 {
+		for _, message := range uiStateMessages(map[string]any{"version": 1, "recoveryOnly": true, "sessions": recovered}) {
+			h.send(message)
+		}
 	}
 	messages := uiStateMessages(state)
 	if len(messages) > 1 {

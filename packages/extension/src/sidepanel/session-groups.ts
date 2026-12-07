@@ -43,6 +43,10 @@ export function groupSessions(sessions: Session[], now = Date.now()): SessionGro
   };
 
   for (const session of sessions) {
+    if (session.recoveryPending && session.pinnedAt) {
+      buckets.pinned.push(session);
+      continue;
+    }
     if (session.archivedAt) {
       buckets.archived.push(session);
       continue;

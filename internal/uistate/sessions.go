@@ -37,6 +37,9 @@ func isBodyKey(key string) bool {
 func loadSplit(path string) (map[string]any, map[string]string, error) {
 	state, ok := readMap(path)
 	if !ok {
+		if recovery, exists := readMap(filepath.Join(filepath.Dir(path), "recovered-sessions.json")); exists {
+			return map[string]any{"version": 1, "savedAt": recovery["savedAt"], "sessions": recovery["sessions"]}, map[string]string{}, nil
+		}
 		return nil, nil, nil
 	}
 	if hasInlineBodies(state) {
@@ -264,6 +267,13 @@ func ReadSessionBody(id string) (map[string]any, bool) {
 	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
+		if recovery, ok := readMap(filepath.Join(filepath.Dir(paths.UIStatePath()), "recovered-sessions.json")); ok {
+			for _, session := range sessionList(recovery["sessions"]) {
+				if str(session["id"]) == id {
+					return session, true
+				}
+			}
+		}
 		return nil, false
 	}
 	var body map[string]any

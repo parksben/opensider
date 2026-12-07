@@ -1,5 +1,5 @@
 import type { ExtToHost, HostToExt } from "@shared";
-import { splitStateText } from "../state-transfer";
+import { splitStateText, StateChunkSink } from "../state-transfer";
 
 type Listener = (msg: HostToExt) => void;
 
@@ -97,12 +97,25 @@ async function attach(): Promise<void> {
 
     const port = chrome.runtime.connect({ name: portName });
     shared.port = port;
+    postTo(port, { type: "hello" });
     const pending = shared.pending;
     shared.pending = [];
     for (const msg of pending) postTo(port, msg);
+    const stateSink = new StateChunkSink();
     port.onMessage.addListener((msg: HostToExt) => {
       if (retiredPorts.has(port)) return;
       shared.attempts = 0;
+      if (msg.type === "ui.state" && "total" in msg) {
+        const joined = stateSink.push(msg.index, msg.total, msg.data);
+        if (joined !== undefined) {
+          try {
+            emit({ type: "ui.state", state: JSON.parse(joined) });
+          } catch (error) {
+            console.warn("opensider: state chunks invalid", error);
+          }
+        }
+        return;
+      }
       emit(msg);
     });
     port.onDisconnect.addListener(() => {

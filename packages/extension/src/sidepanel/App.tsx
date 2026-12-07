@@ -349,7 +349,7 @@ export function App() {
     setLocale(state.locale);
     applyThemePreference(state.theme);
     setTheme(state.theme);
-    setSessions(nextSessions);
+    setSessions(current => mergeRecoveredSessions(nextSessions, current));
     setSelectedId(nextSelectedId);
     // 选中态跟着「这条会话 × 这个 Agent」的记忆走，而不是拿全局那份 last-picked。
     setSelectedModelId(
@@ -1042,6 +1042,11 @@ export function App() {
       return;
     }
     if (msg.type === "hello") {
+      const recoveries = (msg as unknown as { recoveries?: unknown[] }).recoveries;
+      if (recoveries?.length) {
+        const recovered = parseHostState({ version: 1, sessions: recoveries });
+        if (recovered) setSessions(current => mergeRecoveredSessions(current, recovered.sessions));
+      }
       if (msg.workspace) setStatePath(uiStatePath(msg.workspace));
       if (msg.providerId) connectedProviderRef.current = msg.providerId;
       // 面板一挂上就把 skill 列表要一份（Host 侧有 5 分钟缓存，不会真去扫）。
@@ -1060,6 +1065,11 @@ export function App() {
     if (msg.type === "ui.state") {
       if (!("state" in msg)) {
         // 分片形态由 SW 重组后才转发（background.ts）；真漏过来的碎片直接忽略。
+        return;
+      }
+      if (msg.state?.recoveryOnly) {
+        const recovery = parseHostState(msg.state);
+        if (recovery) setSessions(current => mergeRecoveredSessions(current, recovery.sessions));
         return;
       }
       if (!hydratedRef.current) {
