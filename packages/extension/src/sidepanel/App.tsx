@@ -32,6 +32,7 @@ import { canPreviewArtifact } from "./artifact-preview";
 import { browserToolId, browserUpdateAccepted } from "./tool-presence";
 import { ARCHIVE_CHECK_MS, ARCHIVE_REQUEST_TIMEOUT_MS, ARCHIVE_RETRY_MS, pickSessionsToArchive } from "./archive";
 import { StateChunkSink } from "../state-transfer";
+import { mergeRecoveredSessions } from "./recovery-merge";
 import { connectSidebar } from "./bridge";
 import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoItem } from "./chat-types";
 import { AgentSetup } from "./components/AgentSetup";
@@ -1083,6 +1084,8 @@ export function App() {
         })
       ) {
         applyLoaded(host);
+      } else if (host) {
+        setSessions(current => mergeRecoveredSessions(current, host.sessions));
       }
       setHostMirrorReady(true);
       return;
@@ -1785,7 +1788,8 @@ export function App() {
       pendingHostStateRef.current = undefined;
       if (pendingHost !== undefined) {
         const host = parseHostState(pendingHost);
-        applyLoaded(host && preferHostState(state, host) ? host : state);
+        const loaded = host && preferHostState(state, host) ? host : state;
+        applyLoaded(host ? { ...loaded, sessions: mergeRecoveredSessions(loaded.sessions, host.sessions) } : loaded);
       } else {
         applyLoaded(state);
       }

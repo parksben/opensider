@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSandbox, launchSandbox, loadPlaywright, waitForWorker } from './lib/sandbox.mjs';
@@ -46,9 +46,22 @@ try {
   const settings = await worker.evaluate(async () => (await chrome.storage.local.get('opensider/state'))['opensider/state']);
   assert.ok(JSON.stringify(settings).length < 4096);
   console.log(`ok legacy migration: ${history.length} history characters retained; settings ${JSON.stringify(settings).length} bytes`);
+  writeFileSync(join(sandbox.home, '.opensider/recovered-sessions.json'), JSON.stringify({ savedAt: new Date().toISOString(), sessions: [{ id: 'recovered-test', recoveryPending: true, title: 'Recovered fixture', createdAt: now, updatedAt: now, pinnedAt: now, messages: [{ id: 'recovered-message', role: 'user', createdAt: now, content: [{ type: 'text', text: 'Recovered fixture message' }] }], todos: [], artifacts: [] }] }));
   await panel.reload();
   await composer.waitFor({ timeout: 40000 });
+  await panel.waitForFunction(() => document.body.innerText.includes('Cache test'));
+  await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'reconnect' }));
+  await panel.waitForTimeout(2000);
   assert.equal((await cacheInfo()).historyLength, history.length);
+  await panel.waitForFunction(() => new Promise(resolve => {
+    const open = indexedDB.open('opensider-ui', 1);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction('state').objectStore('state').get('current');
+      read.onsuccess = () => { resolve(read.result.sessions.some(session => session.id === 'recovered-test')); db.close(); };
+    };
+  }), null, { timeout: 30000 });
+  console.log('ok recovered session merges into panel state despite existing cached history');
   console.log('ok large history survives reload');
   await panel.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.includes('Auto')), null, { timeout: 40000 });
   await composer.fill('Run a streaming turn');

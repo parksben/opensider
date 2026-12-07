@@ -84,6 +84,8 @@ First read https://raw.githubusercontent.com/parksben/opensider/main/skills/open
 
 ### 长任务历史保护
 
+- 恢复会话即使整份 Host 镜像被拒绝，也必须按 id 合并进列表；不能覆盖已有消息、当前 Agent 设置或当前选择。
+
 - 运行中的正文定期保存本地检查点，不等整轮结束；只同步变更会话，不广播整份历史。
 - 重启后恢复检查点。恢复导入不得被尚未看到恢复数据的旧面板覆盖。
 

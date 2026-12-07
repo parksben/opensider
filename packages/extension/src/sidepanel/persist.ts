@@ -25,6 +25,7 @@ export type StoredMessage = {
 
 export type Session = {
   id: string;
+  recoveryPending?: boolean;
   acpSessionId?: string;
   acpByProvider?: Record<string, string>;
   /** 这条会话在每个 Agent 下选的模型（会话 × Agent 粒度，见「模型选择」）。 */
