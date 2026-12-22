@@ -22,6 +22,12 @@
 
 `repairCollapsedMessages` 旧分支从首条 fork prompt 拆历史后只保留 rest 最后一条 assistant，导致恢复记录 50/12 条用户输入被裁掉。存在多条结构化 user 消息时仅剥离环境包装，不执行旧单 prompt 迁移；恢复 session 显式跳过折叠修复。完整恢复件使用独立 id 重新导入，保留旧恢复会话以免覆盖用户在其上新增的内容；置顶完整恢复件，旧件解除置顶。
 
+## 长会话重建前文（2026-12-22）
+
+本地记录核对：2026-12-21 长会话（opensider session `c19726e8…`）在 OpenCode 自动压缩后，用户重新发送「请继续」触发重新生成；旧版 `buildForkContext` 把整段历史从最前面截 12,000 字符交给新建的 ACP 会话（12,295 字符的首条 prompt），新会话看到的是 12-15 的旧任务，回答随之串戏。OpenCode 自身的上下文自动汇总与续跑（含溢出时重放本轮用户消息）正常，不是压缩本身的问题。
+
+`buildForkContext` 改为从最新消息往前装填，总预算 20,000 字符；单条消息正文 + 工具标记裁到 4,000 字符（保留首尾），工具调用只取最后 8 条、每条标题裁到 120 字符。保持 `User:` / `Assistant:` 转录格式和 `pendingForkContext` / `wrapForkContext` 不变，`repairCollapsedMessages` 的解析不受影响。重新生成、改历史、fork、切换 Agent 或 `session/load` 失败回退时都带当前任务的最近状态。
+
 ## 总览
 
 ```
@@ -425,7 +431,7 @@ chrome.storage.local 与 ~/.opensider/ui-state.json（同形）
 1. 只挂在 Agent 回复底部，和 Fork 同一行，整行居左（Fork 左、刷新右）。用户气泡不放这两个按钮。
 2. 截掉该条 assistant 及之后的消息，保留对应的用户气泡和附件。
 3. 当前会话 `session/new` 换一条空 ACP 会话：旧会话里已有上次回复，再 prompt 会叠一层，抽卡不干净。
-4. 该用户消息之前的记录写成 `pendingForkContext` 同款前文，立刻把同一条用户正文 / 附件再 `prompt`。新会话上重套当前模型（清掉 `appliedModelRef`，等 `models` 再 `model.set`）。
+4. 该用户消息之前的记录写成 `pendingForkContext` 同款前文（从最近消息往前装填，见《长会话重建前文》），立刻把同一条用户正文 / 附件再 `prompt`。新会话上重套当前模型（清掉 `appliedModelRef`，等 `models` 再 `model.set`）。
 5. 界面不新增用户气泡，等流式 `update` 长出新的 assistant。
 
 改已发送的用户消息：

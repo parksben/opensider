@@ -1,5 +1,6 @@
 import type { AttachmentItem, SkillItem } from "@shared";
 import type { ChatMessage, ChatPart, TodoItem } from "./chat-types";
+import { buildForkContext as buildForkContextFrom, textOf } from "./fork-context";
 import { detectBrowserLocale, readCachedLocale, type Locale } from "./i18n";
 import { displayMentionText, leadingSkillNames, stripLeadingSkills, wrapUserMentions } from "./mentions";
 import type { QueuedMessage } from "./queued-message";
@@ -366,28 +367,10 @@ function summarizeTitle(raw: string): string {
   return cleaned;
 }
 
-export function textOf(content: ChatPart[]): string {
-  return content
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
-    .join("");
-}
+export { textOf } from "./fork-context";
 
 export function buildForkContext(messages: ChatMessage[]): string {
-  const body = messages
-    // 还没发出去的引导消息不属于历史，不能被带进 fork 的前文。
-    .filter((message) => !message.pending)
-    .map((message) => {
-      const text = displayMentionText(textOf(message.content)).trim();
-      const tools = message.content
-        .filter((part) => part.type === "tool-call")
-        .map((part) => `[${part.toolName} ${part.status ?? ""}]`)
-        .join(" ");
-      const line = [text, tools].filter(Boolean).join(" ");
-      return `${message.role === "user" ? "User" : "Assistant"}: ${line}`;
-    })
-    .join("\n\n");
-  return body.length > 12_000 ? `${body.slice(0, 12_000)}…` : body;
+  return buildForkContextFrom(messages, displayMentionText);
 }
 
 export function wrapForkContext(context: string): string {
