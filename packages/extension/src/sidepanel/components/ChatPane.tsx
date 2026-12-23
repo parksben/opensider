@@ -1256,7 +1256,7 @@ const MessageThread = memo(function MessageThread({
   return (
     <>
       {messages.map((message, index) => {
-        const gap = index === 0 ? "" : message.role === "user" ? "mt-6" : "mt-3";
+        const gap = index === 0 || message.role === "user" ? "" : "mt-3";
         return message.role === "user" ? (
           <div
             key={message.id}
