@@ -335,16 +335,7 @@ The result JSON has `data.path` (absolute file). **Read that JPEG** to inspect t
 
 Do not invent other methods. After acting or running a script, re-read `browser/current.json`, `browser/interactive.md`, and `browser/tabs.json` if the page or tab set may have changed.
 
-## System permissions (macOS / Windows / Linux)
-
-When a task needs microphone recording, screen recording, accessibility/System Events automation, or Apple Events:
-
-1. Check/ensure only the capabilities the task needs:
-   `~/.opensider/runtime/opensider permissions ensure microphone screen accessibility automation`
-2. On macOS the system permissions belong to `OpenSider Permission Helper.app`. If one is missing, OpenSider opens a helper window with a draggable icon and the matching System Settings pane. Ask the user to grant the missing permission, then retry.
-3. Run permission-sensitive commands through the helper so macOS TCC attributes them to OpenSider:
-   `~/.opensider/runtime/opensider permissions run -- <command> [args...]`
-   Use this for commands such as `ffmpeg`, `screencapture`, and `osascript` when recording or automation permissions are required. On Windows/Linux the same command runs normally; use `permissions status` for platform guidance.
+<!-- SYSTEM_PERMISSIONS_GUIDANCE -->
 
 ## When a human has to do it (required)
 

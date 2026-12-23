@@ -110,3 +110,35 @@ macOS TCC blocks background helpers from Desktop / Documents / Downloads. The br
 always lives in `~/.opensider/runtime` — never download the binary straight into Downloads
 and register it from there. (The *extension* folder is different — Chrome reads it as a
 plain directory — but it still should not sit in Downloads, for the reason above.)
+
+## System permissions (macOS / Windows / Linux)
+
+The side panel's chat Agent receives the same platform-specific policy in its workspace
+`AGENTS.md` / `CLAUDE.md`. Use this when a user asks how recording, screen capture, or UI
+automation permission works, or when a permission-dependent task fails. The bridge CLI is
+`~/.opensider/runtime/opensider` (`%USERPROFILE%\.opensider\runtime\opensider.exe` on
+Windows); all permission subcommands hang off `permissions`.
+
+- **macOS** — microphone, screen recording, accessibility, and Apple Events automation
+  are granted to `OpenSider Permission Helper.app` under `~/.opensider/runtime/`, not to
+  the bare `opensider` binary, Chrome, or another browser. The bridge generates and
+  ad-hoc signs the Helper on demand. `opensider permissions status|ensure|open|run` and
+  the sidebar's **System permissions** panel drive the draggable Helper window and the
+  matching System Settings panes. Never tell the user to drag the host binary or browser
+  into a permission list. Run sensitive commands such as `ffmpeg`, `screencapture`, and
+  `osascript` through `opensider permissions run -- <command> [args...]` so macOS TCC
+  attributes them to the Helper; updating or replacing OpenSider may require granting
+  again.
+- **Windows** — there is no per-app screen-recording or UI-automation permission;
+  microphone access is a global privacy setting. `opensider permissions status` diagnoses
+  it and `opensider permissions open microphone` opens
+  `ms-settings:privacy-microphone`. Ask the user to enable desktop-app microphone access
+  when needed; elevated actions use standard UAC. Do not ask the user to drag an
+  OpenSider binary into Settings.
+- **Linux** — there is no unified permission dialog or app-drag authorization.
+  `opensider permissions status` reports X11 vs Wayland and the tools required: X11
+  capture/UI automation normally needs no grant; Wayland screen capture uses
+  `xdg-desktop-portal` ScreenCast (the desktop picker appears when recording starts);
+  Wayland automation needs `ydotool`/uinput or AT-SPI; audio needs PipeWire/PulseAudio
+  tools. Guide the user from that report; never suggest dragging OpenSider into a
+  permission list.

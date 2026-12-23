@@ -63,6 +63,7 @@ Ask the user to open the side panel and read the state it shows:
 | stuck at "starting" | the host launched but the CLI scan is slow or the pipe is dirty | check the newest `host.log` lines; `references/troubleshooting.md` |
 | "no ACP CLI found" | no supported CLI installed, or a Claude / Codex adapter is missing | [`references/agents.md`](./references/agents.md) |
 | error naming `~/.opensider/host.log` | the host exited; the reason is in the last log lines | `references/troubleshooting.md` |
+| recording / screen capture / UI automation fails | system permission missing or granted to the wrong app on macOS | run `~/.opensider/runtime/opensider permissions status`, then follow the platform section in `references/platforms.md` (macOS: grant `OpenSider Permission Helper.app`, not the bare host; Windows: open microphone privacy settings; Linux: follow Wayland/X11 diagnostics) |
 
 ## Stage 4 — fix, then re-measure
 

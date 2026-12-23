@@ -4,16 +4,25 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	_ "embed"
 
 	"github.com/parksben/opensider/internal/paths"
 	"github.com/parksben/opensider/internal/protocol"
+	"github.com/parksben/opensider/internal/sysperm"
 )
 
 //go:embed agents.md
-var agentsMD string
+var agentsMDTemplate string
+
+const permissionsGuidanceMarker = "<!-- SYSTEM_PERMISSIONS_GUIDANCE -->"
+
+func agentsMDForOS(goos string) string {
+	guidance := sysperm.WorkspaceGuidance(goos, sysperm.DefaultCLI(goos))
+	return strings.Replace(agentsMDTemplate, permissionsGuidanceMarker, guidance, 1)
+}
 
 func Ensure() {
 	_ = os.MkdirAll(paths.CommandsDir(), 0o755)
@@ -22,6 +31,7 @@ func Ensure() {
 	_ = os.MkdirAll(paths.PastedDir(), 0o755)
 	_ = os.MkdirAll(paths.OutputsDir(), 0o755)
 	_ = os.MkdirAll(paths.SidebarHome(), 0o755)
+	agentsMD := agentsMDForOS(runtime.GOOS)
 	_ = os.WriteFile(paths.AgentsMDPath(), []byte(agentsMD), 0o644)
 	_ = os.WriteFile(paths.ClaudeMDPath(), []byte(agentsMD), 0o644)
 	tools := map[string]any{
