@@ -44,7 +44,7 @@ function isActionable(status: SystemPermissionStatus): boolean {
 
 function actionButtonClass(status: SystemPermissionStatus): string {
   const base =
-    "inline-flex h-7 max-w-[55%] shrink-0 items-center justify-center gap-1 rounded-md border px-2 text-[11px] font-medium disabled:cursor-default";
+    "inline-flex h-8 max-w-[55%] shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors disabled:cursor-default";
   if (isActionable(status)) {
     return `${base} border-[color-mix(in_oklab,var(--brass)_38%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] text-[var(--brass)] hover:border-[var(--brass)] hover:bg-[color-mix(in_oklab,var(--brass)_16%,var(--panel))]`;
   }
@@ -52,9 +52,9 @@ function actionButtonClass(status: SystemPermissionStatus): string {
     return `${base} border-[color-mix(in_oklab,var(--ok)_35%,var(--line))] bg-[color-mix(in_oklab,var(--ok)_9%,var(--panel))] text-[var(--ok)]`;
   }
   if (status === "unsupported") {
-    return `${base} border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_55%,transparent)] text-[var(--bad)]`;
+    return `${base} border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] text-[var(--bad)]`;
   }
-  return `${base} border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_55%,transparent)] text-[var(--muted)]`;
+  return `${base} border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] text-[var(--muted)]`;
 }
 
 export function SystemPermissionsPanel({
@@ -71,10 +71,12 @@ export function SystemPermissionsPanel({
   onOpen: (capabilities?: SystemPermission[]) => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
+  const secondaryButtonClass =
+    "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] hover:bg-[var(--hover)] hover:text-[var(--brass)] disabled:opacity-50";
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_60%,transparent)] px-2.5 py-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text)]">
+    <section className="flex flex-col gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
+      <div className="flex min-h-8 items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[12px] text-[var(--muted)]">
           <ShieldCheck size={13} className="shrink-0 text-[var(--brass)]" />
           <span>{label("systemPermissions")}</span>
         </div>
@@ -82,24 +84,24 @@ export function SystemPermissionsPanel({
           type="button"
           onClick={() => onRefresh()}
           disabled={loading}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--line)] px-2 text-[11px] text-[var(--text)] hover:border-[var(--brass)] hover:bg-[var(--hover)] hover:text-[var(--brass)] disabled:opacity-50"
+          className={secondaryButtonClass}
         >
-          <RefreshCw size={12} className={loading ? "animate-spin" : undefined} />
+          <RefreshCw size={13} className={loading ? "animate-spin" : undefined} />
           <span>{label("permissionsRefresh")}</span>
         </button>
       </div>
       {report ? (
-        <>
+        <div className="flex flex-col gap-3">
           {report.rows.map((row) => {
             const Icon = CAPABILITY_ICON[row.capability] ?? ShieldCheck;
             const actionable = isActionable(row.status);
             const actionLabel = label(STATUS_LABEL[row.status]);
             const capabilityLabel = label(CAPABILITY_LABEL[row.capability]);
             return (
-              <div key={row.capability} className="flex flex-col gap-0.5">
+              <div key={row.capability} className="flex flex-col gap-1">
                 <div className="flex items-center gap-1.5">
-                  <Icon size={12} className="shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text)]">
+                  <Icon size={13} className="shrink-0 text-[var(--muted)]" />
+                  <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text)]">
                     {capabilityLabel}
                   </span>
                   <button
@@ -117,7 +119,7 @@ export function SystemPermissionsPanel({
                   </button>
                 </div>
                 {row.detail ? (
-                  <p className="m-0 pl-[18px] text-[10.5px] leading-snug text-[var(--muted)]">
+                  <p className="m-0 pl-[19px] text-[11px] leading-snug text-[var(--muted)]">
                     {row.detail}
                   </p>
                 ) : null}
@@ -125,28 +127,30 @@ export function SystemPermissionsPanel({
             );
           })}
           {report.note ? (
-            <p className="m-0 text-[10.5px] leading-snug text-[var(--muted)]">{report.note}</p>
+            <p className="m-0 mt-0.5 border-t border-[var(--line)] pt-2.5 text-[11px] leading-relaxed text-[var(--muted)]">
+              {report.note}
+            </p>
           ) : null}
           {report.error ? (
-            <p className="m-0 text-[10.5px] leading-snug text-[var(--bad)]">{report.error}</p>
+            <p className="m-0 text-[11px] leading-relaxed text-[var(--bad)]">{report.error}</p>
           ) : null}
           {report.platform === "darwin" ? (
             <button
               type="button"
               onClick={() => onOpen()}
               disabled={loading}
-              className="mt-0.5 flex h-8 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] px-2 text-[11px] text-[var(--text)] hover:border-[var(--brass)] hover:bg-[var(--hover)] hover:text-[var(--brass)] disabled:opacity-50"
+              className={`${secondaryButtonClass} w-full`}
             >
-              <ShieldCheck size={12} />
+              <ShieldCheck size={13} />
               {label("permissionsOpenHelper")}
             </button>
           ) : null}
           {loading ? (
-            <p className="m-0 text-[10.5px] text-[var(--muted)]">{label("permissionsLoading")}</p>
+            <p className="m-0 text-[11px] text-[var(--muted)]">{label("permissionsLoading")}</p>
           ) : null}
-        </>
+        </div>
       ) : (
-        <p className="m-0 text-[10.5px] leading-snug text-[var(--muted)]">
+        <p className="m-0 text-[11px] leading-relaxed text-[var(--muted)]">
           {loading ? label("permissionsLoading") : label("permissionsUnavailable")}
         </p>
       )}

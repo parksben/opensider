@@ -70,7 +70,7 @@ export function SettingsPage({
   const unknown = label("versionUnknown");
   const feedback = checkState === "current" || checkState === "failed";
   const actionClass =
-    "flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] px-2 text-[12px] text-[var(--text)] hover:bg-[var(--hover)]";
+    "flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] hover:bg-[var(--hover)]";
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -111,12 +111,14 @@ export function SettingsPage({
           onOpen={onOpenPermissions}
         />
 
-        <section className="flex flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
+        <section className="flex flex-col gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
           <span className="text-[12px] text-[var(--muted)]">{label("settingVersions")}</span>
-          <VersionRow name={label("versionExtension")} value={versions.extension || unknown} />
-          <VersionRow name={label("versionBridge")} value={versions.bridge || unknown} />
-          <VersionRow name={label("versionLatest")} value={versions.latest || unknown} />
-          <div className="mt-1.5 grid grid-cols-2 gap-2">
+          <div className="flex flex-col gap-1.5">
+            <VersionRow name={label("versionExtension")} value={versions.extension || unknown} />
+            <VersionRow name={label("versionBridge")} value={versions.bridge || unknown} />
+            <VersionRow name={label("versionLatest")} value={versions.latest || unknown} />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
             <RippleButton onClick={onCheckUpdate} className={actionClass}>
               <RefreshCw size={13} className={`shrink-0 ${checkState === "checking" ? "animate-spin" : ""}`} />
               <span
@@ -173,10 +175,10 @@ function SegmentedControl<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(option.id)}
-            className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border px-1.5 py-1.5 text-[12px] ${
+            className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 py-1.5 text-[12px] ${
               active
-                ? "border-[var(--line)] bg-[var(--panel)] text-[var(--text)] shadow-sm"
-                : "border-transparent text-[var(--muted)] hover:text-[var(--text)]"
+                ? "bg-[var(--panel)] text-[var(--text)] shadow-[0_1px_4px_rgb(0_0_0/0.14)]"
+                : "text-[var(--muted)] hover:text-[var(--text)]"
             }`}
           >
             {Icon ? <Icon size={13} className="shrink-0" /> : null}

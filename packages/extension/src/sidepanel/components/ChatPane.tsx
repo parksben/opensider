@@ -780,7 +780,7 @@ export function ChatPane({
       ) : (
         <div
           ref={listRef}
-          className="cs-thread flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto px-3"
+          className="cs-thread flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto px-6"
         >
           <div aria-hidden className="min-h-0 flex-1" />
           <div data-thread-body="" className="min-w-0 max-w-full shrink-0 py-3">
@@ -819,7 +819,7 @@ export function ChatPane({
           </div>
         </div>
       )}
-      <div className="sticky bottom-0 bg-gradient-to-t from-[var(--ink)] via-[var(--ink)] to-transparent px-3 pb-3 pt-2">
+      <div className="sticky bottom-0 bg-gradient-to-t from-[var(--ink)] via-[var(--ink)] to-transparent px-6 pb-3 pt-2">
         <div className="relative">
           {awayFromBottom ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-4 flex justify-center">

@@ -332,6 +332,7 @@ export function App() {
   const runningIdsRef = useRef<Set<string>>(new Set());
   const permissionsRequestRef = useRef("");
   const permissionsRequestSilentRef = useRef(false);
+  const permissionsHostReadyRef = useRef(false);
   const permissionsWatchdogRef = useRef(0);
   const drawerCloseTimerRef = useRef(0);
   const titleJobsRef = useRef(new Map<string, TitleJob>());
@@ -848,6 +849,14 @@ export function App() {
     requestPermissions("status", undefined, options);
   const openSystemPermissions = (capabilities?: SystemPermission[]) =>
     requestPermissions("open", capabilities);
+
+  useEffect(() => {
+    const ready = status === "ready";
+    if (ready && !permissionsHostReadyRef.current && activeTab === "settings") {
+      refreshSystemPermissions();
+    }
+    permissionsHostReadyRef.current = ready;
+  }, [activeTab, status]);
 
   const openSessionDrawer = useCallback(() => {
     window.clearTimeout(drawerCloseTimerRef.current);
