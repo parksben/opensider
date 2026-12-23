@@ -37,6 +37,7 @@ export function NavRail({
             key={item.id}
             label={settingsUpdate ? `${name} · ${label("updateDialogTitle")}` : name}
             tooltip={settingsUpdate ? label("updateDialogTitle") : undefined}
+            side="left"
             aria-current={active ? "page" : undefined}
             onClick={() => onSelect(item.id)}
             className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${

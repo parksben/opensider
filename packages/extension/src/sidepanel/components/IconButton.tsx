@@ -5,15 +5,28 @@ import { useRipple } from "../useRipple";
 const SAFE = 8;
 const GAP = 6;
 
+type TooltipSide = "top" | "bottom" | "left" | "right";
+
 function placeTooltip(
   anchor: DOMRect,
   tip: { width: number; height: number },
-  prefer: "top" | "bottom",
+  prefer: TooltipSide,
 ): { top: number; left: number } {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const maxLeft = Math.max(SAFE, vw - SAFE - tip.width);
   const maxTop = Math.max(SAFE, vh - SAFE - tip.height);
+
+  if (prefer === "left" || prefer === "right") {
+    const leftCandidate = anchor.left - tip.width - GAP;
+    const rightCandidate = anchor.right + GAP;
+    let left = prefer === "left" ? leftCandidate : rightCandidate;
+    if (prefer === "left" && left < SAFE && rightCandidate + tip.width <= vw - SAFE) left = rightCandidate;
+    if (prefer === "right" && rightCandidate + tip.width > vw - SAFE && leftCandidate >= SAFE) left = leftCandidate;
+    left = Math.min(Math.max(left, SAFE), maxLeft);
+    const top = Math.min(Math.max(anchor.top + anchor.height / 2 - tip.height / 2, SAFE), maxTop);
+    return { top, left };
+  }
 
   const above = anchor.top - tip.height - GAP;
   const below = anchor.bottom + GAP;
@@ -43,7 +56,7 @@ export function IconButton({
    * buttons whose own popup sits right above them (the tooltip would cover the menu).
    */
   tooltip?: ReactNode | false;
-  side?: "top" | "bottom";
+  side?: TooltipSide;
   ripple?: boolean;
   children: ReactNode;
 }) {
