@@ -72,7 +72,7 @@ try {
       read.onsuccess = () => { resolve(read.result.sessions.some(session => session.id === 'recovered-test')); db.close(); };
     };
   }), null, { timeout: 30000 });
-  await panel.getByRole('button', { name: 'Expand', exact: true }).click();
+  await panel.getByRole('button', { name: 'Pin sidebar', exact: true }).click();
   await panel.waitForTimeout(3000);
   await panel.locator('[data-session-id="recovered-test"]').waitFor({ state: 'visible' });
   await panel.locator('[data-session-id="recovered-test"]').getByText('Recovered fixture', { exact: true }).click();

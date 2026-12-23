@@ -4,7 +4,7 @@ import { hostUpdatePrompt } from "../platform";
 import { PromptDialog } from "./PromptDialog";
 
 /**
- * 顶栏更新图标点开的模态窗：先亮出「扩展 / 桥接 / 最新」三个版本，再给一段可复制的
+ * 设置页与导航栏更新提示打开的模态窗：先亮出「扩展 / 桥接 / 最新」三个版本，再给一段可复制的
  * 更新提示词。更新动作不在这里做——用户把它发给自己的 AI Agent，由 agent 按 skill 执行。
  */
 export function UpdateDialog({

@@ -36,7 +36,7 @@ try {
     agentMode: "ask",
     selectedProviderId: "copilot",
     onboardingCompleted: true,
-    sessionsOpen: true,
+    drawerPinned: true,
     sessionDrawerWidth: 248,
     sessions: [
       { id: "sel", title: "selected", createdAt: now, updatedAt: now, messages: [message("sel-m", "selected")], todos: [], artifacts: [] },

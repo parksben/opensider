@@ -1,18 +1,12 @@
-import type { SystemPermission, SystemPermissionsReport } from "@shared";
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, GitFork, MessageSquare, Monitor, Moon, Pencil, Pin, Plus, Settings, Sun, Trash2, type LucideIcon } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, GitFork, Pencil, Pin, Plus, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { clampSessionDrawerWidth, isPlaceholderTitle, SESSION_DRAWER_MAX, SESSION_DRAWER_MIN, type Session } from "../persist";
 import { groupSessions, type SessionGroupId } from "../session-groups";
-import type { ThemePreference } from "../theme";
-import { releaseCheckLabelKey, type ReleaseCheckState } from "../version";
 import { ConfirmPopover } from "./ConfirmPopover";
 import { IconButton } from "./IconButton";
 import { RippleButton } from "./RippleButton";
-import { SystemPermissionsPanel } from "./SystemPermissionsPanel";
-
-type DrawerTab = "sessions" | "settings";
 
 const GROUP_KEYS = {
   pinned: "sessionGroupPinned",
@@ -57,7 +51,6 @@ function formatSessionWhen(iso: string, locale: Locale): string {
 
 export function SessionDrawer({
   locale,
-  theme,
   width,
   sessions,
   selectedId,
@@ -70,19 +63,12 @@ export function SessionDrawer({
   onRestore,
   onNewSession,
   onClose,
-  onLocale,
-  onTheme,
-  versions,
-  checkState,
-  onCheckUpdate,
-  onShowUninstall,
-  systemPermissions,
-  permissionsLoading,
-  onRefreshPermissions,
-  onOpenPermissions,
+  variant = "sidebar",
+  open = true,
+  onHoverEnter,
+  onHoverLeave,
 }: {
   locale: Locale;
-  theme: ThemePreference;
   width: number;
   sessions: Session[];
   selectedId: string;
@@ -94,23 +80,13 @@ export function SessionDrawer({
   onPin: (id: string) => void;
   onRestore: (id: string) => void;
   onNewSession: () => void;
-  onClose: () => void;
-  onLocale: (locale: Locale) => void;
-  onTheme: (theme: ThemePreference) => void;
-  /** 扩展自身版本、桥接版本与最新 release 的 tag（桥接/最新未知时缺省）。 */
-  versions: { extension: string; bridge?: string; latest?: string };
-  /** 手动检查更新的可见状态。 */
-  checkState: ReleaseCheckState;
-  onCheckUpdate: () => void;
-  /** 开卸载模态窗。 */
-  onShowUninstall: () => void;
-  systemPermissions?: SystemPermissionsReport;
-  permissionsLoading: boolean;
-  onRefreshPermissions: () => void;
-  onOpenPermissions: (capabilities?: SystemPermission[]) => void;
+  onClose?: () => void;
+  variant?: "sidebar" | "overlay";
+  open?: boolean;
+  onHoverEnter?: () => void;
+  onHoverLeave?: () => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
-  const [tab, setTab] = useState<DrawerTab>("sessions");
   const [query, setQuery] = useState("");
   const [highlightId, setHighlightId] = useState(selectedId);
   const [editingId, setEditingId] = useState<string>();
@@ -124,12 +100,6 @@ export function SessionDrawer({
   const rootRef = useRef<HTMLElement>(null);
   const confirmIgnoreRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<{ startX: number; startWidth: number } | undefined>(undefined);
-
-  const refreshPermissionsRef = useRef(onRefreshPermissions);
-  refreshPermissionsRef.current = onRefreshPermissions;
-  useEffect(() => {
-    if (tab === "settings") refreshPermissionsRef.current();
-  }, [tab, locale]);
 
   const deleteAnchor = (id?: string) =>
     (id ? listRef.current?.querySelector<HTMLElement>(`[data-delete-anchor="${CSS.escape(id)}"]`) : null) ?? null;
@@ -168,13 +138,6 @@ export function SessionDrawer({
   };
 
   useEffect(() => {
-    if (tab !== "sessions") return;
-    const focus = () => filterRef.current?.focus();
-    const frame = requestAnimationFrame(focus);
-    return () => cancelAnimationFrame(frame);
-  }, [tab]);
-
-  useEffect(() => {
     setHighlightId((id) => (visible.some((session) => session.id === id) ? id : (selectedId || visible[0]?.id || "")));
   }, [selectedId, visible]);
 
@@ -197,10 +160,10 @@ export function SessionDrawer({
           onFilterChange("");
           return;
         }
-        if (!inField) onClose();
+        if (!inField) onClose?.();
         return;
       }
-      if (tab !== "sessions" || !inDrawer || editingId) return;
+      if (!inDrawer || editingId) return;
       if (event.key === "ArrowDown") {
         event.preventDefault();
         moveHighlight(1);
@@ -219,7 +182,7 @@ export function SessionDrawer({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [confirmDelete, editingId, highlightId, onClose, onSelect, query, tab, visible]);
+  }, [confirmDelete, editingId, highlightId, onClose, onSelect, query, visible]);
 
   useEffect(() => {
     if (confirmDelete && !sessions.some((session) => session.id === confirmDelete.id)) {
@@ -230,8 +193,15 @@ export function SessionDrawer({
 
   useLayoutEffect(() => {
     if (!highlightId) return;
-    const item = listRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(highlightId)}"]`);
-    item?.scrollIntoView({ block: "nearest" });
+    const list = listRef.current;
+    const item = list?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(highlightId)}"]`);
+    if (!list || !item) return;
+    // Scroll only the list vertically: scrollIntoView also scrolls horizontally, which
+    // pulls the overflow-hidden overlay container sideways while the drawer is translated off-screen.
+    const listRect = list.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top;
+    else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom;
   }, [highlightId]);
 
   useEffect(() => {
@@ -289,14 +259,39 @@ export function SessionDrawer({
     }
   };
 
+  const interactionHold = variant === "overlay" && (Boolean(confirmDelete) || Boolean(editingId) || dragging);
+  const wasHeldRef = useRef(false);
+  useEffect(() => {
+    if (variant !== "overlay") return;
+    if (interactionHold) {
+      wasHeldRef.current = true;
+      return;
+    }
+    if (!wasHeldRef.current) return;
+    wasHeldRef.current = false;
+    if (rootRef.current && !rootRef.current.matches(":hover")) onHoverLeave?.();
+  }, [interactionHold, variant, onHoverLeave]);
+
   return (
     <aside
       ref={rootRef}
       role="complementary"
-      aria-label={tab === "settings" ? label("drawerTabSettings") : label("drawerTabSessions")}
+      aria-label={label("drawerTabSessions")}
+      aria-hidden={variant === "overlay" && !open ? true : undefined}
+      inert={variant === "overlay" && !open ? true : undefined}
       style={{ width }}
-      className={`relative flex h-full min-h-0 shrink-0 flex-col border-l border-[var(--line)] bg-[var(--panel)] ${
-        dragging ? "" : "transition-[width] duration-150 ease-out"
+      onPointerEnter={() => {
+        if (variant === "overlay") onHoverEnter?.();
+      }}
+      onPointerLeave={() => {
+        if (variant === "overlay" && !interactionHold) onHoverLeave?.();
+      }}
+      className={`flex h-full min-h-0 flex-col border-l border-[var(--line)] bg-[var(--panel)] ${
+        variant === "overlay"
+          ? `absolute inset-y-0 right-0 z-30 max-w-[calc(100%-16px)] shadow-2xl transition-[transform,opacity] duration-200 ease-out ${
+              open ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none translate-x-full opacity-0"
+            }`
+          : `relative shrink-0 ${dragging ? "" : "transition-[width] duration-150 ease-out"}`
       }`}
     >
       <div
@@ -325,61 +320,6 @@ export function SessionDrawer({
           dragging ? "bg-[var(--brass)]" : "bg-transparent"
         }`}
       />
-      <div className="flex shrink-0 border-b border-[var(--line)]">
-        {(["sessions", "settings"] as const).map((id) => {
-          const active = tab === id;
-          return (
-            <RippleButton
-              key={id}
-              onClick={() => setTab(id)}
-              aria-selected={active}
-              className={`flex flex-1 items-center justify-center gap-1 px-2.5 py-1.5 text-[12px] ${
-                active ? "bg-[var(--hover-strong)] text-[var(--text)]" : "text-[var(--muted)]"
-              }`}
-            >
-              {id === "sessions" ? <MessageSquare size={13} /> : <Settings size={13} />}
-              {label(id === "sessions" ? "drawerTabSessions" : "drawerTabSettings")}
-            </RippleButton>
-          );
-        })}
-      </div>
-      {tab === "settings" ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 py-3">
-          <PrefixedSelect
-            label={label("settingTheme")}
-            value={theme}
-            options={[
-              { id: "light", name: label("themeLight"), icon: Sun },
-              { id: "dark", name: label("themeDark"), icon: Moon },
-              { id: "system", name: label("themeSystem"), icon: Monitor },
-            ]}
-            onChange={onTheme}
-          />
-          <PrefixedSelect
-            label={label("settingLanguage")}
-            value={locale}
-            options={[
-              { id: "zh", name: "简体中文" },
-              { id: "en", name: "English" },
-            ]}
-            onChange={onLocale}
-          />
-          <SystemPermissionsPanel
-            locale={locale}
-            report={systemPermissions}
-            loading={permissionsLoading}
-            onRefresh={onRefreshPermissions}
-            onOpen={onOpenPermissions}
-          />
-          <VersionPanel
-            label={label}
-            versions={versions}
-            checkState={checkState}
-            onCheckUpdate={onCheckUpdate}
-            onShowUninstall={onShowUninstall}
-          />        </div>
-      ) : (
-        <>
       <div className="flex shrink-0 items-center px-2.5 pt-2">
         <input
           ref={filterRef}
@@ -558,8 +498,6 @@ export function SessionDrawer({
           })
         )}
       </div>
-        </>
-      )}
       <ConfirmPopover
         open={Boolean(confirmDelete)}
         title={label("deleteSessionConfirmTitle")}
@@ -587,130 +525,6 @@ export function SessionDrawer({
         }}
       />
     </aside>
-  );
-}
-
-function VersionPanel({
-  label,
-  versions,
-  checkState,
-  onCheckUpdate,
-  onShowUninstall,
-}: {
-  label: (key: MessageKey) => string;
-  versions: { extension: string; bridge?: string; latest?: string };
-  /** 手动检查更新的状态：检查中 / 暂无新版本 / 检查失败都由它驱动按钮文案。 */
-  checkState: ReleaseCheckState;
-  onCheckUpdate: () => void;
-  /** 开卸载模态窗（提示词在 platform.ts 里，与 README 逐字一致）。 */
-  onShowUninstall: () => void;
-}) {
-  const unknown = label("versionUnknown");
-  const feedback = checkState === "current" || checkState === "failed";
-  const buttonClass =
-    "rounded-md border border-[var(--line)] px-2.5 py-1.5 text-center text-[12px] text-[var(--text)] hover:bg-[var(--hover)]";
-
-  return (
-    <div className="mt-1 flex flex-col gap-1.5 rounded-lg border border-[var(--line)] px-2.5 py-2.5">
-      <span className="text-[12px] text-[var(--muted)]">{label("settingVersions")}</span>
-      <VersionRow name={label("versionExtension")} value={versions.extension || unknown} />
-      <VersionRow name={label("versionBridge")} value={versions.bridge || unknown} />
-      <VersionRow name={label("versionLatest")} value={versions.latest || unknown} />
-      <RippleButton onClick={onCheckUpdate} className={`mt-1 ${buttonClass}`}>
-        <span className={feedback ? (checkState === "failed" ? "text-[var(--bad)]" : "text-[var(--ok)]") : ""}>
-          {label(releaseCheckLabelKey(checkState))}
-        </span>
-      </RippleButton>
-      <RippleButton onClick={onShowUninstall} className={buttonClass}>
-        {label("uninstallAction")}
-      </RippleButton>
-    </div>
-  );
-}
-
-function VersionRow({ name, value }: { name: string; value: string }) {
-  return (
-    <span className="flex items-center gap-2 text-[12px]">
-      <span className="shrink-0 text-[var(--muted)]">{name}</span>
-      <span className="min-w-0 flex-1 truncate text-right text-[var(--text)]">{value}</span>
-    </span>
-  );
-}
-
-function PrefixedSelect<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: Array<{ id: T; name: string; icon?: LucideIcon }>;
-  onChange: (value: T) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const selected = options.find((option) => option.id === value);
-  const current = selected?.name ?? value;
-  const CurrentIcon = selected?.icon;
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: Event) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopImmediatePropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-
-  return (
-    <div ref={rootRef} className="relative">
-      <RippleButton
-        type="button"
-        aria-label={`${label}: ${current}`}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_80%,transparent)] px-2.5 text-left"
-      >
-        <span className="shrink-0 text-[12px] text-[var(--muted)]">{label}</span>
-        {CurrentIcon ? <CurrentIcon size={14} className="shrink-0 text-[var(--text)]" /> : null}
-        <span className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--text)]">{current}</span>
-        <ChevronDown size={14} className="shrink-0 text-[var(--muted)]" />
-      </RippleButton>
-      {open ? (
-        <div className="absolute left-0 right-0 top-full z-[80] mt-1 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl">
-          {options.map((option) => {
-            const active = option.id === value;
-            const Icon = option.icon;
-            return (
-              <RippleButton
-                key={option.id}
-                onClick={() => {
-                  onChange(option.id);
-                  setOpen(false);
-                }}
-                className={`flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[12.5px] ${
-                  active ? "bg-[var(--hover-strong)] text-[var(--text)]" : "text-[var(--muted)] hover:text-[var(--text)]"
-                }`}
-              >
-                {Icon ? <Icon size={14} className="shrink-0" /> : null}
-                {option.name}
-              </RippleButton>
-            );
-          })}
-        </div>
-      ) : null}
-    </div>
   );
 }
 

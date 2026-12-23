@@ -119,11 +119,11 @@ try {
     await panel.locator(`[data-model-id="${id}"]`).click({ timeout: 5_000 });
   };
   const switchTo = async (sessionId, label) => {
-    // The drawer stays open once it was opened for a switch, so only toggle when the rows
-    // are not on screen.
+    // The auto-hide drawer stays hidden until pinned; pin it once so session rows stay on
+    // screen for the rest of the switch checks.
     const row = panel.locator(`[data-session-id="${sessionId}"]`);
     if (!(await row.first().isVisible().catch(() => false))) {
-      await panel.getByRole("button", { name: "Expand", exact: true }).click({ timeout: 5_000 });
+      await panel.getByRole("button", { name: "Pin sidebar", exact: true }).click({ timeout: 5_000 });
       await row.first().waitFor({ state: "visible", timeout: 5_000 });
     }
     await panel.locator(`[data-session-id="${sessionId}"] button`, { hasText: label }).first().click({ timeout: 5_000 });

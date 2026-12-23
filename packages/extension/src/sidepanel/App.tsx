@@ -49,10 +49,13 @@ import {
   type FormRequestCardData,
   type TakeoverCardData,
 } from "./components/HumanCards";
+import { AgentPage } from "./components/AgentPage";
 import { Header } from "./components/Header";
+import { NavRail } from "./components/NavRail";
 import { COMPOSER_ACTION_FLAT_PX, ICON_ONLY_MAIN_PX, MODEL_NARROW_MAIN_PX } from "./layout";
 import { PermissionBar } from "./components/PermissionBar";
 import { SessionDrawer } from "./components/SessionDrawer";
+import { SettingsPage } from "./components/SettingsPage";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { applyLocale, detectBrowserLocale, readCachedLocale, t, type Locale } from "./i18n";
@@ -101,6 +104,7 @@ import {
   type AgentMode,
   type ArchivedSessionBody,
   type LoadedState,
+  type MainTab,
   type Session,
 } from "./persist";
 
@@ -185,7 +189,9 @@ export function App() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [sawAgents, setSawAgents] = useState(false);
   const [progress, setProgress] = useState<AgentProgress>();
-  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<MainTab>("sessions");
+  const [drawerPinned, setDrawerPinned] = useState(false);
+  const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
   const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   // Bumped on a resend/edit (a replay turn): truncating the tail shrinks the transcript,
@@ -326,6 +332,7 @@ export function App() {
   const runningIdsRef = useRef<Set<string>>(new Set());
   const permissionsRequestRef = useRef("");
   const permissionsWatchdogRef = useRef(0);
+  const drawerCloseTimerRef = useRef(0);
   const titleJobsRef = useRef(new Map<string, TitleJob>());
   const titleRequestsRef = useRef(new Map<string, TitleRequest>());
   const titleTimersRef = useRef(new Map<string, number>());
@@ -390,7 +397,9 @@ export function App() {
     setAgentOptionByProvider(state.agentOptionByProvider);
     setSelectedProviderId(state.selectedProviderId);
     setOnboardingCompleted(state.onboardingCompleted);
-    setSessionsOpen(state.sessionsOpen);
+    setActiveTab(state.activeTab);
+    setDrawerPinned(state.drawerPinned);
+    setDrawerOverlayOpen(false);
     setDrawerWidth(state.sessionDrawerWidth);
     queuesRef.current = state.queues;
     setQueues(state.queues);
@@ -824,6 +833,30 @@ export function App() {
   const refreshSystemPermissions = () => requestPermissions("status");
   const openSystemPermissions = (capabilities?: SystemPermission[]) =>
     requestPermissions("open", capabilities);
+
+  const openSessionDrawer = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = 0;
+    setDrawerOverlayOpen(true);
+  }, []);
+
+  const closeSessionDrawerSoon = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = window.setTimeout(() => {
+      drawerCloseTimerRef.current = 0;
+      setDrawerOverlayOpen(false);
+    }, 140);
+  }, []);
+
+  const closeSessionDrawer = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = 0;
+    setDrawerOverlayOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "sessions" || drawerPinned) closeSessionDrawer();
+  }, [activeTab, drawerPinned, closeSessionDrawer]);
 
   const cancelTitleJob = (localId: string) => {
     const job = titleJobsRef.current.get(localId);
@@ -1969,6 +2002,7 @@ export function App() {
     for (const timer of titleTimersRef.current.values()) window.clearTimeout(timer);
     titleTimersRef.current.clear();
     window.clearTimeout(permissionsWatchdogRef.current);
+    window.clearTimeout(drawerCloseTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -2052,7 +2086,8 @@ export function App() {
       agentOptionByProvider,
       selectedProviderId,
       onboardingCompleted,
-      sessionsOpen,
+      activeTab,
+      drawerPinned,
       drawerWidth,
       queues,
       // Artifacts are per turn: clear/report must reach disk even while a turn is
@@ -2091,7 +2126,8 @@ export function App() {
         agentOptionByProvider,
         selectedProviderId,
         onboardingCompleted,
-        sessionsOpen,
+        activeTab,
+        drawerPinned,
         sessionDrawerWidth: drawerWidth,
         sessions,
         queues,
@@ -2113,7 +2149,7 @@ export function App() {
       if (!anyTurnRunning || !hostMirrorReady) return;
       const changed = sessions.filter(session => runningIdsRef.current.has(session.id) && checkpointVersions.current.get(session.id) !== session.updatedAt);
       if (!changed.length) return;
-      const payload = toPersistedState({ locale, theme, selectedId, selectedModelId, selectedModelByProvider, agentMode, agentModeByProvider, agentOptionByProvider, selectedProviderId, onboardingCompleted, sessionsOpen, sessionDrawerWidth: drawerWidth, sessions, queues });
+      const payload = toPersistedState({ locale, theme, selectedId, selectedModelId, selectedModelByProvider, agentMode, agentModeByProvider, agentOptionByProvider, selectedProviderId, onboardingCompleted, activeTab, drawerPinned, sessionDrawerWidth: drawerWidth, sessions, queues });
       void saveState(payload).then(() => {
         sendRef.current({ type: "ui.state.set", state: { checkpoint: true, savedAt: payload.savedAt, sessions: payload.sessions.filter(session => changed.some(item => item.id === session.id)) } });
       });
@@ -2140,7 +2176,8 @@ export function App() {
     agentOptionByProvider,
     selectedProviderId,
     onboardingCompleted,
-    sessionsOpen,
+    activeTab,
+    drawerPinned,
     drawerWidth,
     sessions,
     queues,
@@ -3079,7 +3116,7 @@ export function App() {
     });
     setSessions((current) => [created, ...current]);
     setSelectedId(created.id);
-    setSessionsOpen(true);
+    setActiveTab("sessions");
     if (statusRef.current !== "ready") return;
     if (atTip && source.acpSessionId) {
       requestSession("fork", created.id, source.acpSessionId);
@@ -3216,7 +3253,7 @@ export function App() {
     return <div className="h-full bg-[var(--ink)]" />;
   }
 
-  // 版本信息只算一次：顶栏更新图标、更新模态窗、抽屉设置 tab 都用它。
+  // 版本信息只算一次：设置页、更新模态窗与导航栏更新徽标都用它。
   // 三行同口径：不带 tag 的 v 前缀（version.ts 的 displayVersion）。
   // Tab control for the selected conversation: the SW keys holders by ACP session id.
   const selectedAcpId = selected ? boundAcpId(selected, selectedProviderId) : undefined;
@@ -3243,33 +3280,62 @@ export function App() {
   const updateAvailable =
     isNewer(release?.latest, EXTENSION_VERSION) || isNewer(release?.latest, release?.version);
 
+  const retryAgents = () => {
+    setSawAgents(false);
+    setAgents([]);
+    sendRef.current({ type: "agents.detect" });
+    reconnectRef.current();
+  };
+
+  const retryConnection = () => {
+    bindRegistry.current.clear();
+    pendingRegen.current.clear();
+    pendingConnectRef.current = "";
+    connectedProviderRef.current = "";
+    setStatus("starting");
+    setSawAgents(false);
+    setAgents([]);
+    setError(t(locale, "reconnecting"));
+    reconnectRef.current();
+  };
+
+  const toggleDrawerMode = () => {
+    if (drawerPinned) {
+      setDrawerPinned(false);
+      return;
+    }
+    setDrawerPinned(true);
+    closeSessionDrawer();
+  };
+
+  const scanning = !sawAgents && status !== "idle" && status !== "ready" && status !== "connecting";
+
   return (
     <div className="flex h-full min-h-0">
-      <div ref={mainColumnRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <NavRail
+        locale={locale}
+        activeTab={activeTab}
+        updateAvailable={updateAvailable}
+        onSelect={setActiveTab}
+      />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Header
           locale={locale}
+          tab={activeTab}
           status={status}
           error={error}
           progress={progress}
           sessionTitle={selected.title}
-          sessionsOpen={sessionsOpen}
-          updateAvailable={updateAvailable}
-          onShowUpdate={() => setUpdateOpen(true)}
-          onToggleSessions={() => setSessionsOpen((open) => !open)}
-          onRetry={() => {
-            bindRegistry.current.clear();
-            pendingRegen.current.clear();
-            pendingConnectRef.current = "";
-            connectedProviderRef.current = "";
-            setStatus("starting");
-            setSawAgents(false);
-            setAgents([]);
-            setError(t(locale, "reconnecting"));
-            reconnectRef.current();
-          }}
+          drawerPinned={drawerPinned}
+          onRetry={retryConnection}
+          onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div
+            ref={mainColumnRef}
+            className={`${activeTab === "sessions" ? "flex flex-col" : "hidden"} min-h-0 min-w-0 flex-1`}
+          >
+            <div className="min-h-0 flex-1">
             {status === "missing" ? (
               <BridgeSetup locale={locale} />
             ) : !onboardingCompleted ? (
@@ -3480,42 +3546,104 @@ export function App() {
               }
             />
             )}
+            </div>
           </div>
+          {activeTab === "agent" ? (
+            status === "missing" ? (
+              <BridgeSetup locale={locale} />
+            ) : (
+              <AgentPage
+                locale={locale}
+                status={status}
+                agents={agents}
+                selectedId={selectedProviderId}
+                progress={progress}
+                error={error}
+                scanning={scanning}
+                onSelect={pickAgent}
+                onCancel={cancelConnect}
+                onRetry={retryAgents}
+              />
+            )
+          ) : null}
+          {activeTab === "settings" ? (
+            <SettingsPage
+              locale={locale}
+              theme={theme}
+              onTheme={(next) => {
+                applyThemePreference(next);
+                setTheme(next);
+              }}
+              onLocale={(next) => {
+                applyLocale(next);
+                setLocale(next);
+              }}
+              versions={versionInfo}
+              checkState={checkState}
+              onCheckUpdate={runCheckUpdate}
+              onShowUninstall={() => setUninstallOpen(true)}
+              systemPermissions={systemPermissions}
+              permissionsLoading={permissionsLoading}
+              onRefreshPermissions={refreshSystemPermissions}
+              onOpenPermissions={openSystemPermissions}
+            />
+          ) : null}
+          {activeTab === "sessions" && drawerPinned ? (
+            <SessionDrawer
+              variant="sidebar"
+              locale={locale}
+              width={drawerWidth}
+              sessions={sessions}
+              selectedId={selected.id}
+              runningIds={runningIds}
+              onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
+              onSelect={switchSession}
+              onRename={renameSession}
+              onDelete={deleteSession}
+              onPin={pinSession}
+              onRestore={restoreArchivedSession}
+              onNewSession={newSession}
+            />
+          ) : null}
+          {activeTab === "sessions" && !drawerPinned ? (
+            <>
+              <button
+                type="button"
+                aria-label={t(locale, "expandSessions")}
+                title={t(locale, "expandSessions")}
+                onPointerEnter={openSessionDrawer}
+                onFocus={openSessionDrawer}
+                onClick={openSessionDrawer}
+                className="group absolute inset-y-0 right-0 z-20 flex w-3 items-center justify-end focus:outline-none"
+              >
+                <span
+                  aria-hidden
+                  className="mr-px h-14 w-1 rounded-l-full bg-[var(--line)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                />
+              </button>
+              <SessionDrawer
+                variant="overlay"
+                open={drawerOverlayOpen}
+                locale={locale}
+                width={drawerWidth}
+                sessions={sessions}
+                selectedId={selected.id}
+                runningIds={runningIds}
+                onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
+                onSelect={switchSession}
+                onRename={renameSession}
+                onDelete={deleteSession}
+                onPin={pinSession}
+                onRestore={restoreArchivedSession}
+                onNewSession={newSession}
+                onClose={closeSessionDrawer}
+                onHoverEnter={openSessionDrawer}
+                onHoverLeave={closeSessionDrawerSoon}
+              />
+            </>
+          ) : null}
         </div>
       </div>
-      {sessionsOpen ? (
-        <SessionDrawer
-          locale={locale}
-          theme={theme}
-          width={drawerWidth}
-          sessions={sessions}
-          selectedId={selected.id}
-          runningIds={runningIds}
-          onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
-          onSelect={switchSession}
-          onRename={renameSession}
-          onDelete={deleteSession}
-          onPin={pinSession}
-          onRestore={restoreArchivedSession}
-          onNewSession={newSession}
-          onClose={() => setSessionsOpen(false)}
-          systemPermissions={systemPermissions}
-          permissionsLoading={permissionsLoading}
-          onRefreshPermissions={refreshSystemPermissions}
-          onOpenPermissions={openSystemPermissions}
-          onLocale={(next) => {
-            applyLocale(next);
-            setLocale(next);
-          }}
-          versions={versionInfo}
-          checkState={checkState}
-          onCheckUpdate={runCheckUpdate}
-          onShowUninstall={() => setUninstallOpen(true)}          onTheme={(next) => {
-            applyThemePreference(next);
-            setTheme(next);
-          }}
-        />
-      ) : null}
       {pickingElement ? (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--overlay)] px-5 backdrop-blur-md">
           <div className="flex max-w-[17rem] flex-col items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--panel)]/92 px-5 py-4 text-center shadow-2xl">
