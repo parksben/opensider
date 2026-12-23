@@ -446,7 +446,7 @@ chrome.storage.local 与 ~/.opensider/ui-state.json（同形）
 1. `checkpoint.ts` 的 `checkpointRestoreTarget(messages, messageId)` 只接受一条非 `pending` 的 user 消息，返回 `{ prior: messages.slice(0, index), restored }`；assistant、未知 id、pending 一律返回 undefined。
 2. `App.restoreCheckpointFromMessage(messageId)`：若该会话在跑，先按绑定发 `cancel` 并 `finishTurn`；随后 `clearHitl` / `settleCardsForSession` / 清空该会话队列与 `editingQueueRef`、`bindRegistry.dropLocal`、`pendingRegen.delete`。一次性 patch 会话：`messages: prior`、`acpSessionId: undefined`、`acpByProvider: undefined`（旧绑定都带着被截掉的轮次，任何 Agent 的旧 ACP 会话都不能再 load 回来）、`pendingForkContext: prior.length > 0 ? buildForkContext(prior) : undefined`、`todos: []`、`prior` 非空时保留现有标题、`prior` 为空且非手写时把自动标题清回占位、bump `replaySeq`。就绪时立刻 `requestSession("new")` 并清空 `appliedModelRef`，等 `models` 回来按会话原选择重发 `model.set`；离线时交给 `tryBindCurrent`。下一次发送沿用 `pendingForkContext` 包装前文，不自动重发被移除的消息。
 3. `ChatPane` 把每条非 `pending` 用户消息包成 `group/user-turn`，上方渲染 checkpoint 行（`opacity-0` 占位，hover / `focus-within` 渐显；编辑该消息时隐藏）；非首条用户 turn 不再加外层 `mt-6`，避免 checkpoint 行上方形成不可 hover 的空隙（气泡与检查点行之间仍保留 `mb-2`）；按钮用 lucide `RotateCcw` 图标 +「恢复检查点 / Restore Checkpoint」文案。点击打开 `ConfirmDialog`，确认后调用 `onRestoreCheckpoint(messageId)` 并返回是否成功。
-4. 确认成功时 ChatPane 退出编辑 / 队列编辑态并保留输入框里已有的草稿；只有 `composerHasContent(draft)` 为 false 且没有附件时，才把被移除消息的 `stripEnvPrompt(textOf(content))` 与附件回填到 composer 并聚焦。工作区文件本身不回滚。
+4. 确认成功时 ChatPane 只退出编辑 / 队列编辑态并保留输入框里已有的草稿；不把被移除消息的正文或附件回填到 composer，也不自动聚焦。确认按钮文案使用 `restoreCheckpointConfirmAction`（「确认」/ `Confirm`）。工作区文件本身不回滚。
 
 ### 会话标题（Agent 总结）
 
