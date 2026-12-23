@@ -226,7 +226,7 @@ First read https://raw.githubusercontent.com/parksben/opensider/main/skills/open
 4. macOS 上 `permissions run -- <command>` 及需要权限的操作通过 LaunchServices 启动 Helper App 后由 Helper 执行子进程，使 TCC 归因到 Helper 的稳定身份；直接跑在 Host / Chrome / VS Code 子进程里的命令仍归因于各自负责 App，不能当成已授予 Helper 权限。浏览器工作区 `AGENTS.md` 告知 Agent 在需要系统权限时使用 OpenSider 权限检查/运行命令。
 5. Windows 没有按 App 拖拽授权机制：权限页展示诊断与说明，麦克风等给出 `ms-settings:` 系统设置深链；屏幕采集与 UI 自动化通常无需授权，提权由标准 UAC 完成。
 6. Linux 展示平台诊断：X11 一般无需权限；Wayland 录屏依赖 `xdg-desktop-portal` ScreenCast，自动化依赖 `ydotool` / uinput / AT-SPI 等，给出安装/确认指引；不伪造无法生效的拖拽授权窗口。
-7. Helper 由 Host 从当前二进制生成并 ad-hoc 签名；没有 Developer ID 时，升级/重编后签名身份变化可能导致系统要求重新授权，权限页要能提示刷新。后续有 Developer ID 时同一 Helper bundle ID 可直接复用稳定签名身份。
+7. Helper 由 Host 从当前二进制生成并 ad-hoc 签名；没有 Developer ID 时，ad-hoc 签名的 designated requirement 是 cdhash，重建/替换 Helper 后旧 TCC 授权会因 code requirement 不再匹配而失效——即使系统设置里旧条目仍显示已开启，状态也必须如实显示需要授权。Helper 被替换时必须清理 `com.opensider.permission-helper` 的旧 TCC 条目（Microphone / ScreenCapture / Accessibility / AppleEvents），避免残留的失效条目让用户反复勾选也无效；对已经存在失效条目的旧安装做一次性迁移清理（只清理当前报告 `needs_action` 的能力，不动仍有效的授权）。权限状态必须通过 LaunchServices 启动 Helper 进程查询（`open -n` + 等待状态文件），不能执行 Helper.app 内部二进制（会被归因到 Host / 浏览器 / VS Code 的 responsible process，返回错误状态），也不能依赖 `open -W`（Helper 快速退出时在新版 macOS 上会失败）。后续纯 Host 更新应继续复用同一 Helper 二进制，不无谓改变 cdhash；只有 Helper 代码或协议变化才重建并清理 TCC。有 Developer ID 时同一 Helper bundle ID 可直接复用稳定签名身份。
 8. 内置 Agent 指引必须按当前操作系统生成，而不是把三平台规则混在一起：浏览器工作区 `AGENTS.md` / `CLAUDE.md` 的平台化「System permissions」段落说明该平台的授权归属、`permissions status|ensure|open|run` 用法、需要用户操作时如何提示并等待重试，且不误导用户拖拽裸 Host 或浏览器；Windows / Linux 使用各自诊断与引导，不套用 macOS 拖拽 Helper 机制。安装 / 体检 skill 的 `references/platforms.md` 同步记录三平台权限模型，供安装 / 体检 Agent 解释。
 
 ### 界面导航与布局
