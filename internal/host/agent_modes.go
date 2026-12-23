@@ -94,6 +94,7 @@ func (h *Host) absorbSessionUpdate(update map[string]any, runtime *acpRuntime) {
 	switch str(update["sessionUpdate"]) {
 	case "tool_call", "tool_call_update":
 		h.noteToolCall(runtime, update)
+		h.maybeEnsurePermissions(update, runtime)
 	case "config_option_update":
 		h.absorbConfigUpdate(update)
 		h.refreshAgentModes(runtime)

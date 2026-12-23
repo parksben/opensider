@@ -1,3 +1,4 @@
+import type { SystemPermission, SystemPermissionsReport } from "@shared";
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, GitFork, MessageSquare, Monitor, Moon, Pencil, Pin, Plus, Settings, Sun, Trash2, type LucideIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Locale, MessageKey } from "../i18n";
@@ -9,6 +10,7 @@ import { releaseCheckLabelKey, type ReleaseCheckState } from "../version";
 import { ConfirmPopover } from "./ConfirmPopover";
 import { IconButton } from "./IconButton";
 import { RippleButton } from "./RippleButton";
+import { SystemPermissionsPanel } from "./SystemPermissionsPanel";
 
 type DrawerTab = "sessions" | "settings";
 
@@ -74,6 +76,10 @@ export function SessionDrawer({
   checkState,
   onCheckUpdate,
   onShowUninstall,
+  systemPermissions,
+  permissionsLoading,
+  onRefreshPermissions,
+  onOpenPermissions,
 }: {
   locale: Locale;
   theme: ThemePreference;
@@ -98,6 +104,10 @@ export function SessionDrawer({
   onCheckUpdate: () => void;
   /** 开卸载模态窗。 */
   onShowUninstall: () => void;
+  systemPermissions?: SystemPermissionsReport;
+  permissionsLoading: boolean;
+  onRefreshPermissions: () => void;
+  onOpenPermissions: (capabilities?: SystemPermission[]) => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
   const [tab, setTab] = useState<DrawerTab>("sessions");
@@ -114,6 +124,12 @@ export function SessionDrawer({
   const rootRef = useRef<HTMLElement>(null);
   const confirmIgnoreRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<{ startX: number; startWidth: number } | undefined>(undefined);
+
+  const refreshPermissionsRef = useRef(onRefreshPermissions);
+  refreshPermissionsRef.current = onRefreshPermissions;
+  useEffect(() => {
+    if (tab === "settings") refreshPermissionsRef.current();
+  }, [tab, locale]);
 
   const deleteAnchor = (id?: string) =>
     (id ? listRef.current?.querySelector<HTMLElement>(`[data-delete-anchor="${CSS.escape(id)}"]`) : null) ?? null;
@@ -347,6 +363,13 @@ export function SessionDrawer({
               { id: "en", name: "English" },
             ]}
             onChange={onLocale}
+          />
+          <SystemPermissionsPanel
+            locale={locale}
+            report={systemPermissions}
+            loading={permissionsLoading}
+            onRefresh={onRefreshPermissions}
+            onOpen={onOpenPermissions}
           />
           <VersionPanel
             label={label}

@@ -13,11 +13,20 @@ import (
 	"github.com/parksben/opensider/internal/install"
 	"github.com/parksben/opensider/internal/paths"
 	"github.com/parksben/opensider/internal/pick"
+	"github.com/parksben/opensider/internal/sysperm"
 	"github.com/parksben/opensider/internal/version"
 )
 
 func main() {
 	raw := os.Args[1:]
+	if len(raw) > 0 && raw[0] == "--permission-helper" {
+		sysperm.HelperMain(raw[1:])
+		return
+	}
+	if filepath.Base(os.Args[0]) == "opensider-permission-helper" && (len(raw) == 0 || raw[0] != "permissions") {
+		sysperm.HelperMain(raw)
+		return
+	}
 	args := stripNativeClientArgs(raw)
 	if len(args) == 0 {
 		host.Run()
@@ -62,6 +71,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "permissions":
+		os.Exit(sysperm.RunCLI(args[1:]))
 	case "result":
 		// `opensider result <id> [--timeout 120]`：等 browser/results/<id>.json 出现并打印它。
 		// Agent 用它代替 `sleep 5; cat ...` 这类轮询（那种写法的代价是每个命令白等几秒，
@@ -80,7 +91,7 @@ func main() {
 
 func isSubcommand(arg string) bool {
 	switch arg {
-	case "install", "uninstall", "version", "--version", "extension-dir", "pick", "result":
+	case "install", "uninstall", "version", "--version", "extension-dir", "pick", "result", "permissions":
 		return true
 	}
 	return false

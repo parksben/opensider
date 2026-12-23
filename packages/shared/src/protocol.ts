@@ -584,6 +584,13 @@ export type ExtToHost =
    * 旧 Host 会回 `host.unsupported`，扩展静默按失败处理。
    */
   | { type: "title.generate"; requestId: string; prompt: string }
+  | { type: "permissions.status"; requestId: string; locale?: string }
+  | {
+      type: "permissions.open";
+      requestId: string;
+      locale?: string;
+      capabilities?: SystemPermission[];
+    }
   | { type: "model.set"; modelId: string; sessionId?: string }
   | { type: "page.update"; page: CurrentPage }
   | { type: "tabs.update"; snapshot: TabsSnapshot }
@@ -598,6 +605,31 @@ export type ExtToHost =
   | { type: "cursor.reply"; id: number; result: unknown }
   | { type: "ui.state.set"; state: Record<string, unknown> }
   | { type: "ui.state.set"; index: number; total: number; data: string };
+
+export type SystemPermission = "microphone" | "screen" | "accessibility" | "automation";
+export type SystemPermissionStatus =
+  | "granted"
+  | "needs_action"
+  | "not_required"
+  | "unknown"
+  | "unsupported";
+
+export type SystemPermissionRow = {
+  capability: SystemPermission;
+  status: SystemPermissionStatus;
+  detail?: string;
+  action?: string;
+};
+
+export type SystemPermissionsReport = {
+  platform: string;
+  helperPath?: string;
+  nativeHelper?: boolean;
+  rows: SystemPermissionRow[];
+  note?: string;
+  opened?: boolean;
+  error?: string;
+};
 
 export type HostStatusState = "starting" | "idle" | "connecting" | "ready" | "error" | "missing";
 
@@ -701,6 +733,7 @@ export type HostToExt =
   | { type: "selection.quote"; text: string; title?: string; url?: string; tabId?: number }
   | { type: "skills"; items: SkillItem[] }
   | { type: "title.generated"; requestId: string; title?: string; error?: string }
+  | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }
   | { type: "fs.revealed"; path: string; missing?: boolean; error?: string }
   // An older host replying to a command it does not implement: see internal/host/host.go.
   | { type: "host.unsupported"; requestId: string; command?: string; error?: string }

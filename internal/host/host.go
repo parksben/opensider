@@ -24,6 +24,7 @@ import (
 	"github.com/parksben/opensider/internal/reveal"
 	"github.com/parksben/opensider/internal/sessioncfg"
 	"github.com/parksben/opensider/internal/skills"
+	"github.com/parksben/opensider/internal/sysperm"
 	"github.com/parksben/opensider/internal/uistate"
 	"github.com/parksben/opensider/internal/version"
 	"github.com/parksben/opensider/internal/watch"
@@ -82,10 +83,14 @@ const interruptWait = 15 * time.Second
 var errConnectCancelled = errors.New("connect cancelled")
 
 type Host struct {
-	io             *native.IO
-	mu             sync.Mutex
-	bindMu         sync.Mutex
-	runtimes       []*acpRuntime
+	io       *native.IO
+	mu       sync.Mutex
+	bindMu   sync.Mutex
+	runtimes []*acpRuntime
+
+	// permTried records recently triggered capability onboarding to avoid reopening
+	// the helper on every streamed tool update. Protected by h.mu.
+	permTried      map[sysperm.Capability]time.Time
 	rpcClients     map[int]*acp.Client
 	catalog        models.Catalog
 	pendingModelID string
@@ -1342,6 +1347,12 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	case "selection.run":
 		// 划词工具条（翻译 / 搜索）：隐藏通道，不进当前会话。错误自己回报，不抛给 dispatch。
 		h.runSelection(msg)
+		return nil
+	case "permissions.status":
+		h.handlePermissionsStatus(msg)
+		return nil
+	case "permissions.open":
+		h.handlePermissionsOpen(msg)
 		return nil
 	case "title.generate":
 		// 标题总结走一次性隐藏 ACP 会话，同样自己回报，不进聊天上下文。
