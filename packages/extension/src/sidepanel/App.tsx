@@ -55,6 +55,8 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { applyLocale, detectBrowserLocale, readCachedLocale, t, type Locale } from "./i18n";
 import { settlePeerProbe } from "./peer-probe";
+import { displayMentionText } from "./mentions";
+import { buildTitlePrompt, resolveTitleResponse, titleRequestDecision, titleSeed, type TitleJob } from "./title";
 import { BindRegistry, findSessionIdByAcpId } from "./session-bind";
 import { IDLE_STEER_BOUNDARY, steerBoundaryStep, type SteerBoundaryState } from "./steer-boundary";
 import { cardBelongsToSession, sessionAcpIds } from "./session-ids";
@@ -88,8 +90,7 @@ import {
   SESSION_DRAWER_DEFAULT,
   settleFinishedContent,
   isPlaceholderTitle,
-  nextSessionTitle,
-  titleFromMessages,
+  stripEnvPrompt,
   toPersistedState,
   wrapUserPrompt,
   wrapForkContext,
@@ -133,6 +134,18 @@ const SESSION_SCOPED_TYPES: ReadonlySet<string> = new Set([
 ]);
 /** 暂存上限，防止畸形流量把内存撑爆。 */
 const MAX_DEFERRED_MESSAGES = 3000;
+/** 等 Agent 总结标题的上限；Host 自己 30s 超时，这里只是兜底。 */
+const TITLE_REQUEST_TIMEOUT_MS = 45_000;
+
+type TitleRequest = {
+  localId: string;
+  contentKey: string;
+  attemptKey: string;
+};
+
+function formatTitleText(text: string): string {
+  return displayMentionText(stripEnvPrompt(text)).trim();
+}
 
 export function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -174,6 +187,7 @@ export function App() {
   // Bumped on a resend/edit (a replay turn): truncating the tail shrinks the transcript,
   // and the panel releases its height reserve so no blank gap is left behind.
   const [replaySeq, setReplaySeq] = useState(0);
+  const [titleRevision, setTitleRevision] = useState(0);
   const [drawerWidth, setDrawerWidth] = useState(SESSION_DRAWER_DEFAULT);
   // 底部操作行那几个下拉是否已收成纯图标。它们比别的控件更早没地方，所以单独一个阈值。
   const [iconOnly, setIconOnly] = useState(false);
@@ -306,6 +320,9 @@ export function App() {
   const appliedAgentModeRef = useRef("");
   const elementPickId = useRef("");
   const runningIdsRef = useRef<Set<string>>(new Set());
+  const titleJobsRef = useRef(new Map<string, TitleJob>());
+  const titleRequestsRef = useRef(new Map<string, TitleRequest>());
+  const titleTimersRef = useRef(new Map<string, number>());
   const queuesRef = useRef<Record<string, QueuedMessage[]>>({});
   const editingQueueRef = useRef<{ sessionId: string; id: string } | null>(null);
   const flushQueueRef = useRef<(sessionId: string) => void>(() => undefined);
@@ -759,6 +776,83 @@ export function App() {
     setSessions((current) => current.map((session) => (session.id === id ? updater(session) : session)));
   };
 
+  const cancelTitleJob = (localId: string) => {
+    const job = titleJobsRef.current.get(localId);
+    if (!job) return;
+    titleJobsRef.current.delete(localId);
+    if (!job.requestId) return;
+    titleRequestsRef.current.delete(job.requestId);
+    const timer = titleTimersRef.current.get(job.requestId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      titleTimersRef.current.delete(job.requestId);
+    }
+  };
+
+  const settleTitleRequest = (requestId: string, rawTitle?: string) => {
+    const request = titleRequestsRef.current.get(requestId);
+    if (!request) return;
+    titleRequestsRef.current.delete(requestId);
+    const timer = titleTimersRef.current.get(requestId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      titleTimersRef.current.delete(requestId);
+    }
+    const job = titleJobsRef.current.get(request.localId);
+    if (!job || job.requestId !== requestId) return;
+    const session = sessionsRef.current.find((item) => item.id === request.localId);
+    if (!session) {
+      titleJobsRef.current.delete(request.localId);
+      return;
+    }
+    const resolution = resolveTitleResponse({
+      sessionTitle: session.title,
+      titleManual: session.titleManual,
+      archived: Boolean(session.archivedAt),
+      currentSeed: titleSeed(session.messages, formatTitleText),
+      requestContentKey: request.contentKey,
+      requestAttemptKey: request.attemptKey,
+      rawTitle,
+    });
+    if (resolution.action === "ignore") {
+      titleJobsRef.current.delete(request.localId);
+      return;
+    }
+    if (resolution.action === "apply" && resolution.title) {
+      const title = resolution.title;
+      patchSession(request.localId, (item) => {
+        if (item.archivedAt || item.titleManual || !isPlaceholderTitle(item.title)) return item;
+        return { ...item, title, updatedAt: new Date().toISOString() };
+      });
+      titleJobsRef.current.delete(request.localId);
+      return;
+    }
+    if (resolution.action === "failed") {
+      titleJobsRef.current.set(request.localId, {
+        state: "failed",
+        contentKey: request.contentKey,
+        attemptKey: request.attemptKey,
+      });
+      return;
+    }
+    titleJobsRef.current.delete(request.localId);
+    setTitleRevision((value) => value + 1);
+  };
+
+  const resetPendingTitleJobs = () => {
+    for (const timer of titleTimersRef.current.values()) window.clearTimeout(timer);
+    titleTimersRef.current.clear();
+    titleRequestsRef.current.clear();
+    let changed = false;
+    for (const [localId, job] of titleJobsRef.current) {
+      if (job.state === "pending") {
+        titleJobsRef.current.delete(localId);
+        changed = true;
+      }
+    }
+    if (changed) setTitleRevision((value) => value + 1);
+  };
+
   const beginTurn = (id: string) => {
     turnStartedAt.current.set(id, Date.now());
     const next = new Set(runningIdsRef.current);
@@ -837,7 +931,6 @@ export function App() {
         return {
           ...session,
           messages,
-          title: nextSessionTitle(session, messages),
           updatedAt: new Date().toISOString(),
         };
       }),
@@ -1017,6 +1110,10 @@ export function App() {
       return;
     }
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
+    if (msg.type === "title.generated") {
+      settleTitleRequest(msg.requestId, msg.title);
+      return;
+    }
     if (msg.type === "peer.probed") {
       settlePeerProbe(msg.requestId, msg.installed);
       return;
@@ -1117,6 +1214,7 @@ export function App() {
         // 连接未就绪：在飞的绑定 / 首条消息请求都不会再有回执，清掉防残留错配。
         bindRegistry.current.clear();
         pendingRegen.current.clear();
+        resetPendingTitleJobs();
       }
       if (msg.state === "error" || msg.state === "missing") {
         pendingConnectRef.current = "";
@@ -1487,6 +1585,13 @@ export function App() {
       waiter?.(msg.items ?? []);
       return;
     }
+    if (
+      msg.type === "host.unsupported" &&
+      (msg.command === "title.generate" || titleRequestsRef.current.has(msg.requestId))
+    ) {
+      settleTitleRequest(msg.requestId);
+      return;
+    }
     if (msg.type === "host.unsupported" && msg.command === "peer.probe") {
       settlePeerProbe(msg.requestId, null);
       return;
@@ -1790,6 +1895,8 @@ export function App() {
     cancelAnimationFrame(streamBatchFrameRef.current);
     window.clearTimeout(streamBatchTimerRef.current);
     window.clearTimeout(persistTimer.current);
+    for (const timer of titleTimersRef.current.values()) window.clearTimeout(timer);
+    titleTimersRef.current.clear();
   }, []);
 
   useEffect(() => {
@@ -2053,6 +2160,36 @@ export function App() {
   useEffect(() => {
     if (hydrated) tryBindCurrent();
   }, [hydrated, selectedId]);
+
+  useEffect(() => {
+    if (!hydrated || status !== "ready") return;
+    for (const session of sessions) {
+      const decision = titleRequestDecision(session, session.messages, {
+        running: runningIdsRef.current.has(session.id),
+        job: titleJobsRef.current.get(session.id),
+        formatText: formatTitleText,
+      });
+      if (!decision.request || !decision.seed) continue;
+      const seed = decision.seed;
+      const requestId = crypto.randomUUID();
+      titleRequestsRef.current.set(requestId, {
+        localId: session.id,
+        contentKey: seed.contentKey,
+        attemptKey: seed.attemptKey,
+      });
+      titleJobsRef.current.set(session.id, {
+        state: "pending",
+        contentKey: seed.contentKey,
+        attemptKey: seed.attemptKey,
+        requestId,
+      });
+      titleTimersRef.current.set(
+        requestId,
+        window.setTimeout(() => settleTitleRequest(requestId), TITLE_REQUEST_TIMEOUT_MS),
+      );
+      sendRef.current({ type: "title.generate", requestId, prompt: buildTitlePrompt(seed) });
+    }
+  }, [hydrated, status, sessions, runningIds, titleRevision]);
 
   // 切会话（含删除后自动切换、新建、Fork、镜像灌回）：模型选择跟着这条会话走——粒度是
   // 「会话 × Agent」，切回 A 会话时回到 A 当时选的模型，不再沿用最后一次选中的那个。
@@ -2754,6 +2891,20 @@ export function App() {
   const renameSession = (id: string, title: string) => {
     const next = title.trim();
     const placeholder = isPlaceholderTitle(next);
+    cancelTitleJob(id);
+    if (placeholder) {
+      // Clearing a title back to the default should not immediately regenerate it;
+      // keep it reset until a later exchange creates a new retry key.
+      const current = sessionsRef.current.find((item) => item.id === id);
+      const seed = current ? titleSeed(current.messages, formatTitleText) : undefined;
+      if (seed) {
+        titleJobsRef.current.set(id, {
+          state: "failed",
+          contentKey: seed.contentKey,
+          attemptKey: seed.attemptKey,
+        });
+      }
+    }
     patchSession(id, (session) => ({
       ...session,
       title: placeholder ? "" : next,
@@ -2799,6 +2950,7 @@ export function App() {
     if (editingQueueRef.current?.sessionId === id) editingQueueRef.current = null;
     bindRegistry.current.dropLocal(id);
     pendingRegen.current.delete(id);
+    cancelTitleJob(id);
     const remaining = sessionsRef.current.filter((session) => session.id !== id);
     if (remaining.length > 0) {
       setSessions(remaining);
@@ -2849,7 +3001,8 @@ export function App() {
       parentId: source.id,
       forkedFromMessageId: messageId,
       messages: sliced,
-      title: titleFromMessages(sliced),
+      title: source.title,
+      titleManual: source.titleManual,
       pendingForkContext: atTip ? undefined : buildForkContext(sliced),
     });
     setSessions((current) => [created, ...current]);
@@ -2866,6 +3019,8 @@ export function App() {
   const startReplayTurn = (source: Session, userIndex: number, user: ChatMessage) => {
     const kept = [...source.messages.slice(0, userIndex), user];
     const prior = source.messages.slice(0, userIndex);
+    const clearsAutomaticTitle = userIndex === 0 && !source.titleManual;
+    if (clearsAutomaticTitle) cancelTitleJob(source.id);
     setReplaySeq((value) => value + 1);
     pendingRegen.current.set(source.id, {
       text: textOf(user.content),
@@ -2878,7 +3033,7 @@ export function App() {
       pendingForkContext: undefined,
       messages: kept,
       todos: [],
-      title: nextSessionTitle(session, kept),
+      title: clearsAutomaticTitle ? "" : session.title,
       updatedAt: new Date().toISOString(),
     }));
     clearHitl(source.id);
@@ -2943,6 +3098,8 @@ export function App() {
     if (editingQueueRef.current?.sessionId === source.id) editingQueueRef.current = null;
     bindRegistry.current.dropLocal(source.id);
     pendingRegen.current.delete(source.id);
+    const clearsAutomaticTitle = prior.length === 0 && !source.titleManual;
+    if (clearsAutomaticTitle) cancelTitleJob(source.id);
     setReplaySeq((value) => value + 1);
     patchSession(source.id, (session) => ({
       ...session,
@@ -2951,7 +3108,7 @@ export function App() {
       pendingForkContext: prior.length > 0 ? buildForkContext(prior) : undefined,
       messages: prior,
       todos: [],
-      title: prior.length > 0 ? nextSessionTitle(session, prior) : session.titleManual ? session.title : "",
+      title: prior.length === 0 && !session.titleManual ? "" : session.title,
       updatedAt: new Date().toISOString(),
     }));
     if (statusRef.current === "ready") {

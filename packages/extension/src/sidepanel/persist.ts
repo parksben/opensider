@@ -8,6 +8,7 @@ import { isBenignStreamCloseText, stripBenignStreamClose } from "./stream-close"
 import { stampToolParts } from "./tool-label";
 import { detectBrowserTheme, isThemePreference, readCachedTheme, type ThemePreference } from "./theme";
 
+import { isPlaceholderTitle } from "./title";
 import { readStateCache, writeStateCache } from "./state-cache";
 
 export const STATE_KEY = "opensider/state";
@@ -286,10 +287,11 @@ export function hydrateSession(session: PersistedState["sessions"][number]): Ses
       return settled === next.content ? next : { ...next, content: settled };
     }),
   );
-  const title = nextSessionTitle(session, messages);
+  const strippedTitle = stripEnvPrompt(typeof session.title === "string" ? session.title : "");
+  const title = isPlaceholderTitle(strippedTitle) ? "" : strippedTitle;
   return {
     ...session,
-    title: stripEnvPrompt(title) || title,
+    title,
     messages,
     todos: session.todos ?? [],
     artifacts: Array.isArray(session.artifacts) ? session.artifacts : [],
@@ -329,44 +331,7 @@ export function emptySession(partial?: Partial<Session>): Session {
   };
 }
 
-export function isPlaceholderTitle(title: string | undefined): boolean {
-  const value = title?.trim() ?? "";
-  if (!value) return true;
-  return /^(new chat|新会话)$/i.test(value);
-}
-
-export function nextSessionTitle(
-  session: Pick<Session, "title" | "titleManual">,
-  messages: ChatMessage[],
-): string {
-  if (session.titleManual && !isPlaceholderTitle(session.title)) return session.title;
-  return titleFromMessages(messages) || (isPlaceholderTitle(session.title) ? "" : session.title);
-}
-
-export function titleFromMessages(messages: ChatMessage[]): string {
-  const first = messages.find((message) => message.role === "user" && !message.pending);
-  const text = stripEnvPrompt(
-    first?.content
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join("")
-      .trim() ?? "",
-  );
-  const source = displayMentionText(text) || first?.attachments?.[0]?.name || "";
-  return summarizeTitle(source);
-}
-
-function summarizeTitle(raw: string): string {
-  const line =
-    raw
-      .replace(/\r\n/g, "\n")
-      .split("\n")
-      .map((part) => part.trim())
-      .find(Boolean) ?? "";
-  const cleaned = line.replace(/^#{1,6}\s+/, "").replace(/\s+/g, " ").trim();
-  return cleaned;
-}
-
+export { isPlaceholderTitle };
 export { textOf } from "./fork-context";
 
 export function buildForkContext(messages: ChatMessage[]): string {

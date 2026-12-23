@@ -579,6 +579,11 @@ export type ExtToHost =
   | { type: "release.check"; announce?: boolean }
   /** 侧栏问本机有没有装上 VS Code 端扩展。旧 Host 会回 `host.unsupported`。 */
   | { type: "peer.probe"; requestId: string; target?: "vscode" }
+  /**
+   * 让 Host 用一次性隐藏 ACP 会话总结会话标题；结果以 `title.generated` 回。
+   * 旧 Host 会回 `host.unsupported`，扩展静默按失败处理。
+   */
+  | { type: "title.generate"; requestId: string; prompt: string }
   | { type: "model.set"; modelId: string; sessionId?: string }
   | { type: "page.update"; page: CurrentPage }
   | { type: "tabs.update"; snapshot: TabsSnapshot }
@@ -695,6 +700,7 @@ export type HostToExt =
   /** SW → 侧栏：用户点了「引用」，把这段网页文字插进输入框（不走 Host）。 */
   | { type: "selection.quote"; text: string; title?: string; url?: string; tabId?: number }
   | { type: "skills"; items: SkillItem[] }
+  | { type: "title.generated"; requestId: string; title?: string; error?: string }
   | { type: "fs.revealed"; path: string; missing?: boolean; error?: string }
   // An older host replying to a command it does not implement: see internal/host/host.go.
   | { type: "host.unsupported"; requestId: string; command?: string; error?: string }

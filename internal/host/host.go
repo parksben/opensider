@@ -1343,6 +1343,10 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		// 划词工具条（翻译 / 搜索）：隐藏通道，不进当前会话。错误自己回报，不抛给 dispatch。
 		h.runSelection(msg)
 		return nil
+	case "title.generate":
+		// 标题总结走一次性隐藏 ACP 会话，同样自己回报，不进聊天上下文。
+		h.handleTitleGenerate(msg)
+		return nil
 	case "selection.cancel":
 		h.cancelSelection(str(msg["requestId"]))
 		return nil
