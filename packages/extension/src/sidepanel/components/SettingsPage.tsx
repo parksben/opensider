@@ -164,7 +164,7 @@ function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="flex w-full rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_70%,transparent)] p-0.5"
+      className="flex w-full gap-1 rounded-lg bg-[color-mix(in_oklab,var(--panel-2)_70%,transparent)] p-1"
     >
       {options.map((option) => {
         const active = option.id === value;
