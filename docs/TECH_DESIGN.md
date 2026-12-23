@@ -441,6 +441,13 @@ chrome.storage.local 与 ~/.opensider/ui-state.json（同形）
 3. 再发送走同一套 `startReplayTurn`：用新正文/附件替换该 user，截掉其后，`session/new` + 前文再 prompt。不另开本地会话。
 4. 切会话时退出编辑态；当前会话进行中不允许进入。
 
+恢复检查点（用户消息上方一行）：
+
+1. `checkpoint.ts` 的 `checkpointRestoreTarget(messages, messageId)` 只接受一条非 `pending` 的 user 消息，返回 `{ prior: messages.slice(0, index), restored }`；assistant、未知 id、pending 一律返回 undefined。
+2. `App.restoreCheckpointFromMessage(messageId)`：若该会话在跑，先按绑定发 `cancel` 并 `finishTurn`；随后 `clearHitl` / `settleCardsForSession` / 清空该会话队列与 `editingQueueRef`、`bindRegistry.dropLocal`、`pendingRegen.delete`。一次性 patch 会话：`messages: prior`、`acpSessionId: undefined`、`acpByProvider: undefined`（旧绑定都带着被截掉的轮次，任何 Agent 的旧 ACP 会话都不能再 load 回来）、`pendingForkContext: prior.length > 0 ? buildForkContext(prior) : undefined`、`todos: []`、自动标题按 `prior` 重算（`prior` 为空时清回占位）、bump `replaySeq`。就绪时立刻 `requestSession("new")` 并清空 `appliedModelRef`，等 `models` 回来按会话原选择重发 `model.set`；离线时交给 `tryBindCurrent`。下一次发送沿用 `pendingForkContext` 包装前文，不自动重发被移除的消息。
+3. `ChatPane` 把每条非 `pending` 用户消息包成 `group/user-turn`，上方渲染 checkpoint 行（`opacity-0` 占位，hover / `focus-within` 渐显；编辑该消息时隐藏）；按钮用 lucide `RotateCcw` 图标 +「恢复检查点 / Restore Checkpoint」文案。点击打开 `ConfirmDialog`，确认后调用 `onRestoreCheckpoint(messageId)` 并返回是否成功。
+4. 确认成功时 ChatPane 退出编辑 / 队列编辑态并保留输入框里已有的草稿；只有 `composerHasContent(draft)` 为 false 且没有附件时，才把被移除消息的 `stripEnvPrompt(textOf(content))` 与附件回填到 composer 并聚焦。工作区文件本身不回滚。
+
 消息队列（进行中再发送）：
 
 1. 队列按本地会话 id 存在 `App` 内存里（`queues`），并随整份 UI state 持久化到 `chrome.storage.local` 与 Host 镜像的 `queues` 字段；hydrate 时按当前会话 id 过滤、校验正文 / 附件后恢复。队列变化算「紧急设置变化」，即使某一轮正在流式也要立刻写入，避免运行中重启丢队列。切走会话不丢；删会话时一并丢掉。
