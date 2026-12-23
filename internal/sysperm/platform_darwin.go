@@ -279,7 +279,7 @@ var appIcon []byte
 
 const (
 	helperBundleID        = "com.opensider.permission-helper"
-	helperProtocolVersion = "1"
+	helperProtocolVersion = "2"
 	helperExecutableName  = "opensider-permission-helper"
 	helperAppName         = "OpenSider Permission Helper.app"
 )
