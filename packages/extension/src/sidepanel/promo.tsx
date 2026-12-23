@@ -331,6 +331,7 @@ function Panel({
       onCancel={noop}
       onFork={noop}
       onRegenerate={noop}
+      onRestoreCheckpoint={() => false}
       onPickAttachments={noopAsync}
       onPasteImages={noopAsync}
       onUploadFiles={noopAsync}

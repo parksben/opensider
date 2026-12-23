@@ -1,5 +1,5 @@
 import type { AgentInfo, AgentModeOption, AgentModel, AgentOption, AgentProgress, AttachmentItem, ContextUsage as ContextUsageValue, CurrentPage, FsPickMode, SkillItem } from "@shared";
-import { ArrowDown, AtSign, Bot, Check, ChevronDown, ChevronRight, Copy, Cpu, Clock3, File, FileDown, Folder, FolderPen, GitFork, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
+import { ArrowDown, AtSign, Bot, Check, ChevronDown, ChevronRight, Copy, Cpu, Clock3, File, FileDown, Folder, FolderPen, GitFork, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, RotateCcw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
 import logoUrl from "../../../assets/icon.svg?url";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -44,6 +44,7 @@ import { AtMenu } from "./AtMenu";
 import { ComposerActionsMenu, type ComposerAction } from "./ComposerActionsMenu";
 import { SlashMenu } from "./SlashMenu";
 import { ComposerEditor, type ComposerHandle } from "./ComposerEditor";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ContinueDialog } from "./ContinueDialog";
 import { IconButton } from "./IconButton";
 import { kindIcon, UserRichText } from "./MentionChip";
@@ -85,6 +86,7 @@ export function ChatPane({
   onCancel,
   onFork,
   onRegenerate,
+  onRestoreCheckpoint,
   onPickAttachments,
   onPasteImages,
   onUploadFiles,
@@ -181,6 +183,7 @@ export function ChatPane({
   onCancel: () => void;
   onFork: (messageId: string) => void;
   onRegenerate: (messageId: string) => void;
+  onRestoreCheckpoint: (messageId: string) => boolean;
   onPickAttachments: (mode?: FsPickMode) => Promise<AttachmentItem[]>;
   onPasteImages: (files: File[]) => Promise<AttachmentItem[]>;
   onUploadFiles: (plan: DropPlan) => Promise<AttachmentItem[]>;
@@ -264,6 +267,7 @@ export function ChatPane({
   const [preview, setPreview] = useState<{ name: string; path: string }>();
   /** 右键已上屏的用户消息：在光标处给一个「复制完整内容」的小菜单。 */
   const [messageMenu, setMessageMenu] = useState<{ x: number; y: number; message: ChatMessage } | null>(null);
+  const [checkpointTarget, setCheckpointTarget] = useState<ChatMessage | null>(null);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   /** 连接未就绪时按下的那次发送：草稿按住，等 hostReady 再补跑一次 submit。 */
   const heldSubmitRef = useRef(false);
@@ -505,6 +509,26 @@ export function ChatPane({
   };
   startEditRef.current = startEdit;
 
+  const confirmRestoreCheckpoint = () => {
+    const message = checkpointTarget;
+    if (!message) return;
+    setCheckpointTarget(null);
+    if (!onRestoreCheckpoint(message.id)) return;
+    const hadDraft = composerHasContent(draft) || attachments.length > 0;
+    setEditingId(undefined);
+    setEditingQueueId(undefined);
+    setStash(null);
+    if (editingQueueId) onEditingQueued();
+    setMessageMenu(null);
+    if (hadDraft) return;
+    setDraft(stripEnvPrompt(textOf(message.content)));
+    setAttachments(message.attachments ? [...message.attachments] : []);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.moveCaretToEnd();
+    });
+  };
+
   const openPreview = useCallback((item: AttachmentItem) => {
     if (item.kind !== "image") return;
     setPreview({ name: item.name, path: item.path });
@@ -549,6 +573,7 @@ export function ChatPane({
     const wasQueueEdit = editingQueueRef.current;
     setEditingId(undefined);
     setEditingQueueId(undefined);
+    setCheckpointTarget(null);
     setStash(null);
     closeAtMenu();
     if (wasQueueEdit) onEditingQueuedRef.current();
@@ -772,6 +797,7 @@ export function ChatPane({
               onPreview={openPreview}
               onFork={onFork}
               onRegenerate={onRegenerate}
+              onRestoreCheckpoint={(message) => setCheckpointTarget(message)}
               onDeletePending={onDeletePending}
               onContinue={(messageId) => {
                 const cut = handoffCutoff(messages, messageId);
@@ -1138,6 +1164,17 @@ export function ChatPane({
         )}
         </div>
       </div>
+      {checkpointTarget ? (
+        <ConfirmDialog
+          locale={locale}
+          title={label("restoreCheckpointConfirmTitle")}
+          message={label("restoreCheckpointConfirmDetail")}
+          cancelLabel={label("restoreCheckpointCancel")}
+          confirmLabel={label("restoreCheckpointConfirmAction")}
+          onCancel={() => setCheckpointTarget(null)}
+          onConfirm={confirmRestoreCheckpoint}
+        />
+      ) : null}
       {messageMenu ? (
         <ContextMenu
           x={messageMenu.x}
@@ -1187,6 +1224,7 @@ const MessageThread = memo(function MessageThread({
   onPreview,
   onFork,
   onRegenerate,
+  onRestoreCheckpoint,
   onContinue,
   onDeletePending,
   onMessageMenu,
@@ -1202,6 +1240,7 @@ const MessageThread = memo(function MessageThread({
   onPreview: (item: AttachmentItem) => void;
   onFork: (messageId: string) => void;
   onRegenerate: (messageId: string) => void;
+  onRestoreCheckpoint: (message: ChatMessage) => void;
   onContinue: (messageId: string) => void;
   onDeletePending: (messageId: string) => void;
   onMessageMenu: (message: ChatMessage, x: number, y: number) => void;
@@ -1219,7 +1258,24 @@ const MessageThread = memo(function MessageThread({
       {messages.map((message, index) => {
         const gap = index === 0 ? "" : message.role === "user" ? "mt-6" : "mt-3";
         return message.role === "user" ? (
-          <div key={message.id} data-thread-anchor="" className={`flex flex-col items-end ${gap}`}>
+          <div
+            key={message.id}
+            data-thread-anchor=""
+            className={`group/user-turn flex flex-col items-end ${gap}`}
+          >
+            {!message.pending && editingId !== message.id ? (
+              <div className="mb-2 flex w-full items-center gap-1.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/user-turn:opacity-100">
+                <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-transparent to-[var(--line)]" />
+                <RippleButton
+                  onClick={() => onRestoreCheckpoint(message)}
+                  className="flex shrink-0 select-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+                >
+                  <RotateCcw size={11} aria-hidden />
+                  {t(locale, "restoreCheckpoint")}
+                </RippleButton>
+                <span aria-hidden className="h-px flex-1 bg-gradient-to-l from-transparent to-[var(--line)]" />
+              </div>
+            ) : null}
             <div
               role={message.pending || isRunning ? undefined : "button"}
               tabIndex={message.pending || isRunning ? undefined : 0}

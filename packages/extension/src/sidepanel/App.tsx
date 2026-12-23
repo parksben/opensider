@@ -33,6 +33,7 @@ import { browserToolId, browserUpdateAccepted } from "./tool-presence";
 import { ARCHIVE_CHECK_MS, ARCHIVE_REQUEST_TIMEOUT_MS, ARCHIVE_RETRY_MS, pickSessionsToArchive } from "./archive";
 import { StateChunkSink } from "../state-transfer";
 import { mergeRecoveredSessions } from "./recovery-merge";
+import { checkpointRestoreTarget } from "./checkpoint";
 import { connectSidebar } from "./bridge";
 import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoItem } from "./chat-types";
 import { AgentSetup } from "./components/AgentSetup";
@@ -2924,6 +2925,42 @@ export function App() {
     });
   };
 
+  const restoreCheckpointFromMessage = (messageId: string) => {
+    const source = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    if (!source) return false;
+    const target = checkpointRestoreTarget(source.messages, messageId);
+    if (!target) return false;
+    const { prior } = target;
+    const wasRunning = runningIdsRef.current.has(source.id);
+    if (wasRunning) {
+      const acpId = boundAcpId(source, selectedProviderRef.current) ?? source.acpSessionId;
+      if (acpId) sendRef.current({ type: "cancel", sessionId: acpId });
+      finishTurn(source.id);
+    }
+    clearHitl(source.id);
+    settleCardsForSession(source.id);
+    if (queuesRef.current[source.id]) setSessionQueue(source.id, []);
+    if (editingQueueRef.current?.sessionId === source.id) editingQueueRef.current = null;
+    bindRegistry.current.dropLocal(source.id);
+    pendingRegen.current.delete(source.id);
+    setReplaySeq((value) => value + 1);
+    patchSession(source.id, (session) => ({
+      ...session,
+      acpSessionId: undefined,
+      acpByProvider: undefined,
+      pendingForkContext: prior.length > 0 ? buildForkContext(prior) : undefined,
+      messages: prior,
+      todos: [],
+      title: prior.length > 0 ? nextSessionTitle(session, prior) : session.titleManual ? session.title : "",
+      updatedAt: new Date().toISOString(),
+    }));
+    if (statusRef.current === "ready") {
+      appliedModelRef.current = "";
+      requestSession("new", source.id);
+    }
+    return true;
+  };
+
   // 「检查更新」的可见结果：checking → 有新版本直接开模态窗；没有则短暂亮「暂无新版本」，
   // 等不到 Host 回话（离线 / 桥接没起来）亮「检查失败」。后两者 1.5s 后回原样。
   // 只用稳定的 setter 与 ref，所以消息处理那边拿旧闭包调用也不会读到过期值。
@@ -3048,6 +3085,7 @@ export function App() {
               onCancel={onCancel}
               onFork={forkFromMessage}
               onRegenerate={regenerateFromMessage}
+              onRestoreCheckpoint={restoreCheckpointFromMessage}
               onPickAttachments={onPickAttachments}
               onPasteImages={onPasteImages}
               onUploadFiles={onUploadFiles}
