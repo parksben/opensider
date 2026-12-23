@@ -218,6 +218,16 @@ First read https://raw.githubusercontent.com/parksben/opensider/main/skills/open
 4. 已经存在的非空标题（含旧会话里由首条正文截出的标题）不自动重新生成；后续消息也不改动标题。只有清空首个用户消息、恢复检查点回到空历史等使首轮对话不再成立的场景，才把自动标题清回占位并在下次首轮回复后重新生成。
 5. 生成失败、超时、旧 Host 不支持或返回空标题时保持默认标题，不打断聊天也不弹全局错误提示；同一轮失败不因流式更新反复重试，后续对话继续时可重新尝试。删除、重命名、断线、恢复检查点、编辑首条消息时必须丢弃过期请求与迟到结果，避免重复生成或写回错误标题。
 
+### 系统权限（macOS / Windows / Linux）
+
+1. macOS 上录音（麦克风）、录屏（屏幕录制）、辅助功能、自动化（Apple Events）需要授予稳定的 App 身份，而不是把裸 Host 二进制拖进权限列表。两端插件共用一个 `OpenSider Permission Helper.app`（固定 bundle ID、Info.plist 用途说明、应用图标，放在 `~/.opensider/runtime/` 下）。
+2. 权限引导使用原生窗口：展示可拖拽的 OpenSider 图标（拖成文件 URL）、各权限当前状态、每行的「打开设置」和「在访达中显示」。打开时自动打开对应「系统设置」隐私面板，并按需触发系统授权请求（麦克风/辅助功能/屏幕录制的标准 API）；用户可直接把窗口图标拖进面板列表。窗口关闭后即可重新从侧栏/CLI 打开刷新状态。
+3. 权限引导不在普通聊天或启动时打扰。设置抽屉提供「系统权限」区块（状态、刷新、打开权限辅助）；Agent 工具调用出现录音/录屏/自动化相关命令时，Host 检查对应权限并在缺失时自动打开权限引导（同能力短时间去重）。`permissions.status` / `permissions.open` 协议与 `opensider permissions status|open|ensure|run` CLI 提供同一能力；旧 Host 返回 `host.unsupported` 时侧栏静默降级。
+4. macOS 上 `permissions run -- <command>` 及需要权限的操作通过 LaunchServices 启动 Helper App 后由 Helper 执行子进程，使 TCC 归因到 Helper 的稳定身份；直接跑在 Host / Chrome / VS Code 子进程里的命令仍归因于各自负责 App，不能当成已授予 Helper 权限。浏览器工作区 `AGENTS.md` 告知 Agent 在需要系统权限时使用 OpenSider 权限检查/运行命令。
+5. Windows 没有按 App 拖拽授权机制：权限页展示诊断与说明，麦克风等给出 `ms-settings:` 系统设置深链；屏幕采集与 UI 自动化通常无需授权，提权由标准 UAC 完成。
+6. Linux 展示平台诊断：X11 一般无需权限；Wayland 录屏依赖 `xdg-desktop-portal` ScreenCast，自动化依赖 `ydotool` / uinput / AT-SPI 等，给出安装/确认指引；不伪造无法生效的拖拽授权窗口。
+7. Helper 由 Host 从当前二进制生成并 ad-hoc 签名；没有 Developer ID 时，升级/重编后签名身份变化可能导致系统要求重新授权，权限页要能提示刷新。后续有 Developer ID 时同一 Helper bundle ID 可直接复用稳定签名身份。
+
 ### 工作区与会话
 
 1. 所有页面共用一个工作区：`~/.opensider/workspace`。页面工具、快照、命令文件不随聊天会话切换。Host 每次启动 / 安装都会确保存在 `outputs/`（0755）。用户会打开的任务产物（html / pdf / md / 图片等）应写在 `outputs/`（相对工作区 cwd），不要落在工作区根目录和 `AGENTS.md`、`browser/` 混在一起。草稿、临时文件可以放别处。这是工作区约定，**不**拦截 Agent 的 Write / Shell。写完后仍须 `reportArtifacts`。
