@@ -227,6 +227,7 @@ First read https://raw.githubusercontent.com/parksben/opensider/main/skills/open
 5. Windows 没有按 App 拖拽授权机制：权限页展示诊断与说明，麦克风等给出 `ms-settings:` 系统设置深链；屏幕采集与 UI 自动化通常无需授权，提权由标准 UAC 完成。
 6. Linux 展示平台诊断：X11 一般无需权限；Wayland 录屏依赖 `xdg-desktop-portal` ScreenCast，自动化依赖 `ydotool` / uinput / AT-SPI 等，给出安装/确认指引；不伪造无法生效的拖拽授权窗口。
 7. Helper 由 Host 从当前二进制生成并 ad-hoc 签名；没有 Developer ID 时，升级/重编后签名身份变化可能导致系统要求重新授权，权限页要能提示刷新。后续有 Developer ID 时同一 Helper bundle ID 可直接复用稳定签名身份。
+8. 内置 Agent 指引必须按当前操作系统生成，而不是把三平台规则混在一起：浏览器工作区 `AGENTS.md` / `CLAUDE.md` 的平台化「System permissions」段落说明该平台的授权归属、`permissions status|ensure|open|run` 用法、需要用户操作时如何提示并等待重试，且不误导用户拖拽裸 Host 或浏览器；Windows / Linux 使用各自诊断与引导，不套用 macOS 拖拽 Helper 机制。安装 / 体检 skill 的 `references/platforms.md` 同步记录三平台权限模型，供安装 / 体检 Agent 解释。
 
 ### 工作区与会话
 
