@@ -222,7 +222,7 @@ First read https://raw.githubusercontent.com/parksben/opensider/main/skills/open
 
 1. macOS 上录音（麦克风）、录屏（屏幕录制）、辅助功能、自动化（Apple Events）需要授予稳定的 App 身份，而不是把裸 Host 二进制拖进权限列表。两端插件共用一个 `OpenSider Permission Helper.app`（固定 bundle ID、Info.plist 用途说明、应用图标，放在 `~/.opensider/runtime/` 下）。
 2. 权限引导使用原生窗口：展示可拖拽的 OpenSider 图标（拖成文件 URL）、各权限当前状态、「在访达中显示」，以及每行一个「状态 + 入口」合并按钮。未授权时按钮可点击，触发对应授权请求后打开「系统设置」面板；已授权时按钮显示「已授权」且为 disabled。打开时自动打开对应「系统设置」隐私面板，并按需触发系统授权请求（麦克风/辅助功能/屏幕录制的标准 API；自动化通过 `AEDeterminePermissionToAutomateTarget` 带用户提示触发，使 Helper 出现在「自动化」列表中）。屏幕录制/辅助功能等支持拖入的面板仍可把窗口图标拖进列表；自动化不依赖拖拽。窗口关闭后即可重新从侧栏/CLI 打开刷新状态。
-3. 权限引导不在普通聊天或启动时打扰。设置页提供「系统权限」区块：刷新与打开权限辅助都是带文字的明确按钮（不是纯 icon 小按钮）；每行把授权状态与授权入口合并为一个按钮，已授权时显示「已授权」的 disabled 状态，其他状态按能力统一展示为可点击或不可点击的按钮。进入页面、locale 变化、窗口重新获得焦点或页面恢复可见时立即刷新状态；当存在「需要授权 / 请在设置中确认」的条目时静默轮询，使系统设置中的权限变更尽快反映到 UI。Agent 工具调用出现录音/录屏/自动化相关命令时，Host 检查对应权限并在缺失时自动打开权限引导（同能力短时间去重）。`permissions.status` / `permissions.open` 协议与 `opensider permissions status|open|ensure|run` CLI 提供同一能力；旧 Host 返回 `host.unsupported` 时侧栏静默降级。
+3. 权限引导不在普通聊天或启动时打扰。设置页提供「系统权限」区块，视觉风格与设置页其他板块保持一致（相同卡片背景/边框/圆角与按钮大小、圆角、边框风格），标题与内容之间以及最后一行说明文字与上方条目之间留出清晰间距；刷新与底部的「权限申请引导」（英文 `Permission request guide`）都是带文字的明确按钮（不是纯 icon 小按钮）；每行把授权状态与授权入口合并为一个按钮，已授权时显示「已授权」的 disabled 状态，其他状态按能力统一展示为可点击或不可点击的按钮。进入页面、locale 变化、窗口重新获得焦点或页面恢复可见时立即刷新状态；当存在「需要授权 / 请在设置中确认」的条目时静默轮询，使系统设置中的权限变更尽快反映到 UI。Agent 工具调用出现录音/录屏/自动化相关命令时，Host 检查对应权限并在缺失时自动打开权限引导（同能力短时间去重）。`permissions.status` / `permissions.open` 协议与 `opensider permissions status|open|ensure|run` CLI 提供同一能力；旧 Host 返回 `host.unsupported` 时侧栏静默降级。
 4. macOS 上 `permissions run -- <command>` 及需要权限的操作通过 LaunchServices 启动 Helper App 后由 Helper 执行子进程，使 TCC 归因到 Helper 的稳定身份；直接跑在 Host / Chrome / VS Code 子进程里的命令仍归因于各自负责 App，不能当成已授予 Helper 权限。浏览器工作区 `AGENTS.md` 告知 Agent 在需要系统权限时使用 OpenSider 权限检查/运行命令。
 5. Windows 没有按 App 拖拽授权机制：权限页展示诊断与说明，麦克风等给出 `ms-settings:` 系统设置深链；屏幕采集与 UI 自动化通常无需授权，提权由标准 UAC 完成。
 6. Linux 展示平台诊断：X11 一般无需权限；Wayland 录屏依赖 `xdg-desktop-portal` ScreenCast，自动化依赖 `ydotool` / uinput / AT-SPI 等，给出安装/确认指引；不伪造无法生效的拖拽授权窗口。
@@ -240,7 +240,7 @@ First read https://raw.githubusercontent.com/parksben/opensider/main/skills/open
    - 抽屉模式与宽度持久化；默认自动收起；旧状态 `sessionsOpen: true` 迁移为常驻；删除抽屉内原有的「会话 / 设置」切换 tab。
    - 切换导航 tab 不丢失当前聊天草稿、滚动位置与运行状态（会话页面保持挂载）。
 5. 「Agent」tab 展示 Host 上报的全部可连接 Agent 列表，列表顶部展示小字提示「点击以切换系统默认 Agent」；卡片展示名称、图标与连接状态；当前使用的 Agent 有 active 高亮；点击切换复用现有 `pickAgent` 逻辑：有运行中任务时弹现有确认框，连接中展示进度与取消，列表为空时提供重新扫描；首次使用/未连接时「会话」tab 保留现有 Agent 连接引导。
-6. 「设置」tab 将原设置面板抽成独立页面：主题（浅色/深色/跟随设备）与语言改成横向平铺的按钮组切换；保留系统权限面板、版本信息；「检查更新」与「一键卸载」按钮放在同一行展示。系统权限面板遵循《系统权限》中的明确按钮、状态与入口合并、即时刷新策略。
+6. 「设置」tab 将原设置面板抽成独立页面：主题（浅色/深色/跟随设备）与语言改成横向平铺的按钮组切换；保留系统权限面板、版本信息；「检查更新」与「一键卸载」按钮放在同一行展示。各板块统一使用相同的卡片背景、边框、圆角和内边距，操作按钮统一高度/圆角/边框/hover 风格；分段切换控件外层保留单层边框，内部选中的按钮不再画边框，只用投影与底色区分 active。系统权限面板遵循《系统权限》中的明确按钮、状态与入口合并、即时刷新策略。
 7. 当前会话消息区域不得因消息中的长 URL、inline code、代码块、表格或其他不可断词内容撑宽容器而出现横向滚动条：正文与 code/pre 内容必须允许强制断行，宽表格/Mermaid 只在各自容器内滚动，外层消息滚动容器只纵向滚动。
 
 ### 工作区与会话
