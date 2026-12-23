@@ -514,19 +514,11 @@ export function ChatPane({
     if (!message) return;
     setCheckpointTarget(null);
     if (!onRestoreCheckpoint(message.id)) return;
-    const hadDraft = composerHasContent(draft) || attachments.length > 0;
     setEditingId(undefined);
     setEditingQueueId(undefined);
     setStash(null);
     if (editingQueueId) onEditingQueued();
     setMessageMenu(null);
-    if (hadDraft) return;
-    setDraft(stripEnvPrompt(textOf(message.content)));
-    setAttachments(message.attachments ? [...message.attachments] : []);
-    requestAnimationFrame(() => {
-      composerRef.current?.focus();
-      composerRef.current?.moveCaretToEnd();
-    });
   };
 
   const openPreview = useCallback((item: AttachmentItem) => {

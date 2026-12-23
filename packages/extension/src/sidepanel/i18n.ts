@@ -229,7 +229,7 @@ const copy = {
     restoreCheckpointConfirmTitle: "Restore this checkpoint?",
     restoreCheckpointConfirmDetail:
       "This removes this message and every message after it, and rebuilds the agent context from the earlier conversation.",
-    restoreCheckpointConfirmAction: "Restore",
+    restoreCheckpointConfirmAction: "Confirm",
     restoreCheckpointCancel: "Cancel",
     copyReply: "Copy",
     copiedReply: "Copied",
@@ -506,7 +506,7 @@ const copy = {
     restoreCheckpoint: "恢复检查点",
     restoreCheckpointConfirmTitle: "恢复到这个检查点？",
     restoreCheckpointConfirmDetail: "将移除这条消息及之后的全部消息，并用之前的对话重建 Agent 上下文。",
-    restoreCheckpointConfirmAction: "恢复",
+    restoreCheckpointConfirmAction: "确认",
     restoreCheckpointCancel: "取消",
     copyReply: "复制",
     copiedReply: "已复制",
