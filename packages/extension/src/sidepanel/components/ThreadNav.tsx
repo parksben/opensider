@@ -136,7 +136,7 @@ function ThreadNavView({
   };
 
   return (
-    <div className="pointer-events-none absolute inset-y-0 right-1 z-20 flex items-center">
+    <div className="pointer-events-none absolute inset-y-0 right-2.5 z-20 flex items-center">
       <div
         role="navigation"
         aria-label={label("threadNav")}
