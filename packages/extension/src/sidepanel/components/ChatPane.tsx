@@ -53,6 +53,7 @@ import { ImagePreview } from "./ImagePreview";
 import { QueuedMessageList } from "./QueuedMessageList";
 import { RippleButton } from "./RippleButton";
 import { TextFold } from "./TextFold";
+import { ThreadNav } from "./ThreadNav";
 import { ArtifactList } from "./ArtifactList";
 import { TodoList } from "./TodoList";
 import { ToolCard } from "./ToolCard";
@@ -762,55 +763,60 @@ export function ChatPane({
           </div>
         </div>
       ) : null}
-      {messages.length === 0 ? (
-        <div className="flex min-h-0 w-full flex-1 select-none flex-col items-center justify-center">
-          <img src={logoUrl} alt="" width={120} height={120} aria-hidden="true" draggable={false} className="opacity-30 saturate-[.2]" />
-          <p className="mt-4 w-full px-[min(200px,max(1rem,calc(50%-12rem)))] text-center text-[12px] leading-relaxed text-[var(--muted)] opacity-55">
-            {label("emptyHint")}
-          </p>
-        </div>
-      ) : (
-        <div
-          ref={listRef}
-          className="cs-thread flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto px-6"
-        >
-          <div aria-hidden className="min-h-0 flex-1" />
-          <div data-thread-body="" className="min-w-0 max-w-full shrink-0 py-3">
-            <MessageThread
-              locale={locale}
-              sessionId={sessionId}
-              messages={messages}
-              isRunning={isRunning}
-              editingId={editingId}
-              models={models}
-              page={page}
-              onStartEdit={onStartEdit}
-              onMessageMenu={openMessageMenu}
-              onPreview={openPreview}
-              onFork={onFork}
-              onRegenerate={onRegenerate}
-              onRestoreCheckpoint={(message) => setCheckpointTarget(message)}
-              onDeletePending={onDeletePending}
-              onContinue={(messageId) => {
-                const cut = handoffCutoff(messages, messageId);
-                if (!cut) return;
-                const prompt = buildHandoffPrompt({
-                  locale,
-                  statePath: statePath || "~/.opensider/ui-state.json",
-                  sessionId,
-                  beforeRound: cut.beforeRound,
-                  throughMessageId: cut.throughMessageId,
-                  nextRoundMessageId: cut.nextRoundMessageId,
-                  pageTitle: page?.title,
-                  pageUrl: page?.url,
-                });
-                setHandoff({ prompt });
-              }}
-            />
-            <div ref={threadEndRef} aria-hidden className="h-px w-full" />
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {messages.length === 0 ? (
+          <div className="flex min-h-0 w-full flex-1 select-none flex-col items-center justify-center">
+            <img src={logoUrl} alt="" width={120} height={120} aria-hidden="true" draggable={false} className="opacity-30 saturate-[.2]" />
+            <p className="mt-4 w-full px-[min(200px,max(1rem,calc(50%-12rem)))] text-center text-[12px] leading-relaxed text-[var(--muted)] opacity-55">
+              {label("emptyHint")}
+            </p>
           </div>
-        </div>
-      )}
+        ) : (
+          <div
+            ref={listRef}
+            className="cs-thread flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto px-6"
+          >
+            <div aria-hidden className="min-h-0 flex-1" />
+            <div data-thread-body="" className="min-w-0 max-w-full shrink-0 py-3">
+              <MessageThread
+                locale={locale}
+                sessionId={sessionId}
+                messages={messages}
+                isRunning={isRunning}
+                editingId={editingId}
+                models={models}
+                page={page}
+                onStartEdit={onStartEdit}
+                onMessageMenu={openMessageMenu}
+                onPreview={openPreview}
+                onFork={onFork}
+                onRegenerate={onRegenerate}
+                onRestoreCheckpoint={(message) => setCheckpointTarget(message)}
+                onDeletePending={onDeletePending}
+                onContinue={(messageId) => {
+                  const cut = handoffCutoff(messages, messageId);
+                  if (!cut) return;
+                  const prompt = buildHandoffPrompt({
+                    locale,
+                    statePath: statePath || "~/.opensider/ui-state.json",
+                    sessionId,
+                    beforeRound: cut.beforeRound,
+                    throughMessageId: cut.throughMessageId,
+                    nextRoundMessageId: cut.nextRoundMessageId,
+                    pageTitle: page?.title,
+                    pageUrl: page?.url,
+                  });
+                  setHandoff({ prompt });
+                }}
+              />
+              <div ref={threadEndRef} aria-hidden className="h-px w-full" />
+            </div>
+          </div>
+        )}
+        {messages.length > 0 ? (
+          <ThreadNav locale={locale} sessionId={sessionId} messages={messages} threadRef={listRef} />
+        ) : null}
+      </div>
       <div className="sticky bottom-0 bg-gradient-to-t from-[var(--ink)] via-[var(--ink)] to-transparent px-6 pb-3 pt-2">
         <div className="relative">
           {awayFromBottom ? (
@@ -1252,6 +1258,7 @@ const MessageThread = memo(function MessageThread({
         return message.role === "user" ? (
           <div
             key={message.id}
+            data-user-turn-id={message.id}
             data-thread-anchor=""
             className={`group/user-turn flex min-w-0 max-w-full flex-col items-end ${gap}`}
           >
