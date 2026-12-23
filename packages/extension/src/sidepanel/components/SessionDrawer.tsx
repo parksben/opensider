@@ -216,7 +216,7 @@ export function SessionDrawer({
     const move = (event: globalThis.PointerEvent) => {
       const drag = dragRef.current;
       if (!drag) return;
-      onWidth(clampSessionDrawerWidth(drag.startWidth + (drag.startX - event.clientX)));
+      onWidth(clampSessionDrawerWidth(drag.startWidth + (event.clientX - drag.startX)));
     };
     const stop = () => {
       if (!dragRef.current) return;
@@ -286,10 +286,10 @@ export function SessionDrawer({
       onPointerLeave={() => {
         if (variant === "overlay" && !interactionHold) onHoverLeave?.();
       }}
-      className={`flex h-full min-h-0 flex-col border-l border-[var(--line)] bg-[var(--panel)] ${
+      className={`flex h-full min-h-0 flex-col border-r border-[var(--line)] bg-[var(--panel)] ${
         variant === "overlay"
-          ? `absolute inset-y-0 right-0 z-30 max-w-[calc(100%-16px)] shadow-2xl transition-[transform,opacity] duration-200 ease-out ${
-              open ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none translate-x-full opacity-0"
+          ? `absolute inset-y-0 left-0 z-30 max-w-[calc(100%-16px)] shadow-2xl transition-[transform,opacity] duration-200 ease-out ${
+              open ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none -translate-x-full opacity-0"
             }`
           : `relative shrink-0 ${dragging ? "" : "transition-[width] duration-150 ease-out"}`
       }`}
@@ -306,17 +306,17 @@ export function SessionDrawer({
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft") {
             event.preventDefault();
-            onWidth(clampSessionDrawerWidth(width + 16));
+            onWidth(clampSessionDrawerWidth(width - 16));
           }
           if (event.key === "ArrowRight") {
             event.preventDefault();
-            onWidth(clampSessionDrawerWidth(width - 16));
+            onWidth(clampSessionDrawerWidth(width + 16));
           }
         }}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none before:absolute before:inset-y-0 before:left-[3px] before:w-px before:bg-transparent hover:before:bg-[var(--brass)]"
+        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none before:absolute before:inset-y-0 before:right-[3px] before:w-px before:bg-transparent hover:before:bg-[var(--brass)]"
       />
       <div
-        className={`pointer-events-none absolute inset-y-0 left-0 w-px ${
+        className={`pointer-events-none absolute inset-y-0 right-0 w-px ${
           dragging ? "bg-[var(--brass)]" : "bg-transparent"
         }`}
       />

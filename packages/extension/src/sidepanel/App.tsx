@@ -19,7 +19,7 @@ import type {
   TabControlState,
 } from "@shared";
 import { HANDOFF_CARD_TTL_MS } from "@shared";
-import { MousePointer2 } from "lucide-react";
+import { ChevronRight, MousePointer2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { encodeImageBlob } from "../image-encode";
 import { fileToBase64, type DropPlan } from "./file-drop";
@@ -331,6 +331,7 @@ export function App() {
   const elementPickId = useRef("");
   const runningIdsRef = useRef<Set<string>>(new Set());
   const permissionsRequestRef = useRef("");
+  const permissionsRequestSilentRef = useRef(false);
   const permissionsWatchdogRef = useRef(0);
   const drawerCloseTimerRef = useRef(0);
   const titleJobsRef = useRef(new Map<string, TitleJob>());
@@ -795,33 +796,46 @@ export function App() {
     window.clearTimeout(permissionsWatchdogRef.current);
     permissionsWatchdogRef.current = 0;
     permissionsRequestRef.current = "";
+    permissionsRequestSilentRef.current = false;
     setPermissionsLoading(false);
   };
 
-  const requestPermissions = (kind: "status" | "open", capabilities?: SystemPermission[]) => {
+  const requestPermissions = (
+    kind: "status" | "open",
+    capabilities?: SystemPermission[],
+    options?: { silent?: boolean },
+  ) => {
+    const silent = options?.silent === true;
+    if (silent && permissionsRequestRef.current) return;
     if (statusRef.current !== "ready") {
-      setSystemPermissions({
-        platform: "",
-        rows: [],
-        error: t(localeRef.current, "permissionsUnavailable"),
-      });
-      setPermissionsLoading(false);
+      if (!silent) {
+        setSystemPermissions({
+          platform: "",
+          rows: [],
+          error: t(localeRef.current, "permissionsUnavailable"),
+        });
+        setPermissionsLoading(false);
+      }
       return;
     }
     const requestId = crypto.randomUUID();
     permissionsRequestRef.current = requestId;
-    setPermissionsLoading(true);
+    permissionsRequestSilentRef.current = silent;
+    if (!silent) setPermissionsLoading(true);
     window.clearTimeout(permissionsWatchdogRef.current);
     permissionsWatchdogRef.current = window.setTimeout(() => {
       if (permissionsRequestRef.current !== requestId) return;
+      const wasSilent = permissionsRequestSilentRef.current;
       permissionsRequestRef.current = "";
+      permissionsRequestSilentRef.current = false;
+      if (wasSilent) return;
       setPermissionsLoading(false);
       setSystemPermissions((current) => current ?? {
         platform: "",
         rows: [],
         error: t(localeRef.current, "permissionsUnavailable"),
       });
-    }, 15_000);
+    }, silent ? 8_000 : 15_000);
     const locale = localeRef.current;
     if (kind === "status") {
       sendRef.current({ type: "permissions.status", requestId, locale });
@@ -830,7 +844,8 @@ export function App() {
     }
   };
 
-  const refreshSystemPermissions = () => requestPermissions("status");
+  const refreshSystemPermissions = (options?: { silent?: boolean }) =>
+    requestPermissions("status", undefined, options);
   const openSystemPermissions = (capabilities?: SystemPermission[]) =>
     requestPermissions("open", capabilities);
 
@@ -3312,12 +3327,6 @@ export function App() {
 
   return (
     <div className="flex h-full min-h-0">
-      <NavRail
-        locale={locale}
-        activeTab={activeTab}
-        updateAvailable={updateAvailable}
-        onSelect={setActiveTab}
-      />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Header
           locale={locale}
@@ -3331,6 +3340,23 @@ export function App() {
           onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {activeTab === "sessions" && drawerPinned ? (
+            <SessionDrawer
+              variant="sidebar"
+              locale={locale}
+              width={drawerWidth}
+              sessions={sessions}
+              selectedId={selected.id}
+              runningIds={runningIds}
+              onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
+              onSelect={switchSession}
+              onRename={renameSession}
+              onDelete={deleteSession}
+              onPin={pinSession}
+              onRestore={restoreArchivedSession}
+              onNewSession={newSession}
+            />
+          ) : null}
           <div
             ref={mainColumnRef}
             className={`${activeTab === "sessions" ? "flex flex-col" : "hidden"} min-h-0 min-w-0 flex-1`}
@@ -3588,39 +3614,26 @@ export function App() {
               onOpenPermissions={openSystemPermissions}
             />
           ) : null}
-          {activeTab === "sessions" && drawerPinned ? (
-            <SessionDrawer
-              variant="sidebar"
-              locale={locale}
-              width={drawerWidth}
-              sessions={sessions}
-              selectedId={selected.id}
-              runningIds={runningIds}
-              onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
-              onSelect={switchSession}
-              onRename={renameSession}
-              onDelete={deleteSession}
-              onPin={pinSession}
-              onRestore={restoreArchivedSession}
-              onNewSession={newSession}
-            />
-          ) : null}
           {activeTab === "sessions" && !drawerPinned ? (
             <>
-              <button
-                type="button"
-                aria-label={t(locale, "expandSessions")}
-                title={t(locale, "expandSessions")}
-                onPointerEnter={openSessionDrawer}
-                onFocus={openSessionDrawer}
-                onClick={openSessionDrawer}
-                className="group absolute inset-y-0 right-0 z-20 flex w-3 items-center justify-end focus:outline-none"
-              >
-                <span
-                  aria-hidden
-                  className="mr-px h-14 w-1 rounded-l-full bg-[var(--line)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
-                />
-              </button>
+              {!drawerOverlayOpen ? (
+                <button
+                  type="button"
+                  aria-label={t(locale, "expandSessions")}
+                  title={t(locale, "expandSessions")}
+                  onPointerEnter={openSessionDrawer}
+                  onFocus={openSessionDrawer}
+                  onClick={openSessionDrawer}
+                  className="group absolute inset-y-0 left-0 z-20 flex w-5 items-center justify-start focus:outline-none"
+                >
+                  <span
+                    aria-hidden
+                    className="flex h-16 w-4 items-center justify-center rounded-r-md border border-l-0 border-[var(--line)] bg-[var(--panel)] text-[var(--muted)] shadow-sm transition-colors group-hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] group-hover:text-[var(--brass)] group-focus-visible:border-[var(--brass)] group-focus-visible:text-[var(--brass)]"
+                  >
+                    <ChevronRight size={12} />
+                  </span>
+                </button>
+              ) : null}
               <SessionDrawer
                 variant="overlay"
                 open={drawerOverlayOpen}
@@ -3644,6 +3657,12 @@ export function App() {
           ) : null}
         </div>
       </div>
+      <NavRail
+        locale={locale}
+        activeTab={activeTab}
+        updateAvailable={updateAvailable}
+        onSelect={setActiveTab}
+      />
       {pickingElement ? (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--overlay)] px-5 backdrop-blur-md">
           <div className="flex max-w-[17rem] flex-col items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--panel)]/92 px-5 py-4 text-center shadow-2xl">

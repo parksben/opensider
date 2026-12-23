@@ -32,15 +32,40 @@ export function SettingsPage({
   onShowUninstall: () => void;
   systemPermissions?: SystemPermissionsReport;
   permissionsLoading: boolean;
-  onRefreshPermissions: () => void;
+  onRefreshPermissions: (options?: { silent?: boolean }) => void;
   onOpenPermissions: (capabilities?: SystemPermission[]) => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
   const refreshRef = useRef(onRefreshPermissions);
   refreshRef.current = onRefreshPermissions;
+  const hasPending = !systemPermissions ||
+    systemPermissions.rows.some((row) => row.status === "needs_action" || row.status === "unknown");
+
   useEffect(() => {
     refreshRef.current();
   }, [locale]);
+
+  useEffect(() => {
+    const refreshOnReturn = () => {
+      if (document.hidden) return;
+      refreshRef.current({ silent: true });
+    };
+    window.addEventListener("focus", refreshOnReturn);
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    return () => {
+      window.removeEventListener("focus", refreshOnReturn);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasPending) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      refreshRef.current({ silent: true });
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [hasPending]);
 
   const unknown = label("versionUnknown");
   const feedback = checkState === "current" || checkState === "failed";
@@ -82,7 +107,7 @@ export function SettingsPage({
           locale={locale}
           report={systemPermissions}
           loading={permissionsLoading}
-          onRefresh={onRefreshPermissions}
+          onRefresh={() => onRefreshPermissions()}
           onOpen={onOpenPermissions}
         />
 

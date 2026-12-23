@@ -52,6 +52,7 @@ export function AgentPage({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-[36rem] flex-col gap-2.5 px-3.5 py-4">
+        <p className="m-0 px-0.5 text-[11.5px] text-[var(--muted)]">{label("agentPageHint")}</p>
         {connecting ? (
           <div className="flex flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
             <div className="flex items-center justify-between gap-2">

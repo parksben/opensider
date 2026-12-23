@@ -99,6 +99,19 @@ static void opensider_perm_request(int cap) {
       AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
       break;
     }
+    case 3: {
+      // Ask System Events for consent so macOS registers the Helper in the Automation
+      // list; that pane does not accept dragged app bundles.
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        const char *bundle = "com.apple.systemevents";
+        AEAddressDesc target;
+        if (AECreateDesc(typeApplicationBundleID, bundle, (long)strlen(bundle), &target) == noErr) {
+          (void)AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, true);
+          AEDisposeDesc(&target);
+        }
+      });
+      break;
+    }
     default:
       break;
   }
@@ -134,7 +147,14 @@ static void opensider_perm_request(int cap) {
 - (void)close:(id)sender;
 @end
 @implementation OpenSiderPermActionTarget
-- (void)openSettings:(id)sender { (void)sender; opensider_perm_open_settings(self.capability); }
+- (void)openSettings:(id)sender {
+  (void)sender;
+  int cap = self.capability;
+  opensider_perm_request(cap);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    opensider_perm_open_settings(cap);
+  });
+}
 - (void)reveal:(id)sender {
   (void)sender;
   if (self.bundlePath.length > 0) {
@@ -210,18 +230,18 @@ static void opensider_perm_show_ui(const char *jsonC, const char *bundlePathC) {
       if (![row isKindOfClass:[NSDictionary class]]) continue;
       CGFloat y = rowsTop - 80.0 * (CGFloat)i - 72;
       int cap = [row[@"cap"] intValue];
-      [root addSubview:opensider_perm_text(row[@"name"] ?: @"", 13, YES, nil, NSMakeRect(24, y + 42, 280, 20))];
-      [root addSubview:opensider_perm_text(row[@"status"] ?: @"", 12, NO, [NSColor secondaryLabelColor], NSMakeRect(304, y + 42, 292, 20))];
-      [root addSubview:opensider_perm_text(row[@"detail"] ?: @"", 11, NO, [NSColor secondaryLabelColor], NSMakeRect(24, y + 2, 464, 36))];
-      if ([row[@"showAction"] boolValue]) {
-        OpenSiderPermActionTarget *target = [[OpenSiderPermActionTarget alloc] init];
-        target.capability = cap;
-        target.bundlePath = bundlePath;
-        [targets addObject:target];
-        NSButton *button = [NSButton buttonWithTitle:(spec[@"openLabel"] ?: @"Open Settings") target:target action:@selector(openSettings:)];
-        button.frame = NSMakeRect(500, y + 32, 98, 28);
-        [root addSubview:button];
-      }
+      [root addSubview:opensider_perm_text(row[@"name"] ?: @"", 13, YES, nil, NSMakeRect(24, y + 42, 170, 20))];
+      [root addSubview:opensider_perm_text(row[@"detail"] ?: @"", 11, NO, [NSColor secondaryLabelColor], NSMakeRect(24, y + 2, 360, 36))];
+      OpenSiderPermActionTarget *target = [[OpenSiderPermActionTarget alloc] init];
+      target.capability = cap;
+      target.bundlePath = bundlePath;
+      [targets addObject:target];
+      NSButton *button = [NSButton buttonWithTitle:(row[@"status"] ?: @"") target:target action:@selector(openSettings:)];
+      button.frame = NSMakeRect(410, y + 34, 186, 28);
+      button.font = [NSFont systemFontOfSize:12];
+      button.bezelStyle = NSBezelStyleRounded;
+      button.enabled = [row[@"showAction"] boolValue];
+      [root addSubview:button];
     }
 
     OpenSiderPermActionTarget *common = [[OpenSiderPermActionTarget alloc] init];
@@ -244,7 +264,7 @@ static void opensider_perm_show_ui(const char *jsonC, const char *bundlePathC) {
     }
     if (openCap >= 0 && openCap < 4) {
       int cap = openCap;
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         opensider_perm_open_settings(cap);
       });
     }
@@ -652,8 +672,8 @@ func buildUISpec(statuses map[Capability]Status, capabilities []Capability, loca
 	zh := IsChinese(locale)
 	spec := helperUISpec{
 		Title:       "OpenSider permissions",
-		Subtitle:    "Allow OpenSider Permission Helper to use the system permissions below. Drag the icon into the matching Settings list, or click Open Settings on a row.",
-		DragHint:    "Drag the icon into the permission list; you can also Reveal in Finder and drag it from there.",
+		Subtitle:    "Allow OpenSider Permission Helper to use the system permissions below. Click a row's button to grant access or open the matching Settings pane.",
+		DragHint:    "Drag the icon into Settings panes that accept drops; you can also Reveal in Finder and drag it from there.",
 		OpenLabel:   "Open Settings",
 		RevealLabel: "Reveal in Finder",
 		DoneLabel:   "Done",
@@ -662,8 +682,8 @@ func buildUISpec(statuses map[Capability]Status, capabilities []Capability, loca
 	}
 	if zh {
 		spec.Title = "OpenSider 系统权限"
-		spec.Subtitle = "允许 OpenSider Permission Helper 访问下面列出的系统权限。把图标拖进对应系统设置列表，或点击每行的“打开设置”。"
-		spec.DragHint = "拖拽图标到系统设置权限列表；也可点「在访达中显示」后从访达拖入。"
+		spec.Subtitle = "允许 OpenSider Permission Helper 访问下面列出的系统权限。点击每行按钮授权或打开对应系统设置。"
+		spec.DragHint = "支持拖入的系统设置面板可直接拖拽图标；也可点「在访达中显示」后从访达拖入。"
 		spec.OpenLabel = "打开设置"
 		spec.RevealLabel = "在访达中显示"
 		spec.DoneLabel = "完成"
@@ -689,19 +709,20 @@ func buildUISpec(statuses map[Capability]Status, capabilities []Capability, loca
 			Name:       capabilityLabel(capability, zh),
 			Status:     statusLabel(status, zh),
 			Detail:     detailText(zh, capability, status),
-			ShowAction: true,
+			ShowAction: status == StatusNeedsAction || status == StatusUnknown,
 		})
 		if autoOpen && status == StatusNeedsAction && spec.OpenCap < 0 {
 			spec.OpenCap = index
-			if capability != Automation {
-				spec.RequestMask = 1 << uint(index)
-			}
+			spec.RequestMask |= 1 << uint(index)
 		}
 	}
 	if autoOpen && spec.OpenCap < 0 && len(spec.Rows) == 1 {
 		first := spec.Rows[0]
-		if first.Status != statusLabel(StatusGranted, zh) && first.Status != statusLabel(StatusNotRequired, zh) {
+		if first.Status != statusLabel(StatusGranted, zh) &&
+			first.Status != statusLabel(StatusNotRequired, zh) &&
+			first.Status != statusLabel(StatusUnsupported, zh) {
 			spec.OpenCap = first.Cap
+			spec.RequestMask |= 1 << uint(first.Cap)
 		}
 	}
 	if len(spec.Rows) == 0 {

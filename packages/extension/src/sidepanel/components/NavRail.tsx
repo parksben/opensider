@@ -25,7 +25,7 @@ export function NavRail({
   return (
     <nav
       aria-label="OpenSider"
-      className="flex h-full w-11 shrink-0 flex-col items-center gap-1 border-r border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_72%,var(--ink))] py-2.5"
+      className="flex h-full w-11 shrink-0 flex-col items-center gap-1 border-l border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_72%,var(--ink))] py-2.5"
     >
       {ITEMS.map((item) => {
         const Icon = item.icon;
@@ -40,20 +40,14 @@ export function NavRail({
             aria-current={active ? "page" : undefined}
             onClick={() => onSelect(item.id)}
             className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-              active ? "bg-[var(--hover-strong)] text-[var(--text)]" : "text-[var(--muted)]"
+              active ? "bg-[var(--hover-strong)] text-[var(--brass)]" : "text-[var(--muted)]"
             }`}
           >
             <Icon size={18} className="shrink-0" />
-            {active ? (
-              <span
-                aria-hidden
-                className="absolute left-0 top-1/2 h-5 w-[2px] -translate-y-1/2 rounded-r-full bg-[var(--brass)]"
-              />
-            ) : null}
             {settingsUpdate ? (
               <span
                 aria-hidden
-                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brass)] ring-2 ring-[var(--panel)]"
+                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brass)] ring-2 ring-[color-mix(in_oklab,var(--panel)_72%,var(--ink))]"
               />
             ) : null}
           </IconButton>

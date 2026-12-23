@@ -25,7 +25,7 @@ func PromptGuidance(goos, cli string) string {
 	switch goos {
 	case "darwin":
 		return fmt.Sprintf(
-			"[System permissions] On macOS, microphone, screen recording, accessibility, and Apple Events permissions belong to OpenSider Permission Helper.app, not Chrome, VS Code, or a bare host binary. Before such operations run `%s ensure <capabilities>` with only the needed names (`microphone`, `screen`, `accessibility`, `automation`), or `%s status` to inspect. If the Helper window opens, ask the user to drag its icon into the matching System Settings pane or click Open Settings, wait for the grant, then retry. Run sensitive commands through `%s run -- <command> [args...]` so macOS TCC attributes them to the Helper. Updates may require granting again.\n\n",
+			"[System permissions] On macOS, microphone, screen recording, accessibility, and Apple Events permissions belong to OpenSider Permission Helper.app, not Chrome, VS Code, or a bare host binary. Before such operations run `%s ensure <capabilities>` with only the needed names (`microphone`, `screen`, `accessibility`, `automation`), or `%s status` to inspect. If the Helper window opens, ask the user to click the status button on its row or drag its icon into the matching System Settings pane when it accepts drops (Automation uses the system prompt), wait for the grant, then retry. Run sensitive commands through `%s run -- <command> [args...]` so macOS TCC attributes them to the Helper. Updates may require granting again.\n\n",
 			cli, cli, cli,
 		)
 	case "windows":
@@ -58,7 +58,7 @@ func WorkspaceGuidance(goos, cli string) string {
 			"On macOS, microphone, screen recording, accessibility, and Apple Events automation belong to **OpenSider Permission Helper.app**, not Chrome, VS Code, or the bare opensider binary. Never ask the user to drag the host binary or browser into a permission list.",
 			"",
 			"1. Before running a task that needs these capabilities, check and request only what is needed with `%s ensure <capabilities>` (`microphone` for audio recording, `screen` for screen capture/recording, `accessibility` for GUI control / System Events / keyboard and mouse, `automation` for Apple Events and `osascript` controlling other apps). Use `%s status` to inspect, and `%s open [capabilities]` only when the user explicitly wants the permission window open.",
-			"2. If a capability is missing, OpenSider opens a native Helper window with a draggable icon and the matching System Settings pane. Tell the user to drag the Helper icon into that pane (or click Open Settings on the row), wait for them to grant it, then retry. Do not keep retrying while the permission is missing.",
+			"2. If a capability is missing, OpenSider opens a native Helper window with a draggable icon and the matching System Settings pane. Tell the user to click the row button (or drag the Helper icon when the pane accepts it; Automation uses the system prompt), wait for them to grant it, then retry. Do not keep retrying while the permission is missing.",
 			"3. Run permission-sensitive commands through the Helper so macOS TCC attributes them to the Helper's stable identity:",
 			"   `%s run -- <command> [args...]`",
 			"   Use this for commands such as `ffmpeg`, `screencapture`, `osascript`, and GUI automation tools. Direct child processes inherit Chrome / VS Code's identity and may fail even after the Helper is authorized.",

@@ -1,11 +1,29 @@
 import type { AgentProgress, HostStatusState } from "@shared";
-import { Bot, MessageSquare, Pin, PinOff, RotateCw, Settings, Unplug } from "lucide-react";
+import { Bot, MessageSquare, RotateCw, Settings, Unplug } from "lucide-react";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { isPlaceholderTitle, type MainTab } from "../persist";
 import { COMPOSER_ICON_PX } from "../layout";
 import { IconButton } from "./IconButton";
 import { RippleButton } from "./RippleButton";
+
+// VS Code Codicon layout-sidebar-right (filled right sidebar).
+function LayoutSidebarRightIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+      <path d="M12.5 1C13.881 1 15 2.119 15 3.5V12.5C15 13.881 13.881 15 12.5 15H3.5C2.119 15 1 13.881 1 12.5V3.5C1 2.119 2.119 1 3.5 1H12.5ZM9 14V2H3.5C2.672 2 2 2.672 2 3.5V12.5C2 13.328 2.672 14 3.5 14H9Z" />
+    </svg>
+  );
+}
+
+// VS Code Codicon layout-sidebar-right-off (hollow sidebar toggle).
+function LayoutSidebarRightOffIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+      <path d="M12.5 1H3.5C2.122 1 1 2.122 1 3.5V12.5C1 13.879 2.122 15 3.5 15H12.5C13.878 15 15 13.879 15 12.5V3.5C15 2.122 13.878 1 12.5 1ZM2 12.5V3.5C2 2.673 2.673 2 3.5 2H9V14H3.5C2.673 14 2 13.327 2 12.5ZM14 12.5C14 13.327 13.327 14 12.5 14H10V2H12.5C13.327 2 14 2.673 14 3.5V12.5Z" />
+    </svg>
+  );
+}
 
 export function Header({
   locale,
@@ -81,30 +99,40 @@ export function Header({
           drawerPinned ? "bg-[var(--hover-strong)] text-[var(--brass)]" : "text-[var(--text)]"
         }`}
       >
-        {drawerPinned ? <Pin size={14} /> : <PinOff size={14} />}
+        {drawerPinned ? <LayoutSidebarRightIcon /> : <LayoutSidebarRightOffIcon />}
       </IconButton>
     ) : null;
 
+  const hasDrawerToggle = Boolean(drawerButton);
+
   return (
     <header className="relative z-40 border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_88%,transparent)] px-3 py-2.5 backdrop-blur">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <TitleIcon
-            size={COMPOSER_ICON_PX}
-            aria-hidden
-            className="shrink-0 text-[var(--muted)] opacity-80"
-          />
-          <div
-            title={title}
-            className="min-w-0 flex-1 truncate whitespace-nowrap text-left text-[14px] font-medium tracking-tight text-[var(--text)]"
-          >
-            {title}
+      <div
+        className={`grid min-w-0 items-center gap-2 ${
+          hasDrawerToggle
+            ? "grid-cols-[1.75rem_minmax(0,1fr)_minmax(1.75rem,auto)]"
+            : "grid-cols-[minmax(0,1fr)_auto]"
+        }`}
+      >
+        {hasDrawerToggle ? <div className="flex items-center justify-start">{drawerButton}</div> : null}
+        <div className="relative flex min-w-0 items-center justify-center px-5">
+          <div className="relative flex min-w-0 max-w-full items-center justify-center">
+            <TitleIcon
+              size={COMPOSER_ICON_PX}
+              aria-hidden
+              className="absolute right-full mr-1.5 shrink-0 text-[var(--muted)] opacity-80"
+            />
+            <div
+              title={title}
+              className="min-w-0 truncate whitespace-nowrap text-center text-[14px] font-medium tracking-tight text-[var(--text)]"
+            >
+              {title}
+            </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center justify-end gap-1.5">
+        <div className="flex min-w-0 shrink-0 items-center justify-end gap-1.5">
           {statusChip}
           {retryButton}
-          {drawerButton}
         </div>
       </div>
 

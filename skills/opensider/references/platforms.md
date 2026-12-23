@@ -123,9 +123,11 @@ Windows); all permission subcommands hang off `permissions`.
   are granted to `OpenSider Permission Helper.app` under `~/.opensider/runtime/`, not to
   the bare `opensider` binary, Chrome, or another browser. The bridge generates and
   ad-hoc signs the Helper on demand. `opensider permissions status|ensure|open|run` and
-  the sidebar's **System permissions** panel drive the draggable Helper window and the
-  matching System Settings panes. Never tell the user to drag the host binary or browser
-  into a permission list. Run sensitive commands such as `ffmpeg`, `screencapture`, and
+  the sidebar's **System permissions** panel drive the Helper window and the matching
+  System Settings panes. Each row button requests that permission and opens the pane;
+  Automation relies on the system prompt, while drag-capable panes also accept the
+  draggable Helper icon. Never tell the user to drag the host binary or browser into a
+  permission list. Run sensitive commands such as `ffmpeg`, `screencapture`, and
   `osascript` through `opensider permissions run -- <command> [args...]` so macOS TCC
   attributes them to the Helper; updating or replacing OpenSider may require granting
   again.

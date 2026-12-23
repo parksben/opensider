@@ -38,11 +38,23 @@ const STATUS_LABEL: Record<SystemPermissionStatus, MessageKey> = {
   unsupported: "permissionStatusUnsupported",
 };
 
-function statusClass(status: SystemPermissionStatus): string {
-  if (status === "granted") return "text-[var(--ok)]";
-  if (status === "needs_action") return "text-[var(--warn)]";
-  if (status === "unsupported") return "text-[var(--bad)]";
-  return "text-[var(--muted)]";
+function isActionable(status: SystemPermissionStatus): boolean {
+  return status === "needs_action" || status === "unknown";
+}
+
+function actionButtonClass(status: SystemPermissionStatus): string {
+  const base =
+    "inline-flex h-7 max-w-[55%] shrink-0 items-center justify-center gap-1 rounded-md border px-2 text-[11px] font-medium disabled:cursor-default";
+  if (isActionable(status)) {
+    return `${base} border-[color-mix(in_oklab,var(--brass)_38%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] text-[var(--brass)] hover:border-[var(--brass)] hover:bg-[color-mix(in_oklab,var(--brass)_16%,var(--panel))]`;
+  }
+  if (status === "granted") {
+    return `${base} border-[color-mix(in_oklab,var(--ok)_35%,var(--line))] bg-[color-mix(in_oklab,var(--ok)_9%,var(--panel))] text-[var(--ok)]`;
+  }
+  if (status === "unsupported") {
+    return `${base} border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_55%,transparent)] text-[var(--bad)]`;
+  }
+  return `${base} border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_55%,transparent)] text-[var(--muted)]`;
 }
 
 export function SystemPermissionsPanel({
@@ -68,37 +80,40 @@ export function SystemPermissionsPanel({
         </div>
         <button
           type="button"
-          onClick={onRefresh}
+          onClick={() => onRefresh()}
           disabled={loading}
-          aria-label={label("permissionsRefresh")}
-          title={label("permissionsRefresh")}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)] disabled:opacity-50"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--line)] px-2 text-[11px] text-[var(--text)] hover:border-[var(--brass)] hover:bg-[var(--hover)] hover:text-[var(--brass)] disabled:opacity-50"
         >
           <RefreshCw size={12} className={loading ? "animate-spin" : undefined} />
+          <span>{label("permissionsRefresh")}</span>
         </button>
       </div>
       {report ? (
         <>
           {report.rows.map((row) => {
             const Icon = CAPABILITY_ICON[row.capability] ?? ShieldCheck;
+            const actionable = isActionable(row.status);
+            const actionLabel = label(STATUS_LABEL[row.status]);
+            const capabilityLabel = label(CAPABILITY_LABEL[row.capability]);
             return (
               <div key={row.capability} className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-1.5">
                   <Icon size={12} className="shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text)]">
-                    {label(CAPABILITY_LABEL[row.capability])}
-                  </span>
-                  <span className={`shrink-0 text-[10.5px] ${statusClass(row.status)}`}>
-                    {label(STATUS_LABEL[row.status])}
+                    {capabilityLabel}
                   </span>
                   <button
                     type="button"
-                    onClick={() => onOpen([row.capability])}
-                    aria-label={label("permissionsOpenSettings")}
-                    title={label("permissionsOpenSettings")}
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)]"
+                    disabled={!actionable}
+                    aria-label={`${capabilityLabel}: ${actionLabel}`}
+                    title={actionLabel}
+                    onClick={() => {
+                      if (actionable) onOpen([row.capability]);
+                    }}
+                    className={actionButtonClass(row.status)}
                   >
-                    <ExternalLink size={11} />
+                    <span className="truncate">{actionLabel}</span>
+                    {actionable ? <ExternalLink size={11} className="shrink-0" /> : null}
                   </button>
                 </div>
                 {row.detail ? (
@@ -120,9 +135,9 @@ export function SystemPermissionsPanel({
               type="button"
               onClick={() => onOpen()}
               disabled={loading}
-              className="mt-0.5 flex items-center justify-center gap-1 rounded border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--text)] hover:border-[var(--brass)] hover:text-[var(--brass)] disabled:opacity-50"
+              className="mt-0.5 flex h-8 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] px-2 text-[11px] text-[var(--text)] hover:border-[var(--brass)] hover:bg-[var(--hover)] hover:text-[var(--brass)] disabled:opacity-50"
             >
-              <ShieldCheck size={11} />
+              <ShieldCheck size={12} />
               {label("permissionsOpenHelper")}
             </button>
           ) : null}
