@@ -780,10 +780,10 @@ export function ChatPane({
       ) : (
         <div
           ref={listRef}
-          className="cs-thread flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-3"
+          className="cs-thread flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto px-3"
         >
           <div aria-hidden className="min-h-0 flex-1" />
-          <div data-thread-body="" className="shrink-0 py-3">
+          <div data-thread-body="" className="min-w-0 max-w-full shrink-0 py-3">
             <MessageThread
               locale={locale}
               sessionId={sessionId}
@@ -1261,7 +1261,7 @@ const MessageThread = memo(function MessageThread({
           <div
             key={message.id}
             data-thread-anchor=""
-            className={`group/user-turn flex flex-col items-end ${gap}`}
+            className={`group/user-turn flex min-w-0 max-w-full flex-col items-end ${gap}`}
           >
             {!message.pending && editingId !== message.id ? (
               <div className="mb-2 flex w-full items-center gap-1.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/user-turn:opacity-100">
@@ -1299,7 +1299,7 @@ const MessageThread = memo(function MessageThread({
                   onStartEdit(message);
                 }
               }}
-              className={`cs-user-bubble ml-auto w-fit max-w-[80%] break-words rounded-2xl rounded-br-sm bg-[var(--user)] px-3 py-2 text-left text-[13.5px] leading-[1.5] ${
+              className={`cs-user-bubble ml-auto w-fit min-w-0 max-w-[80%] break-words rounded-2xl rounded-br-sm bg-[var(--user)] px-3 py-2 text-left text-[13.5px] leading-[1.5] ${
                 editingId === message.id
                   ? "ring-1 ring-[var(--brass)]"
                   : isRunning || message.pending
@@ -1978,7 +1978,7 @@ const MessageFrame = memo(
     }
   };
   return (
-    <div data-thread-anchor="" className={`group/msg relative ${className}${stage ? " cs-live-stage" : ""}`}>
+    <div data-thread-anchor="" className={`group/msg relative min-w-0 max-w-full ${className}${stage ? " cs-live-stage" : ""}`}>
       {children}
       {hideActions ? null : (
         <div
@@ -2243,7 +2243,7 @@ const AssistantMessage = memo(
     // between them — comes back behind the worked-for fold once the turn ends.
     const last = content[lastIndex];
     return (
-      <div className="space-y-1">
+      <div className="min-w-0 max-w-full space-y-1">
         {content.map((part, index) => {
           if (part.type === "text") {
             return renderAssistantPart(part, index, locale, page, live, lastIndex, false);
@@ -2262,7 +2262,7 @@ const AssistantMessage = memo(
     );
   }
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 max-w-full space-y-1">
       <TextFold label={processLabel(locale, durationMs)} paneClass="cs-process-scroll space-y-1">
         {process.map((part, index) =>
           renderAssistantPart(part, index, locale, page, undefined, undefined, hasToolCallAfter(content, index)),

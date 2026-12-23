@@ -371,6 +371,10 @@ mark.cs-at-match {
 
 /* 聊天里的 Markdown：保持原来的紧凑观感，别动。 */
 .markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: 13.5px;
   line-height: 1.6;
   color: var(--text);
@@ -385,6 +389,9 @@ mark.cs-at-match {
 }
 
 .markdown code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-family: "IBM Plex Mono", monospace;
   font-size: 12px;
   background: var(--code-inline);
@@ -394,6 +401,8 @@ mark.cs-at-match {
 }
 
 .markdown pre {
+  min-width: 0;
+  max-width: 100%;
   background: var(--code);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -403,13 +412,26 @@ mark.cs-at-match {
 }
 
 .markdown pre code {
+  display: block;
+  max-width: 100%;
   background: none;
   border: 0;
   padding: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .markdown a {
   color: var(--brass);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown img,
+.markdown video {
+  max-width: 100%;
+  height: auto;
 }
 
 .markdown ul,
@@ -426,6 +448,8 @@ mark.cs-at-match {
 }
 
 .markdown .cs-md-table {
+  min-width: 0;
+  max-width: 100%;
   margin: 0.6em 0;
   overflow-x: auto;
 }
@@ -443,6 +467,8 @@ mark.cs-at-match {
   padding: 0.35em 0.6em;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .markdown th {
@@ -595,6 +621,8 @@ mark.cs-at-match {
 }
 
 .cs-mermaid {
+  min-width: 0;
+  max-width: 100%;
   margin: 0.6em 0;
   overflow-x: auto;
   border: 1px solid var(--line);
@@ -603,7 +631,16 @@ mark.cs-at-match {
   padding: 10px 8px;
 }
 
+.cs-user-bubble {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .cs-thread {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   /* Keep the transcript selectable even if something upstream left
      `user-select: none` on the body. Chips still opt out below. */
   -webkit-user-select: text;
@@ -653,7 +690,10 @@ mark.cs-at-match {
 }
 
 .cs-process-scroll {
+  min-width: 0;
+  max-width: 100%;
   max-height: min(36vh, 16rem);
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -665,8 +705,13 @@ mark.cs-at-match {
 }
 
 .cs-fold-scroll {
+  min-width: 0;
+  max-width: 100%;
   max-height: 10lh;
+  overflow-x: hidden;
   overflow-y: auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: 11px;
   line-height: 1.625;
 }

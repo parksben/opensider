@@ -84,7 +84,7 @@ export function ToolCard({
         </span>
       }
     >
-      <div className="space-y-2 text-[11px] leading-relaxed text-[var(--muted)]">
+      <div className="min-w-0 max-w-full space-y-2 text-[11px] leading-relaxed text-[var(--muted)]">
         {hasArgs ? <ToolJsonView value={part.args} /> : null}
         {hasResult ? <ToolJsonView value={part.result} /> : null}
       </div>

@@ -63,7 +63,7 @@ export function TextFold({
   }, [isOpen]);
 
   return (
-    <div>
+    <div className="min-w-0 max-w-full">
       <button
         ref={toggleRef}
         type="button"
