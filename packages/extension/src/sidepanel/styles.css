@@ -33,6 +33,7 @@
   --hover-strong: rgb(255 255 255 / 0.08);
   --on-brass: #1a140b;
   --overlay: rgb(8 9 6 / 0.55);
+  --thread-nav-bg: rgb(0 0 0 / 0.38);
   --glow: rgb(212 160 84 / 0.08);
 }
 
@@ -59,6 +60,7 @@
   --hover-strong: rgb(26 35 48 / 0.05);
   --on-brass: #f4f8fc;
   --overlay: rgb(243 244 246 / 0.64);
+  --thread-nav-bg: rgb(18 20 16 / 0.15);
   --glow: rgb(80 86 96 / 0.04);
 }
 
@@ -629,6 +631,41 @@ mark.cs-at-match {
   border-radius: 8px;
   background: var(--code);
   padding: 10px 8px;
+}
+
+.cs-thread-nav {
+  border-radius: 9999px;
+  background-color: transparent;
+  transition: background-color 140ms ease;
+}
+
+.cs-thread-nav:hover,
+.cs-thread-nav:focus-visible {
+  background-color: var(--thread-nav-bg);
+}
+
+.cs-thread-nav-dot {
+  width: 4px;
+  height: 4px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: var(--muted);
+  opacity: 0.45;
+  transform: scale(1);
+  transition:
+    transform 140ms ease,
+    opacity 140ms ease,
+    background-color 140ms ease;
+}
+
+.cs-thread-nav-dot[data-active="true"] {
+  background-color: var(--brass);
+  opacity: 1;
+}
+
+.cs-thread-nav-dot:hover {
+  opacity: 1;
+  transform: scale(1.5);
 }
 
 .cs-user-bubble {

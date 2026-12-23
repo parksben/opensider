@@ -138,42 +138,25 @@ function ThreadNavView({
   return (
     <div className="pointer-events-none absolute inset-y-0 right-1 z-20 flex items-center">
       <div
-        className="pointer-events-auto relative"
+        role="navigation"
+        aria-label={label("threadNav")}
+        data-thread-nav=""
+        tabIndex={0}
         onPointerEnter={openNav}
         onPointerLeave={closeNavSoon}
         onFocus={openNav}
         onBlur={closeNavSoon}
+        className="cs-thread-nav pointer-events-auto flex max-h-[min(22rem,60vh)] flex-col items-center gap-[3px] overflow-y-auto px-1 py-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--brass)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <div
-          role="navigation"
-          aria-label={label("threadNav")}
-          data-thread-nav=""
-          className="flex max-h-[min(22rem,60vh)] flex-col items-center gap-1 overflow-y-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {items.map((item) => {
-            const active = item.id === activeId;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-label={item.text ? `${label("threadNavJump")}: ${item.text}` : label("threadNavJump")}
-                aria-current={active ? "true" : undefined}
-                data-thread-nav-dot={item.id}
-                onClick={() => jumpTo(item.id)}
-                className="group/dot flex h-4 w-4 shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--brass)]"
-              >
-                <span
-                  aria-hidden
-                  className={`rounded-full transition-[width,height,opacity,background-color] ${
-                    active
-                      ? "h-2 w-2 bg-[var(--brass)] opacity-100"
-                      : "h-1.5 w-1.5 bg-[var(--muted)] opacity-45 group-hover/dot:opacity-100"
-                  }`}
-                />
-              </button>
-            );
-          })}
-        </div>
+        {items.map((item) => (
+          <span
+            key={item.id}
+            aria-hidden="true"
+            data-thread-nav-dot={item.id}
+            data-active={item.id === activeId ? "true" : undefined}
+            className="cs-thread-nav-dot"
+          />
+        ))}
       </div>
       {open ? (
         <div
