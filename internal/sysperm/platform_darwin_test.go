@@ -35,3 +35,26 @@ func TestBuildUISpecMergesStatusButtonsAndRequestsAutomation(t *testing.T) {
 		t.Fatalf("granted openCap=%d requestMask=%d, want no prompt", granted.OpenCap, granted.RequestMask)
 	}
 }
+
+func TestStaleTCCServices(t *testing.T) {
+	statuses := map[Capability]Status{
+		Microphone:    StatusGranted,
+		Screen:        StatusNeedsAction,
+		Accessibility: StatusNeedsAction,
+		Automation:    StatusUnknown,
+	}
+	got := staleTCCServices(statuses)
+	want := []string{"ScreenCapture", "Accessibility"}
+	if len(got) != len(want) {
+		t.Fatalf("staleTCCServices = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("staleTCCServices = %v, want %v", got, want)
+		}
+	}
+	all := allPermissionServices()
+	if len(all) != 4 {
+		t.Fatalf("allPermissionServices = %v, want 4 services", all)
+	}
+}

@@ -418,6 +418,14 @@ func ensureHelperApp() (string, error) {
 	// responsible app; without clearing it LaunchServices translocates the bundle into
 	// AppTranslocation and Gatekeeper stalls the helper before dyld reaches Go main.
 	clearQuarantine(app)
+	// Replacing the ad-hoc signed helper changes its cdhash-based TCC identity. Clear
+	// any old records for this bundle so System Settings cannot keep showing a stale
+	// enabled row that no longer matches the current helper.
+	if err := resetHelperTCC(allPermissionServices()); err != nil {
+		log.Log("permission helper tcc reset after rebuild failed: " + err.Error())
+	} else {
+		writeHelperTCCResetMarker()
+	}
 	log.Log("permission helper prepared: " + app)
 	return app, nil
 }
@@ -519,6 +527,99 @@ func statusCodeToStatus(code int) Status {
 	}
 }
 
+const (
+	helperTCCResetVersion = "1"
+	helperTCCResetFile    = "helper-tcc-reset"
+)
+
+func helperTCCResetMarkerPath() string {
+	return filepath.Join(filepath.Dir(helperAppPath()), helperTCCResetFile)
+}
+
+func permissionServiceName(capability Capability) string {
+	switch capability {
+	case Microphone:
+		return "Microphone"
+	case Screen:
+		return "ScreenCapture"
+	case Accessibility:
+		return "Accessibility"
+	case Automation:
+		return "AppleEvents"
+	default:
+		return ""
+	}
+}
+
+func allPermissionServices() []string {
+	services := make([]string, 0, len(orderedCapabilities))
+	for _, capability := range orderedCapabilities {
+		if name := permissionServiceName(capability); name != "" {
+			services = append(services, name)
+		}
+	}
+	return services
+}
+
+func staleTCCServices(statuses map[Capability]Status) []string {
+	var services []string
+	for _, capability := range orderedCapabilities {
+		if statuses[capability] != StatusNeedsAction {
+			continue
+		}
+		if name := permissionServiceName(capability); name != "" {
+			services = append(services, name)
+		}
+	}
+	return services
+}
+
+func resetHelperTCC(services []string) error {
+	var firstErr error
+	for _, service := range services {
+		if service == "" {
+			continue
+		}
+		out, err := exec.Command("tccutil", "reset", service, helperBundleID).CombinedOutput()
+		if err != nil {
+			text := strings.TrimSpace(string(out))
+			// No registered bundle means there is no stale record to clear.
+			if strings.Contains(text, "No such bundle identifier") {
+				continue
+			}
+			log.Log("permission helper tcc reset " + service + " failed: " + err.Error() + " " + text)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("reset %s: %w: %s", service, err, text)
+			}
+		}
+	}
+	return firstErr
+}
+
+func helperTCCResetDone() bool {
+	raw, err := os.ReadFile(helperTCCResetMarkerPath())
+	return err == nil && strings.TrimSpace(string(raw)) == helperTCCResetVersion
+}
+
+func writeHelperTCCResetMarker() {
+	if err := os.WriteFile(helperTCCResetMarkerPath(), []byte(helperTCCResetVersion+"\n"), 0o644); err != nil {
+		log.Log("permission helper tcc reset marker failed: " + err.Error())
+	}
+}
+
+func maybeResetStaleHelperTCC(statuses map[Capability]Status) {
+	if helperTCCResetDone() {
+		return
+	}
+	services := staleTCCServices(statuses)
+	if len(services) > 0 {
+		if err := resetHelperTCC(services); err != nil {
+			return
+		}
+	}
+	writeHelperTCCResetMarker()
+}
+
 func helperStatusMap() (map[Capability]Status, error) {
 	app, err := ensureHelperApp()
 	if err != nil {
@@ -532,14 +633,18 @@ func helperStatusMap() (map[Capability]Status, error) {
 	_ = tmp.Close()
 	defer os.Remove(statusPath)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "open", "-W", "-n", app, "--args", "--permission-helper", "--status-file", statusPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		log.Log("permission helper status open failed: " + err.Error() + " " + strings.TrimSpace(string(out)))
+	// Launch through LaunchServices so TCC attributes the query to the Helper bundle.
+	// Do not use `open -W`: a status helper exits immediately and newer macOS versions
+	// intermittently fail to wait on it (kevent / Unable to block on applications).
+	var launchErr error
+	var launchOutput string
+	if out, err := exec.Command("open", "-n", app, "--args", "--permission-helper", "--status-file", statusPath).CombinedOutput(); err != nil {
+		launchErr = err
+		launchOutput = strings.TrimSpace(string(out))
+		log.Log("permission helper status launch failed: " + err.Error() + " " + launchOutput)
 	}
 	var rows []helperStatusRow
-	for attempts := 0; attempts < 40; attempts += 1 {
+	for attempts := 0; attempts < 60; attempts += 1 {
 		raw, readErr := os.ReadFile(statusPath)
 		if readErr == nil && len(raw) > 0 {
 			if err := json.Unmarshal(raw, &rows); err == nil && len(rows) > 0 {
@@ -547,33 +652,16 @@ func helperStatusMap() (map[Capability]Status, error) {
 				for _, row := range rows {
 					result[row.Capability] = row.Status
 				}
+				maybeResetStaleHelperTCC(result)
 				return result, nil
 			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	// Fallback: running the bundle executable directly still carries the bundle
-	// Info.plist identity for preflight queries on most macOS versions.
-	directPath := filepath.Join(app, "Contents", "MacOS", helperExecutableName)
-	out, err := exec.Command(directPath, "--permission-helper", "--status-file", statusPath).CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("query helper status: %w: %s", err, strings.TrimSpace(string(out)))
+	if launchErr != nil {
+		return nil, fmt.Errorf("query helper status: %w: %s", launchErr, launchOutput)
 	}
-	raw, err := os.ReadFile(statusPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return nil, err
-	}
-	result := map[Capability]Status{}
-	for _, row := range rows {
-		result[row.Capability] = row.Status
-	}
-	if len(result) == 0 {
-		return nil, errors.New("permission helper returned no statuses")
-	}
-	return result, nil
+	return nil, errors.New("query helper status: permission helper did not return statuses")
 }
 
 func platformReport(locale string) Report {
