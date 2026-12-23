@@ -939,6 +939,17 @@ macOS 清单路径：`~/Library/Application Support/Google/Chrome/NativeMessagin
 - **设置抽屉 UI**：两端 `SessionDrawer` 设置 tab 增加 `SystemPermissionsPanel`（`ShieldCheck` 等 lucide 图标）：每行显示能力名、状态、说明与打开按钮，顶部刷新；打开设置 tab 自动请求 `permissions.status`，`permissions.open` 打开 Helper/Settings；请求有 requestId、加载态、超时/旧 Host 静默降级。文案 en/zh 与 i18n key 对齐。
 - **验证**：`sysperm` 命令识别单测、Go 构建（darwin cgo / linux / windows cross compile）、CLI 在本机生成并签名 Helper、`permissions status --json` 返回 helper 状态、`permissions run -- printf` 验证 Helper 执行通路；两端 TS 测试/tsc/build。
 
+## 界面导航与布局
+
+- **左侧导航**：`NavRail`（`components/NavRail.tsx`）固定窄列，`MessagesSquare` / `Bot` / `Settings` 三个 icon 按钮对应 `sessions | agent | settings`；`activeTab` 持久化到状态（默认 `sessions`），旧状态无该字段时回落 `sessions`。有可用更新时在设置按钮右上角画提示圆点，`IconButton` 的 `tooltip` 用现有 `updateDialogTitle`（「发现新版本」/「Update available」），`aria-label` 保留设置语义并带更新提示；顶栏移除原 `updateButton`，`release.check` 自动/手动弹窗逻辑不变。
+- **Header**：按 `activeTab` 显示当前会话标题或 `navAgent` / `drawerTabSettings` 标题与对应 icon；保留 status chip、错误文案与重试按钮。会话 tab 右侧渲染抽屉模式切换按钮（`Pin` / `PinOff`，`aria-pressed` 表示常驻）：点击在 `drawerPinned` 与自动收起之间切换；其他 tab 不渲染该按钮。
+- **会话抽屉状态**：`drawerPinned`（常驻）与 `drawerWidth` 持久化；`drawerOpen` 自动收起浮层状态仅内存态。状态 schema 读取 `drawerPinned ?? sessionsOpen === true`，写回 `drawerPinned`，新用户默认自动收起；`clampSessionDrawerWidth` 保持宽度约束，浮层额外用 `max-w-[calc(100%-16px)]` 防遮满整个内容区。切到非会话 tab 时关闭浮层。
+- **自动收起交互**：会话内容容器 `relative`，右边缘渲染约 12px 热区按钮（含 hover 显示的细手柄，可点击/键盘聚焦打开）；指针进入热区或抽屉调用 `openDrawer()`，抽屉根节点 `onPointerEnter` 保持展开、`onPointerLeave` 延迟约 140ms 收起（可被重新进入取消）；Esc 收起。确认删除 popover、重命名编辑或拖拽宽度期间通过 interaction hold 暂停收起，结束后若指针不在抽屉内再触发收起。浮层用 `translate-x-full opacity-0` ↔ `translate-x-0 opacity-100` 过渡并设 `aria-hidden` / `inert`，避免隐藏时被 Tab 聚焦；常驻模式与聊天区同一 flex row 占位，不覆盖内容。抽屉内部删除 `sessions/settings` tab。
+- **会话页面保活**：`ChatPane` / `AgentSetup` 所在的会话内容在切换 tab 时用 `hidden` 类保持挂载（不卸载），确保草稿、滚动和运行中状态不丢失；Agent / 设置页面在对应 tab 才挂载。`mainColumnRef` 留在聊天内容列，使输入框的窄宽响应式阈值仍按聊天区宽度计算。
+- **Agent 页面**：`AgentPage`（`components/AgentPage.tsx`）使用 Host 的 `agents` 列表与 `selectedProviderId`，卡片展示 icon/名称/command 或状态；`status === "ready"` 且选中项显示 `agentActive`；连接中展示现有进度条与 `cancelConnect`，错误文案展示在页面内。点击卡片直接调用 App 的 `pickAgent`，自动复用运行中任务的 `ConfirmDialog`（单/多任务文案）与连接流程；空列表/扫描中复用现有 setup 文案并提供重新扫描。首次未完成 onboarding 时会话 tab 仍按现有逻辑渲染 `AgentSetup`。
+- **设置页面**：`SettingsPage`（`components/SettingsPage.tsx`）承载原 `SessionDrawer` 中的设置内容；主题与语言用 `SegmentedControl`（`role="radiogroup"`，横向等宽按钮 + lucide 图标，active 态高亮）替代 `PrefixedSelect`；保留 `SystemPermissionsPanel`（进入页面或 locale 变化时刷新状态）与版本信息；版本区内「检查更新」/「一键卸载」用两列同一行布局，窄宽仍保持并排；保留 `checkState` 的 checking/current/failed 反馈与卸载模态窗入口。
+- **测试/验证**：新增纯状态迁移/宽度 clamping 测试（如有必要）、组件行为检查；更新 headless UI 验证脚本的导航与 settings 入口选择器，验证左侧三 icon、会话抽屉 hover/常驻切换、Agent active 切换确认、设置页横向按钮组与更新徽标。
+
 ## UI
 
 - **Markdown 渲染**：渲染器仍是 `react-markdown` + `remark-gfm`（生态标准，链接接管 / 表格横向滚动 / mermaid 围栏都挂在同一处）。`Markdown` 组件有一个 `variant`：默认 `chat`，样式完全沿用原来的紧凑规则（标题与正文同号、不加 `prose`，消息列表、计划卡、划词结果的观感不变）；只有产物预览页传 `variant="doc"`（`ArtifactPreview`），这时容器额外带 `prose md-doc`，由 Tailwind 官方的 `@tailwindcss/typography` 提供文档节奏——`@plugin` 构建期出 CSS、无运行时代码；`.md-doc` 里把 `--tw-prose-*` 全接到本项目主题变量，再覆盖出标题阶梯（h1 24px 带 `var(--line)` 细线、h2 18.5、h3 16、h4 14.5，h5/h6 为小号大写）与引用、分隔线、列表间距，并关掉 Typography 给行内代码加的反引号伪元素。`remark-gfm` 传 `{ singleTilde: false }`（两种 variant 共用）：GFM 规范只认 `~~`，而 micromark 默认把单个 `~` 也当删除线，会把「约 2~3 个工作日 … 再 2~3 个工作日」整段划掉。端到端：聊天侧断言在 `scripts/verify-markdown-typo.mjs`（单个 `~` 原样、`~~` 仍生效、聊天仍是紧凑样式），预览侧断言在 `scripts/verify-artifact-preview.mjs`（标题阶梯、细线、引用竖线、无代码反引号）。
