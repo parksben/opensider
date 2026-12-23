@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ChatMessage } from "../chat-types";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
@@ -38,6 +38,7 @@ function ThreadNavView({
   const [activeId, setActiveId] = useState<string | undefined>(items[0]?.id);
   const [open, setOpen] = useState(false);
   const closeTimerRef = useRef(0);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setOpen(false);
@@ -87,6 +88,20 @@ function ThreadNavView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+
+  // Keep the active entry visible inside the scrollable list. Adjust the list's own
+  // scrollTop instead of scrollIntoView so the transcript behind it never scrolls.
+  useLayoutEffect(() => {
+    if (!open || !activeId) return;
+    const list = listRef.current;
+    const item = list?.querySelector<HTMLElement>(
+      `[data-thread-nav-item="${CSS.escape(activeId)}"]`,
+    );
+    if (!list || !item) return;
+    const listRect = list.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    list.scrollTop += itemRect.top - listRect.top - (listRect.height - itemRect.height) / 2;
+  }, [open, activeId]);
 
   if (items.length === 0) return null;
 
@@ -159,38 +174,42 @@ function ThreadNavView({
             );
           })}
         </div>
-        {open ? (
-          <div
-            role="tooltip"
-            data-thread-nav-list=""
-            aria-label={label("threadNav")}
-            className="absolute right-full top-1/2 z-30 mr-2 flex max-h-[min(22rem,60vh)] w-64 max-w-[calc(100vw-3rem)] -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-lg"
-          >
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {items.map((item) => {
-                const active = item.id === activeId;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={item.text}
-                    data-thread-nav-item={item.id}
-                    aria-current={active ? "true" : undefined}
-                    onClick={() => jumpTo(item.id)}
-                    className={`block w-full truncate px-3 py-1.5 text-left text-[12px] ${
-                      active
-                        ? "bg-[var(--hover)] text-[var(--text)]"
-                        : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
-                    }`}
-                  >
-                    {item.text || label("threadNavJump")}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
       </div>
+      {open ? (
+        <div
+          role="tooltip"
+          data-thread-nav-list=""
+          aria-label={label("threadNav")}
+          onPointerEnter={openNav}
+          onPointerLeave={closeNavSoon}
+          onFocus={openNav}
+          onBlur={closeNavSoon}
+          className="pointer-events-auto absolute right-full top-1/2 z-30 mr-2 flex max-h-[70%] w-64 max-w-[calc(100vw-3rem)] -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-lg"
+        >
+          <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+            {items.map((item) => {
+              const active = item.id === activeId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.text}
+                  data-thread-nav-item={item.id}
+                  aria-current={active ? "true" : undefined}
+                  onClick={() => jumpTo(item.id)}
+                  className={`block w-full truncate px-3 py-1.5 text-left text-[12px] ${
+                    active
+                      ? "bg-[var(--hover)] text-[var(--text)]"
+                      : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {item.text || label("threadNavJump")}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
