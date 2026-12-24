@@ -128,7 +128,7 @@ function ThreadNavView({
     }
   }, [open, hoveredId]);
 
-  if (items.length === 0) return null;
+  if (items.length < 2) return null;
 
   const openNav = () => {
     window.clearTimeout(closeTimerRef.current);

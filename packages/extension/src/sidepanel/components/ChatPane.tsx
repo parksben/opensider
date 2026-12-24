@@ -54,6 +54,7 @@ import { QueuedMessageList } from "./QueuedMessageList";
 import { RippleButton } from "./RippleButton";
 import { TextFold } from "./TextFold";
 import { OverlayScrollbar } from "./OverlayScrollbar";
+import { hasThreadNav } from "../thread-nav";
 import { ThreadNav } from "./ThreadNav";
 import { ArtifactList } from "./ArtifactList";
 import { TodoList } from "./TodoList";
@@ -807,7 +808,9 @@ export function ChatPane({
         {messages.length > 0 ? (
           <>
             <OverlayScrollbar scrollerRef={listRef} reversed />
-            <ThreadNav locale={locale} sessionId={sessionId} messages={messages} threadRef={listRef} />
+            {hasThreadNav(messages) ? (
+              <ThreadNav locale={locale} sessionId={sessionId} messages={messages} threadRef={listRef} />
+            ) : null}
           </>
         ) : null}
       </div>

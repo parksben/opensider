@@ -96,8 +96,8 @@ export function Header({
         label={drawerPinned ? label("autoHideSessions") : label("pinSessions")}
         onClick={onToggleDrawerMode}
         aria-pressed={drawerPinned === true}
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--line)] ${
-          drawerPinned ? "bg-[var(--hover-strong)] text-[var(--brass)]" : "text-[var(--text)]"
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full hover:bg-[var(--hover)] ${
+          drawerPinned ? "bg-[var(--hover)] text-[var(--brass)]" : "text-[var(--text)]"
         }`}
       >
         {drawerPinned ? <LayoutSidebarLeftIcon /> : <LayoutSidebarLeftOffIcon />}

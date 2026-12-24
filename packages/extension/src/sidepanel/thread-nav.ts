@@ -1,5 +1,14 @@
 export type ThreadNavItem = { id: string; text: string };
 
+/** The dot rail only helps once the session has at least two user turns. */
+export function hasThreadNav(messages: ReadonlyArray<{ role: string }>): boolean {
+  let userTurns = 0;
+  for (const message of messages) {
+    if (message.role === "user" && ++userTurns >= 2) return true;
+  }
+  return false;
+}
+
 /** Collapse whitespace so a transcript preview stays on one line. */
 export function threadNavPreview(text: string): string {
   return text.replace(/\s+/g, " ").trim();

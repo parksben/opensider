@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { activeThreadNavId, sameUserMessages, threadNavPreview } from "./thread-nav.ts";
+import { activeThreadNavId, hasThreadNav, sameUserMessages, threadNavPreview } from "./thread-nav.ts";
+
+describe("hasThreadNav", () => {
+  it("requires at least two user turns", () => {
+    assert.equal(hasThreadNav([]), false);
+    assert.equal(hasThreadNav([{ role: "user" }]), false);
+    assert.equal(hasThreadNav([{ role: "user" }, { role: "assistant" }]), false);
+    assert.equal(hasThreadNav([{ role: "user" }, { role: "assistant" }, { role: "user" }]), true);
+  });
+});
 
 describe("threadNavPreview", () => {
   it("collapses whitespace for a single-line preview", () => {
