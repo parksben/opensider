@@ -160,9 +160,26 @@ try {
 
   const imageViewer = await context.newPage();
   await imageViewer.goto(`${previewUrl}?path=${encodeURIComponent(imagePath)}&name=dot.png`);
-  const image = imageViewer.locator(".preview-image");
+  const image = imageViewer.locator("[data-preview-image]");
   await image.waitFor({ state: "visible", timeout: 20_000 });
   ok("the image preview loads the blob", (await image.evaluate((el) => el.naturalWidth)) === 1);
+  ok(
+    "artifact image preview keeps the page header and omits the modal close button",
+    (await imageViewer.locator(".preview-title").innerText()) === "dot.png" &&
+      (await imageViewer.getByRole("button", { name: "Close" }).count()) === 0,
+  );
+
+  const scaleOf = () =>
+    imageViewer.locator(".cs-preview-image").evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+  const scale0 = await scaleOf();
+  await imageViewer.getByRole("button", { name: "Zoom in" }).click();
+  await imageViewer.waitForTimeout(350);
+  const scale1 = await scaleOf();
+  ok("artifact image preview uses the shared zoom toolbar", scale1 > scale0 + 0.05, `${scale0} -> ${scale1}`);
+  await imageViewer.getByRole("button", { name: "Reset" }).click();
+  await imageViewer.waitForTimeout(350);
+  const scale2 = await scaleOf();
+  ok("reset restores the artifact image scale", Math.abs(scale2 - scale0) < 0.01, `${scale0} -> ${scale2}`);
 
   // 图片预览右键「复制图片」：只在写入前记一笔载荷（类型 / 字节数），真实写入照旧执行
   // ——扩展页是不透明来源，CDP 不给它发剪贴板读权限，读回来这条路走不通。
@@ -175,7 +192,7 @@ try {
       return original(items);
     };
   });
-  await image.click({ button: "right" });
+  await imageViewer.locator(".cs-preview-image").click({ button: "right" });
   const copyImage = imageViewer.getByRole("menuitem", { name: "Copy image" });
   const menuShown = await copyImage
     .waitFor({ state: "visible", timeout: 10_000 })
@@ -192,7 +209,7 @@ try {
       JSON.stringify(copied),
     );
     const flash = await imageViewer
-      .locator(".preview-flash")
+      .locator('[data-image-viewer] [role="status"]')
       .innerText()
       .catch(() => "");
     ok("the preview confirms the copy", flash.toLowerCase().includes("copied"), flash);

@@ -1,5 +1,5 @@
 import { Check, Copy, LoaderCircle, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TransformComponent, TransformWrapper, useControls } from "react-zoom-pan-pinch";
 import type { Locale } from "../i18n";
@@ -23,7 +23,7 @@ function PreviewChrome({
   children,
 }: {
   locale: Locale;
-  onClose: () => void;
+  onClose?: () => void;
   children?: ReactNode;
 }) {
   return (
@@ -34,14 +34,16 @@ function PreviewChrome({
       onPointerDown={(event) => event.stopPropagation()}
     >
       {children}
-      <IconButton side="bottom" label={t(locale, "previewClose")} onClick={onClose} className={chromeBtn}>
-        <X size={14} />
-      </IconButton>
+      {onClose ? (
+        <IconButton side="bottom" label={t(locale, "previewClose")} onClick={onClose} className={chromeBtn}>
+          <X size={14} />
+        </IconButton>
+      ) : null}
     </div>
   );
 }
 
-function PreviewTools({ locale, onClose }: { locale: Locale; onClose: () => void }) {
+function PreviewTools({ locale, onClose }: { locale: Locale; onClose?: () => void }) {
   const { zoomIn, zoomOut, resetTransform } = useControls();
   return (
     <PreviewChrome locale={locale} onClose={onClose}>
@@ -54,27 +56,69 @@ function PreviewTools({ locale, onClose }: { locale: Locale; onClose: () => void
       <IconButton side="bottom" label={t(locale, "previewReset")} onClick={() => resetTransform()} className={chromeBtn}>
         <RotateCcw size={14} />
       </IconButton>
-      <span aria-hidden className="mx-0.5 h-4 w-px bg-[var(--line)]" />
+      {onClose ? <span aria-hidden className="mx-0.5 h-4 w-px bg-[var(--line)]" /> : null}
     </PreviewChrome>
   );
 }
 
-function PreviewStage({
+/**
+ * Zoomable image stage shared by the modal image preview and the artifact preview page.
+ * When `onClose` is provided the toolbar appends a close button and the caller owns the
+ * modal/backdrop lifecycle; the embedded page omits it and keeps its own header.
+ */
+export function ImageViewer({
   locale,
   name,
   src,
   onClose,
-  onImageMenu,
+  className = "absolute inset-0 overflow-hidden",
+  imageClassName = "max-h-[100vh] max-w-[80vw] select-none bg-transparent object-contain",
+  onError,
 }: {
   locale: Locale;
   name: string;
   src: string;
-  onClose: () => void;
-  onImageMenu: (x: number, y: number) => void;
+  onClose?: () => void;
+  className?: string;
+  imageClassName?: string;
+  onError?: () => void;
 }) {
   const motionOff = reduceMotion();
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [flash, setFlash] = useState<"copied" | "failed" | null>(null);
+
+  const copyImage = useCallback(() => {
+    void writeImageToClipboard(src)
+      .then(() => setFlash("copied"))
+      .catch(() => setFlash("failed"));
+  }, [src]);
+
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
+        event.preventDefault();
+        copyImage();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [copyImage]);
+
   return (
-    <div className="absolute inset-0">
+    <div
+      data-image-viewer=""
+      className={className}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenu({ x: event.clientX, y: event.clientY });
+      }}
+    >
       <TransformWrapper
         minScale={0.25}
         maxScale={8}
@@ -96,11 +140,32 @@ function PreviewStage({
           <img
             src={src}
             alt={name}
+            data-preview-image=""
             draggable={false}
-            className="max-h-[100vh] max-w-[80vw] select-none bg-transparent object-contain"
+            onError={onError}
+            className={imageClassName}
           />
         </TransformComponent>
       </TransformWrapper>
+      {menu ? (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            { id: "copy-image", label: t(locale, "copyImage"), icon: <Copy size={13} />, onSelect: copyImage },
+          ]}
+        />
+      ) : null}
+      {flash ? (
+        <div
+          role="status"
+          className="pointer-events-none absolute left-1/2 top-3 z-[3] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--panel)] px-3 py-1 text-[12px] text-[var(--text)] shadow-lg"
+        >
+          {flash === "copied" ? <Check size={13} className="text-[var(--brass)]" /> : null}
+          {t(locale, flash === "copied" ? "copiedReply" : "copyImageFailed")}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -121,39 +186,18 @@ export function ImagePreview({
   const [src, setSrc] = useState("");
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const [flash, setFlash] = useState<"copied" | "failed" | null>(null);
   const pointer = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
-
-  const copyImage = () => {
-    if (!src) return;
-    void writeImageToClipboard(src)
-      .then(() => setFlash("copied"))
-      .catch(() => setFlash("failed"));
-  };
-
-  useEffect(() => {
-    if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(null), 1600);
-    return () => window.clearTimeout(timer);
-  }, [flash]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
-        return;
-      }
-      // ⌘/Ctrl+C 也能直接拷走这张图（焦点在预览里时，用户的直觉就是它）。
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && ready) {
-        event.preventDefault();
-        copyImage();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, ready, src]);
+  }, [onClose]);
 
   useEffect(() => {
     let cancelled = false;
@@ -185,11 +229,6 @@ export function ImagePreview({
       aria-modal="true"
       aria-label={t(locale, "previewImage")}
       className="fixed inset-0 z-[90] bg-[var(--overlay)] backdrop-blur-[2px]"
-      onContextMenu={(event) => {
-        // 预览就是为这张图开的：右键落在图之外的留白上也给同一个菜单。
-        event.preventDefault();
-        if (src && ready) setMenu({ x: event.clientX, y: event.clientY });
-      }}
       onPointerDown={(event) => {
         pointer.current = { x: event.clientX, y: event.clientY, dragged: false };
       }}
@@ -213,13 +252,7 @@ export function ImagePreview({
           </p>
         </>
       ) : src && ready ? (
-        <PreviewStage
-          locale={locale}
-          name={name}
-          src={src}
-          onClose={onClose}
-          onImageMenu={(x, y) => setMenu({ x, y })}
-        />
+        <ImageViewer locale={locale} name={name} src={src} onClose={onClose} />
       ) : (
         <>
           <PreviewChrome locale={locale} onClose={onClose} />
@@ -235,25 +268,6 @@ export function ImagePreview({
           <LoaderCircle size={28} strokeWidth={2} className="cs-preview-spin absolute inset-0 m-auto text-[var(--text)]" />
         </>
       )}
-      {menu ? (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          onClose={() => setMenu(null)}
-          items={[
-            { id: "copy-image", label: t(locale, "copyImage"), icon: <Copy size={13} />, onSelect: copyImage },
-          ]}
-        />
-      ) : null}
-      {flash ? (
-        <div
-          role="status"
-          className="pointer-events-none absolute left-1/2 top-3 z-[3] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--panel)] px-3 py-1 text-[12px] text-[var(--text)] shadow-lg"
-        >
-          {flash === "copied" ? <Check size={13} className="text-[var(--brass)]" /> : null}
-          {t(locale, flash === "copied" ? "copiedReply" : "copyImageFailed")}
-        </div>
-      ) : null}
     </div>,
     document.body,
   );

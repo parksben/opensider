@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { HostToExt } from "@shared";
 import { connectSidebar } from "../sidepanel/bridge";
-import { ContextMenu } from "../sidepanel/components/ContextMenu";
+import { ImageViewer } from "../sidepanel/components/ImagePreview";
 import { Markdown } from "../sidepanel/components/Markdown";
-import { writeImageToClipboard } from "../image-clipboard";
 import { bytesFromBase64Chunks } from "../sidepanel/image-preview";
 import { detectBrowserLocale, readCachedLocale, t, type Locale } from "../sidepanel/i18n";
 
@@ -131,21 +130,6 @@ export function ArtifactPreview() {
     };
   }, [attempt]);
 
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const [flash, setFlash] = useState<"copied" | "failed" | null>(null);
-
-  useEffect(() => {
-    if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(null), 1600);
-    return () => window.clearTimeout(timer);
-  }, [flash]);
-
-  const copyImage = useCallback((src: string) => {
-    void writeImageToClipboard(src)
-      .then(() => setFlash("copied"))
-      .catch(() => setFlash("failed"));
-  }, []);
-
   const retry = useCallback(() => {
     if (urlRef.current) {
       URL.revokeObjectURL(urlRef.current);
@@ -163,6 +147,7 @@ export function ArtifactPreview() {
   const frame =
     (state.phase === "text" && state.mime === "text/html") ||
     (state.phase === "binary" && (state.mime === "application/pdf" || state.mime.startsWith("video/")));
+  const image = state.phase === "binary" && state.mime.startsWith("image/");
 
   let body: ReactNode;
   if (state.phase === "loading") {
@@ -191,14 +176,12 @@ export function ArtifactPreview() {
     }
   } else if (state.mime.startsWith("image/")) {
     body = (
-      <img
-        className="preview-image"
+      <ImageViewer
+        locale={locale}
+        name={name}
         src={state.url}
-        alt={name}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          setMenu({ x: event.clientX, y: event.clientY });
-        }}
+        imageClassName="select-none bg-transparent object-contain"
+        onError={() => setState({ phase: "error", message: t(locale, "previewImageFailed") })}
       />
     );
   } else if (state.mime === "application/pdf") {
@@ -221,22 +204,7 @@ export function ArtifactPreview() {
           {path}
         </div>
       </header>
-      <main className={`preview-main${frame ? " is-frame" : ""}`}>{body}</main>
-      {menu && state.phase === "binary" && state.mime.startsWith("image/") ? (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          onClose={() => setMenu(null)}
-          items={[
-            { id: "copy-image", label: t(locale, "copyImage"), onSelect: () => copyImage(state.url) },
-          ]}
-        />
-      ) : null}
-      {flash ? (
-        <div className={`preview-flash ${flash}`} role="status">
-          {t(locale, flash === "copied" ? "copiedReply" : "copyImageFailed")}
-        </div>
-      ) : null}
+      <main className={`preview-main${frame ? " is-frame" : ""}${image ? " is-image" : ""}`}>{body}</main>
     </div>
   );
 }
