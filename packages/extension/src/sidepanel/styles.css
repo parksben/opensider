@@ -35,6 +35,8 @@
   --overlay: rgb(8 9 6 / 0.55);
   --thread-nav-bg: rgb(0 0 0 / 0.38);
   --scrollbar-thumb: rgb(163 155 132 / 0.55);
+  --scrollbar-thumb-hover: rgb(212 160 84 / 0.8);
+  --scrollbar-thumb-active: rgb(212 160 84 / 0.95);
   --glow: rgb(212 160 84 / 0.08);
 }
 
@@ -63,6 +65,8 @@
   --overlay: rgb(243 244 246 / 0.64);
   --thread-nav-bg: rgb(18 20 16 / 0.15);
   --scrollbar-thumb: rgb(90 104 118 / 0.45);
+  --scrollbar-thumb-hover: rgb(58 109 154 / 0.75);
+  --scrollbar-thumb-active: rgb(58 109 154 / 0.92);
   --glow: rgb(80 86 96 / 0.04);
 }
 
@@ -641,7 +645,7 @@ mark.cs-at-match {
 }
 
 .cs-thread-nav {
-  border-radius: 9999px;
+  border-radius: 5px;
   background-color: transparent;
   transition: background-color 140ms ease;
 }
@@ -652,20 +656,90 @@ mark.cs-at-match {
 }
 
 .cs-thread-nav-dot {
+  position: relative;
+  display: block;
   width: 4px;
   height: 4px;
   flex-shrink: 0;
+  padding: 0;
+  border: 0;
   border-radius: 9999px;
   background-color: var(--muted);
   opacity: 0.45;
+  cursor: pointer;
+  appearance: none;
   transition:
+    transform 120ms ease,
     opacity 140ms ease,
     background-color 140ms ease;
+}
+
+.cs-thread-nav-dot::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
 }
 
 .cs-thread-nav-dot[data-active="true"] {
   background-color: var(--brass);
   opacity: 1;
+}
+
+.cs-thread-nav-dot:hover,
+.cs-thread-nav-dot:focus-visible {
+  background-color: var(--brass);
+  opacity: 1;
+  transform: scale(1.25);
+}
+
+.cs-thread-nav-dot:focus-visible {
+  outline: 1px solid var(--brass);
+  outline-offset: 2px;
+}
+
+.cs-overlay-scrollbar {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  bottom: 4px;
+  z-index: 10;
+  width: 8px;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.cs-overlay-scrollbar[data-scrollable="false"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cs-overlay-scrollbar[data-visible="true"],
+.cs-overlay-scrollbar:hover,
+.cs-overlay-scrollbar[data-dragging="true"] {
+  opacity: 1;
+}
+
+.cs-overlay-scrollbar-thumb {
+  position: absolute;
+  left: 1px;
+  width: 6px;
+  border-radius: 9999px;
+  background-color: var(--scrollbar-thumb);
+  cursor: pointer;
+  touch-action: none;
+  transition: background-color 140ms ease;
+}
+
+.cs-overlay-scrollbar:hover .cs-overlay-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+.cs-overlay-scrollbar[data-dragging="true"] .cs-overlay-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb-active);
 }
 
 .cs-user-bubble {
@@ -674,10 +748,17 @@ mark.cs-at-match {
   word-break: break-word;
 }
 
+.cs-thread::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .cs-thread {
   min-width: 0;
   max-width: 100%;
   overflow-x: hidden;
+  scrollbar-width: none;
   /* Keep the transcript selectable even if something upstream left
      `user-select: none` on the body. Chips still opt out below. */
   -webkit-user-select: text;

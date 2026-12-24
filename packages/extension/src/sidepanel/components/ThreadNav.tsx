@@ -36,13 +36,19 @@ function ThreadNavView({
   );
   const signature = items.map((item) => item.id).join("|");
   const [activeId, setActiveId] = useState<string | undefined>(items[0]?.id);
+  const [hoveredId, setHoveredId] = useState<string | undefined>();
   const [open, setOpen] = useState(false);
   const closeTimerRef = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setOpen(false);
+    setHoveredId(undefined);
   }, [sessionId]);
+
+  useEffect(() => {
+    if (!open) setHoveredId(undefined);
+  }, [open]);
 
   useEffect(() => () => window.clearTimeout(closeTimerRef.current), []);
 
@@ -103,6 +109,24 @@ function ThreadNavView({
     list.scrollTop += itemRect.top - listRect.top - (listRect.height - itemRect.height) / 2;
   }, [open, activeId]);
 
+  useLayoutEffect(() => {
+    if (!open || !hoveredId) return;
+    const list = listRef.current;
+    const item = list?.querySelector<HTMLElement>(
+      `[data-thread-nav-item="${CSS.escape(hoveredId)}"]`,
+    );
+    if (!list || !item) return;
+    const listRect = list.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top >= listRect.top && itemRect.bottom <= listRect.bottom) return;
+    const margin = 4;
+    if (itemRect.top < listRect.top) {
+      list.scrollTop += itemRect.top - listRect.top - margin;
+    } else {
+      list.scrollTop += itemRect.bottom - listRect.bottom + margin;
+    }
+  }, [open, hoveredId]);
+
   if (items.length === 0) return null;
 
   const openNav = () => {
@@ -146,14 +170,31 @@ function ThreadNavView({
         onPointerLeave={closeNavSoon}
         onFocus={openNav}
         onBlur={closeNavSoon}
-        className="cs-thread-nav pointer-events-auto flex max-h-[min(22rem,60vh)] flex-col items-center gap-[3px] overflow-y-auto px-1 py-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--brass)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="cs-thread-nav pointer-events-auto flex max-h-[min(22rem,60vh)] flex-col items-center gap-[3px] overflow-y-auto px-1.5 py-2.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--brass)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {items.map((item) => (
-          <span
+          <button
             key={item.id}
-            aria-hidden="true"
+            type="button"
+            aria-label={item.text || label("threadNavJump")}
+            aria-current={item.id === activeId ? "true" : undefined}
             data-thread-nav-dot={item.id}
             data-active={item.id === activeId ? "true" : undefined}
+            onClick={() => jumpTo(item.id)}
+            onPointerEnter={() => {
+              openNav();
+              setHoveredId(item.id);
+            }}
+            onPointerLeave={() =>
+              setHoveredId((current) => (current === item.id ? undefined : current))
+            }
+            onFocus={() => {
+              openNav();
+              setHoveredId(item.id);
+            }}
+            onBlur={() =>
+              setHoveredId((current) => (current === item.id ? undefined : current))
+            }
             className="cs-thread-nav-dot"
           />
         ))}
@@ -172,18 +213,22 @@ function ThreadNavView({
           <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
             {items.map((item) => {
               const active = item.id === activeId;
+              const preview = !active && item.id === hoveredId;
               return (
                 <button
                   key={item.id}
                   type="button"
                   title={item.text}
                   data-thread-nav-item={item.id}
+                  data-preview={preview ? "true" : undefined}
                   aria-current={active ? "true" : undefined}
                   onClick={() => jumpTo(item.id)}
                   className={`block w-full truncate px-3 py-1.5 text-left text-[12px] ${
                     active
                       ? "bg-[var(--hover)] text-[var(--text)]"
-                      : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+                      : preview
+                        ? "bg-[var(--hover-strong)] text-[var(--text)]"
+                        : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
                   }`}
                 >
                   {item.text || label("threadNavJump")}
