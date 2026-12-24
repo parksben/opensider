@@ -46,7 +46,7 @@ function isActionable(status: SystemPermissionStatus): boolean {
 
 function actionButtonClass(status: SystemPermissionStatus): string {
   const base =
-    "inline-flex h-7 w-[6.25rem] max-w-[55%] shrink-0 items-center justify-center rounded-md px-2.5 text-[11.5px] font-medium transition-colors disabled:cursor-default";
+    "inline-flex h-7 max-w-[55%] shrink-0 items-center justify-center rounded-md px-4 text-[11.5px] font-medium transition-colors disabled:cursor-default";
   if (isActionable(status)) {
     return `${base} bg-[var(--brass)] text-[var(--on-brass)]`;
   }
@@ -107,31 +107,33 @@ export function SystemPermissionsPanel({
             const actionLabel = label(STATUS_LABEL[row.status]);
             const capabilityLabel = label(CAPABILITY_LABEL[row.capability]);
             return (
-              <div key={row.capability} className="flex flex-col gap-1">
-                <div className="flex items-center gap-1.5">
-                  <Icon size={13} className="shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text)]">
-                    {capabilityLabel}
-                  </span>
-                  <RippleButton
-                    disabled={!actionable}
-                    aria-label={`${capabilityLabel}: ${actionLabel}`}
-                    title={actionLabel}
-                    variant={actionable ? "primary" : "ghost"}
-                    hoverBg={false}
-                    onClick={() => {
-                      if (actionable) onOpen([row.capability]);
-                    }}
-                    className={actionButtonClass(row.status)}
-                  >
-                    <span className="min-w-0 truncate">{actionLabel}</span>
-                  </RippleButton>
+              <div key={row.capability} className="flex items-center gap-1.5">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex items-center gap-1.5">
+                    <Icon size={13} className="shrink-0 text-[var(--muted)]" />
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text)]">
+                      {capabilityLabel}
+                    </span>
+                  </div>
+                  {row.detail ? (
+                    <p className="m-0 pl-[19px] text-[11px] leading-snug text-[var(--muted)]">
+                      {row.detail}
+                    </p>
+                  ) : null}
                 </div>
-                {row.detail ? (
-                  <p className="m-0 pl-[19px] text-[11px] leading-snug text-[var(--muted)]">
-                    {row.detail}
-                  </p>
-                ) : null}
+                <RippleButton
+                  disabled={!actionable}
+                  aria-label={`${capabilityLabel}: ${actionLabel}`}
+                  title={actionLabel}
+                  variant={actionable ? "primary" : "ghost"}
+                  hoverBg={false}
+                  onClick={() => {
+                    if (actionable) onOpen([row.capability]);
+                  }}
+                  className={actionButtonClass(row.status)}
+                >
+                  <span className="min-w-0 truncate">{actionLabel}</span>
+                </RippleButton>
               </div>
             );
           })}
