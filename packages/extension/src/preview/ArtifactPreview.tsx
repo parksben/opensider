@@ -4,6 +4,7 @@ import { connectSidebar } from "../sidepanel/bridge";
 import { ContextMenu } from "../sidepanel/components/ContextMenu";
 import { Markdown } from "../sidepanel/components/Markdown";
 import { writeImageToClipboard } from "../image-clipboard";
+import { bytesFromBase64Chunks } from "../sidepanel/image-preview";
 import { detectBrowserLocale, readCachedLocale, t, type Locale } from "../sidepanel/i18n";
 
 type Loaded =
@@ -45,9 +46,12 @@ function errorMessage(error: string): string {
 }
 
 function decode(chunks: string[], mime: string): Loaded {
-  const raw = chunks.join("");
-  if (!raw) return { phase: "error", message: t(locale, "previewEmpty") };
-  const bytes = Uint8Array.from(atob(raw), (char) => char.charCodeAt(0));
+  if (chunks.length === 0 || chunks.some((chunk) => !chunk)) {
+    return { phase: "error", message: t(locale, "previewEmpty") };
+  }
+  // Each chunk is base64-encoded independently (512KiB raw -> padding at chunk end);
+  // decode separately before concatenating or atob fails on the embedded "=".
+  const bytes = bytesFromBase64Chunks(chunks);
   if (bytes.length === 0) return { phase: "error", message: t(locale, "previewEmpty") };
   const type = baseMime(mime) || "application/octet-stream";
   if (isText(type)) {
