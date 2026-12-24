@@ -620,11 +620,34 @@ func maybeResetStaleHelperTCC(statuses map[Capability]Status) {
 	writeHelperTCCResetMarker()
 }
 
+func automationTargetRunning() bool {
+	return exec.Command("/usr/bin/pgrep", "-x", "System Events").Run() == nil
+}
+
+func ensureAutomationTargetRunning() {
+	if automationTargetRunning() {
+		return
+	}
+	if out, err := exec.Command("/usr/bin/open", "-g", "-a", "System Events").CombinedOutput(); err != nil {
+		log.Log("launch System Events for automation permission failed: " + err.Error() + " " + strings.TrimSpace(string(out)))
+		return
+	}
+	for attempt := 0; attempt < 30; attempt += 1 {
+		if automationTargetRunning() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func helperStatusMap() (map[Capability]Status, error) {
 	app, err := ensureHelperApp()
 	if err != nil {
 		return nil, err
 	}
+	// AEDeterminePermissionToAutomateTarget only works against a running target;
+	// without System Events the helper reports unknown and askUserIfNeeded cannot prompt.
+	ensureAutomationTargetRunning()
 	tmp, err := os.CreateTemp("", "opensider-perm-status-*.json")
 	if err != nil {
 		return nil, err
@@ -858,6 +881,7 @@ func platformOpen(capabilities []Capability, locale string) (Report, error) {
 		return report, err
 	}
 	_ = specFile.Close()
+	ensureAutomationTargetRunning()
 	if err := exec.Command("open", "-n", app, "--args", "--permission-helper", "--ui-spec-file", specPath).Run(); err != nil {
 		_ = os.Remove(specPath)
 		report.Error = err.Error()
