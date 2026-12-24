@@ -110,8 +110,19 @@ func (c *Client) recordMode(id string, result any) {
 func (c *Client) SessionOptions() []sessioncfg.Option {
 	c.mu.Lock()
 	raw := c.configOptions
+	modelCurrent := c.modelCurrent
 	c.mu.Unlock()
-	return sessioncfg.Parse(raw)
+	options := sessioncfg.Parse(raw)
+	if modelCurrent != "" {
+		if model, ok := sessioncfg.LookupModel(options); ok {
+			for i := range options {
+				if strings.EqualFold(options[i].ID, model.ID) {
+					options[i].Current = modelCurrent
+				}
+			}
+		}
+	}
+	return options
 }
 
 // applySessionSettings 会话起来后统一落设置：先模式（用户选的优先），再其它配置项。
@@ -192,54 +203,120 @@ func (c *Client) SetConfigOption(configID, value string) error {
 	return nil
 }
 
-// SetPinnedOption 记住用户显式选过的配置项值（再次连同一个 Agent 时沿用）。
-// 会话已起来就直接落下去，否则等 applySessionOptions（会话建立后）再发。
+// SetPinnedOption 记住用户显式选过的配置项值（旧版扁平结构，写入通配模型层）。
 func (c *Client) SetPinnedOption(configID, value string) {
 	if configID == "" {
 		return
 	}
 	c.mu.Lock()
 	if c.pinnedOptions == nil {
-		c.pinnedOptions = map[string]string{}
+		c.pinnedOptions = map[string]map[string]string{}
+	}
+	wildcard := c.pinnedOptions[""]
+	if wildcard == nil {
+		wildcard = map[string]string{}
+		c.pinnedOptions[""] = wildcard
 	}
 	if value == "" {
-		delete(c.pinnedOptions, configID)
+		delete(wildcard, configID)
 	} else {
-		c.pinnedOptions[configID] = value
+		wildcard[configID] = value
+	}
+	if len(wildcard) == 0 {
+		delete(c.pinnedOptions, "")
 	}
 	sessionID := c.session
 	c.mu.Unlock()
 	if sessionID == "" || value == "" {
 		return
 	}
-	if err := c.SetConfigOption(configID, value); err != nil {
-		log.Log("session config " + configID + "=" + value + " not applied: " + err.Error())
-	}
+	c.applyPinnedOptionsForModel(currentModelID(c.SessionOptions()))
 }
 
-// SetPinnedOptions 批量设置记忆值（建立客户端时用；那时通常还没有会话，只记不发）。
+// SetPinnedOptions 兼容旧调用：整份扁平 map 视为通配模型层。
 func (c *Client) SetPinnedOptions(values map[string]string) {
-	c.mu.Lock()
-	c.pinnedOptions = map[string]string{}
+	normalized := map[string]string{}
 	for configID, value := range values {
 		if configID != "" && value != "" {
-			c.pinnedOptions[configID] = value
+			normalized[configID] = value
 		}
 	}
+	if len(normalized) == 0 {
+		c.SetPinnedOptionsByModel(nil)
+		return
+	}
+	c.SetPinnedOptionsByModel(map[string]map[string]string{"": normalized})
+}
+
+// SetPinnedOptionsByModel 批量设置按模型分开的记忆值（建立客户端时用；那时通常还没有会话，只记不发）。
+func (c *Client) SetPinnedOptionsByModel(values map[string]map[string]string) {
+	copied := map[string]map[string]string{}
+	for modelID, options := range values {
+		if len(options) == 0 {
+			continue
+		}
+		modelCopy := map[string]string{}
+		for configID, value := range options {
+			if configID != "" && value != "" {
+				modelCopy[configID] = value
+			}
+		}
+		if len(modelCopy) > 0 {
+			copied[modelID] = modelCopy
+		}
+	}
+	c.mu.Lock()
+	c.pinnedOptions = copied
 	c.mu.Unlock()
 }
 
-// applySessionOptions 会话起来后把记忆值落下去：只发「仍被广告」且「值仍合法」且
-// 「和当前值不同」的项——引擎换了版本、换了模型都可能让记忆值不再有效，那就以引擎为准。
+// ApplyPinnedOptions 把当前模型记住的配置项值落到会话上（模型切换 / 会话加载后由 Host 调用）。
+func (c *Client) ApplyPinnedOptions() {
+	c.applySessionOptions()
+}
+
+// ApplyPinnedOptionsForModel 按 Host 指定的模型落记忆值，适用于不广告 model 配置项、
+// 无法从会话配置里反推模型的引擎（Claude / Cursor 等）。
+func (c *Client) ApplyPinnedOptionsForModel(modelID string) {
+	c.applyPinnedOptionsForModel(modelID)
+}
+
+func currentModelID(options []sessioncfg.Option) string {
+	if model, ok := sessioncfg.LookupModel(options); ok {
+		return model.Current
+	}
+	return ""
+}
+
+func mergePinnedOptions(pinned map[string]map[string]string, modelID string) map[string]string {
+	out := map[string]string{}
+	for configID, value := range pinned[""] {
+		out[configID] = value
+	}
+	if modelID != "" {
+		for configID, value := range pinned[modelID] {
+			out[configID] = value
+		}
+	}
+	return out
+}
+
+// applySessionOptions 会话起来后把当前模型记住的值落下去（模型从当前配置项里取）。
 func (c *Client) applySessionOptions() {
 	if c.GetSessionID() == "" {
 		return
 	}
-	c.mu.Lock()
-	pinned := make(map[string]string, len(c.pinnedOptions))
-	for configID, value := range c.pinnedOptions {
-		pinned[configID] = value
+	c.applyPinnedOptionsForModel(currentModelID(c.SessionOptions()))
+}
+
+// applyPinnedOptionsForModel 只发「仍被广告」且「值仍合法」且「和当前值不同」的项——
+// 引擎换了版本、换了模型都可能让记忆值不再有效，那就以引擎为准。
+func (c *Client) applyPinnedOptionsForModel(modelID string) {
+	if c.GetSessionID() == "" {
+		return
 	}
+	c.mu.Lock()
+	pinned := mergePinnedOptions(c.pinnedOptions, modelID)
 	c.mu.Unlock()
 	if len(pinned) == 0 {
 		return
@@ -276,6 +353,9 @@ func (c *Client) absorbConfigResult(result any) {
 	c.configOptions = configOptions
 	// 配置项带着权威的 currentValue，清掉覆盖值让发现重新读。
 	c.modeCurrent = ""
+	if model, ok := sessioncfg.LookupModel(sessioncfg.Parse(configOptions)); ok && model.Current != "" {
+		c.modelCurrent = ""
+	}
 	c.mu.Unlock()
 }
 
@@ -301,6 +381,9 @@ func (c *Client) noteModeUpdate(update map[string]any) bool {
 		c.configOptions = configOptions
 		// 配置项带着权威的 currentValue，清掉覆盖值让发现重新读。
 		c.modeCurrent = ""
+		if model, ok := sessioncfg.LookupModel(sessioncfg.Parse(configOptions)); ok && model.Current != "" {
+			c.modelCurrent = ""
+		}
 		c.mu.Unlock()
 		return true
 	default:

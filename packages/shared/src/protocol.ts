@@ -472,13 +472,15 @@ export type ExtToHost =
       providerId: string;
       policy?: AgentPolicy;
       modeId?: string;
-      /** The panel's remembered config-option values for this agent (configId → value). */
+      /** Legacy flat remembered values (configId → value); sent by older panels. */
       optionValues?: Record<string, string>;
+      /** Remembered config-option values per model (modelId → configId → value). */
+      optionValuesByModel?: Record<string, Record<string, string>>;
     }
   | { type: "agent.cancelConnect" }
   | { type: "agent.setPolicy"; policy: AgentPolicy }
   | { type: "agent.setMode"; modeId: string; sessionId?: string }
-  | { type: "agent.setOption"; configId: string; value: string; sessionId?: string }
+  | { type: "agent.setOption"; configId: string; value: string; sessionId?: string; modelId?: string }
   /**
    * 划词工具条：翻译 / 搜索。`tabId` 由 service worker 按发送方标签页填上（Host 只把它
    * 原样带回来，好让结果能回到发起请求的那一页）。
@@ -727,7 +729,7 @@ export type HostToExt =
       /** False when there is nothing to switch (fewer than two modes advertised). */
       available: boolean;
     }
-  | { type: "agentOptions"; options: AgentOption[] }
+  | { type: "agentOptions"; modelId?: string; options: AgentOption[] }
   | SelectionResult
   /** SW → 侧栏：用户点了「引用」，把这段网页文字插进输入框（不走 Host）。 */
   | { type: "selection.quote"; text: string; title?: string; url?: string; tabId?: number }

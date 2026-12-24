@@ -52,7 +52,16 @@
 //                              Cursor's shape; no thought_level at all.
 //   FAKE_OPTIONS=unknown       a category we do not render (`mystery`) — proves the host
 //                              still forwards it and the panel quietly ignores it.
+//   FAKE_OPTIONS=opencode      OpenCode model-dependent shape: a model config option
+//                              (big-pickle / deepseek-flash) and an effort option only for
+//                              deepseek-flash (low/high/max/default). Used to verify
+//                              per-model option memory.
 //   FAKE_OPTIONS=none | unset  Advertise nothing (Copilot / OpenCode today).
+//   FAKE_OPENCODE_RESET_ON_PROMPT=low
+//                              With FAKE_OPTIONS=opencode, reset effort to low on every
+//                              prompt and emit config_option_update (simulates a turn
+//                              resetting the reasoning level).
+//   FAKE_OPENCODE_LOAD_RESET=1  On session/load, reset to default model/effort.
 //
 // Selection-toolbar prompts (used by scripts/verify-selection.mjs). The fake agent answers
 // the two hidden-channel prompts deterministically so a test can assert the result text,
@@ -75,6 +84,8 @@ const modesShape = process.env.FAKE_MODES ?? "none";
 const modeUrlIds = process.env.FAKE_MODE_URL_IDS === "1";
 const modeSwitchOnPrompt = process.env.FAKE_MODE_SWITCH_ON_PROMPT ?? "";
 const optionsShape = process.env.FAKE_OPTIONS ?? "none";
+const opencodeResetOnPrompt = process.env.FAKE_OPENCODE_RESET_ON_PROMPT ?? "";
+const opencodeLoadReset = process.env.FAKE_OPENCODE_LOAD_RESET === "1";
 const stepsMode = process.env.FAKE_ACP_STEPS === "1";
 // 让 session/load / session/fork 直接失败：用来验证宿主回退到 session/new 时，侧栏会
 // 把本地历史补成 pendingForkContext（否则重开侧栏续聊会断片）。
@@ -264,6 +275,32 @@ function modeConfigOption() {
   return null;
 }
 
+// OpenCode 的模型配置项：只有切到 deepseek/deepseek-flash 才会额外广告 effort。
+const opencodeModelIDs = ["opencode/big-pickle", "deepseek/deepseek-flash"];
+let opencodeModel = opencodeModelIDs[0];
+let opencodeEffort = "low";
+const opencodeEffortValues = [
+  { value: "low", name: "Low" },
+  { value: "high", name: "High" },
+  { value: "max", name: "Max" },
+  { value: "default", name: "Default" },
+];
+
+function modelConfigOption() {
+  if (optionsShape !== "opencode") return null;
+  return {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: opencodeModel,
+    options: [
+      { value: "opencode/big-pickle", name: "Big Pickle" },
+      { value: "deepseek/deepseek-flash", name: "DeepSeek Flash" },
+    ],
+  };
+}
+
 // 组装一次 session/new|load|fork 的返回：按形态决定广告什么。
 function sessionResult(sid) {
   const result = { sessionId: sid, models: null };
@@ -324,6 +361,19 @@ function extraConfigOptions() {
       },
     ];
   }
+  if (optionsShape === "opencode") {
+    if (opencodeModel !== "deepseek/deepseek-flash") return [];
+    return [
+      {
+        id: "effort",
+        name: "Effort",
+        category: "thought_level",
+        type: "select",
+        currentValue: opencodeEffort,
+        options: opencodeEffortValues,
+      },
+    ];
+  }
   if (optionsShape === "unknown") {
     return [
       {
@@ -344,12 +394,33 @@ function extraConfigOptions() {
 
 // 规范说设置成功后要回**完整**的 configOptions，这里照做（Host 就以它为准）。
 function configOptions() {
-  const option = modeConfigOption();
-  return [...(option ? [option] : []), ...extraConfigOptions()];
+  const mode = modeConfigOption();
+  const model = modelConfigOption();
+  return [...(mode ? [mode] : []), ...(model ? [model] : []), ...extraConfigOptions()];
 }
 
 // 设置必须真的改状态，否则「设了没生效」这种问题在测试里看不出来。
 function setExtraOption(configId, value, type) {
+  if (optionsShape === "opencode") {
+    if (configId === "model") {
+      const model = String(value);
+      if (!opencodeModelIDs.includes(model)) return false;
+      opencodeModel = model;
+      // OpenCode 切模型后会把该模型的档位重置成默认值。
+      opencodeEffort = "low";
+      trace({ event: "set_extra_option", configId, value, type: type ?? "" });
+      return true;
+    }
+    if (configId === "effort") {
+      if (opencodeModel !== "deepseek/deepseek-flash") return false;
+      const effort = String(value);
+      if (!opencodeEffortValues.some((item) => item.value === effort)) return false;
+      opencodeEffort = effort;
+      trace({ event: "set_extra_option", configId, value, type: type ?? "" });
+      return true;
+    }
+    return false;
+  }
   if (optionsShape === "claude" && configId === "effort") thoughtLevel = String(value);
   else if (optionsShape === "claude" && configId === "fast") fastBoolean = value === true || value === "true";
   else if (optionsShape === "cursor" && configId === "fast") fastSelect = String(value);
@@ -587,6 +658,23 @@ async function runPrompt(id, text) {
 	  	return;
 	  }
 	  trace({ event: "prompt", turn: label, text: traceFull ? text : text.slice(0, 200), sessionId });
+  if (
+    optionsShape === "opencode" &&
+    opencodeResetOnPrompt &&
+    opencodeModel === "deepseek/deepseek-flash" &&
+    opencodeEffort !== opencodeResetOnPrompt
+  ) {
+    opencodeEffort = opencodeResetOnPrompt;
+    write({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId,
+        update: { sessionUpdate: "config_option_update", configOptions: configOptions() },
+      },
+    });
+    trace({ event: "config_option_update", turn: label, configId: "effort", value: opencodeEffort });
+  }
   if (text.trimStart().startsWith("/steer")) {
     // Hermes 的 `/steer` 是一条「注入当前轮」的命令：只回一句 ack，不会再开一轮输出。
     trace({ event: "steer_ack", turn: label, sessionId });
@@ -665,6 +753,10 @@ async function handle(msg) {
       return;
     }
     sessionId = params?.sessionId || sessionId || `fake-${Date.now().toString(36)}`;
+    if (optionsShape === "opencode" && opencodeLoadReset && method === "session/load") {
+      opencodeModel = opencodeModelIDs[0];
+      opencodeEffort = "low";
+    }
     reply(id, sessionResult(sessionId));
     return;
   }

@@ -72,9 +72,13 @@ type Client struct {
 	modeCurrent string
 	// pinnedMode 是用户显式选过的模式（空串=没选）。选过就不再让权限档覆盖它。
 	pinnedMode string
-	// pinnedOptions 是用户显式选过的其它配置项值（configId → value），例如推理档位。
-	pinnedOptions map[string]string
-	sweepStop     func()
+	// pinnedOptions 是用户显式选过的其它配置项值（modelID → configId → value），
+	// 例如推理档位。空 modelID 是通配/旧版扁平记忆，找不到精确模型时兜底。
+	pinnedOptions map[string]map[string]string
+	// modelCurrent 是最近一次 SetModel 成功后的模型覆盖值，用于 set_model 回退路径
+	// 不返回 configOptions 的情况；收到带模型当前值的权威 configOptions 时清掉。
+	modelCurrent string
+	sweepStop    func()
 }
 
 func New(launch Launch, handlers Handlers) *Client {
@@ -302,11 +306,23 @@ func (c *Client) SetModel(modelID, configID string) (any, error) {
 	})
 	if err != nil {
 		log.Log("session/set_config_option failed, trying session/set_model: " + err.Error())
-		return c.request("session/set_model", map[string]any{
+		result, err = c.request("session/set_model", map[string]any{
 			"sessionId": c.GetSessionID(),
 			"modelId":   modelID,
 		})
+		if err != nil {
+			return nil, err
+		}
 	}
+	if obj, ok := result.(map[string]any); ok && obj["configOptions"] != nil {
+		c.absorbConfigResult(result)
+	}
+	c.mu.Lock()
+	c.modelCurrent = modelID
+	c.mu.Unlock()
+	// 换模型后引擎通常会把该模型专属配置项（例如推理档位）重置为默认值；
+	// 立刻重放用户为这个模型记住的选择。
+	c.applyPinnedOptionsForModel(modelID)
 	return result, nil
 }
 

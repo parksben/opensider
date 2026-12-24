@@ -102,9 +102,11 @@ type Host struct {
 	// selection 是正在跑的划词请求（翻译 / 搜索），见 host/selection.go。
 	selection *selectionRun
 	// agentOptions 是本会话广告的其它配置项（推理档位、模型开关…），pinnedOptions 是
-	// 用户选过的值（configId → value）。与模式同一套记忆纪律。
+	// 用户选过的值（modelId → configId → value，空 modelId 为通配/旧版层）。
+	// agentModelID 是当前配置项所属的模型，随 agentOptions 一起推给侧栏，侧栏按它记值。
 	agentOptions       []sessioncfg.Option
-	pinnedOptions      map[string]string
+	pinnedOptions      map[string]map[string]string
+	agentModelID       string
 	currentAgent       *detect.ResolvedAgent
 	previousAgent      *detect.ResolvedAgent
 	connectingClient   *acp.Client
@@ -888,7 +890,7 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 	if !runtime.utility {
 		// 用户记住的模式 / 配置项选择要跟着新进程走，否则新会话会回到引擎默认值。
 		client.SetPinnedMode(pinned)
-		client.SetPinnedOptions(pinnedOptions)
+		client.SetPinnedOptionsByModel(pinnedOptions)
 	}
 	runtime.client = client
 	h.mu.Lock()
@@ -987,6 +989,10 @@ func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID str
 	}
 	workspace.WriteSessionID(opened.SessionID)
 	h.absorbSessionOptions(opened)
+	h.applyPendingModel(runtime)
+	// 采用预建/重载会话时客户端上可能已有更新的记忆值（例如用户刚选了配置项但还没绑定
+	// 这条会话）：在这里补落一次，保证推给侧栏的是真实生效值。
+	h.applyPinnedOptions(runtime)
 	h.refreshAgentModes(runtime)
 	h.refreshAgentOptions(runtime)
 	h.mu.Lock()
@@ -997,7 +1003,6 @@ func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID str
 		h.refreshModels()
 		h.applyFallbackModels()
 	}
-	h.applyPendingModel(runtime)
 	h.send(sessionMessage(opened, requestID))
 	h.sendModels()
 	return opened, nil
@@ -1036,6 +1041,9 @@ func (h *Host) applyModel(runtime *acpRuntime, modelID string) error {
 	if models.IsUnsetModel(modelID) {
 		h.mu.Lock()
 		h.catalog.CurrentID = modelID
+		if modelID != "" {
+			h.agentModelID = modelID
+		}
 		h.mu.Unlock()
 		return nil
 	}
@@ -1054,7 +1062,9 @@ func (h *Host) applyModel(runtime *acpRuntime, modelID string) error {
 	overlay.CurrentID = modelID
 	h.mu.Lock()
 	h.catalog = models.MergeCatalog(h.catalog, overlay)
+	h.agentModelID = modelID
 	h.mu.Unlock()
+	h.refreshAgentOptions(runtime)
 	return nil
 }
 
@@ -1135,14 +1145,19 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 			h.pinnedMode = modeID
 			h.mu.Unlock()
 		}
-		if raw, ok := msg["optionValues"]; ok {
-			h.adoptPinnedOptions(optionValuesFromAny(raw))
+		if raw, ok := msg["optionValuesByModel"]; ok {
+			h.adoptPinnedOptions(optionValuesByModelFromAny(raw))
+		} else if raw, ok := msg["optionValues"]; ok {
+			h.adoptPinnedOptions(legacyPinnedOptions(optionValuesFromAny(raw)))
+		} else {
+			// 侧栏没有带任何记忆：清空上一次 Agent 的选择，避免跨 Agent 残留。
+			h.adoptPinnedOptions(nil)
 		}
 		return h.connectAgent(str(msg["providerId"]), protocol.AgentPolicy(str(msg["policy"])))
 	case "agent.setMode":
 		return h.setAgentMode(str(msg["modeId"]), str(msg["sessionId"]))
 	case "agent.setOption":
-		return h.setAgentOption(str(msg["configId"]), str(msg["value"]), str(msg["sessionId"]))
+		return h.setAgentOption(str(msg["configId"]), str(msg["value"]), str(msg["sessionId"]), str(msg["modelId"]))
 	case "agent.cancelConnect":
 		return h.cancelConnect()
 	case "agent.setPolicy":
@@ -1549,12 +1564,17 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 					return e
 				}
 				workspace.WriteSessionID(opened.SessionID)
+				h.absorbSessionOptions(opened)
+				h.applyPinnedOptions(next)
+				h.refreshAgentModes(next)
+				h.refreshAgentOptions(next)
 				if opened.Created {
 					// session/load 失败时 UseSession 会退回 session/new，这里回一条带
 					// requestId 的会话回执，让侧栏把本地绑定改到新会话上。
 					h.send(sessionMessage(opened, requestID))
 				}
 			}
+			h.applyPinnedOptions(next)
 			next.prompting = true
 			runtime = next
 			return nil
@@ -1569,6 +1589,10 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		}
 		workspace.WriteSessionID(opened.SessionID)
 		h.absorbSessionOptions(opened)
+		h.applyPendingModel(next)
+		h.applyPinnedOptions(next)
+		h.refreshAgentModes(next)
+		h.refreshAgentOptions(next)
 		h.mu.Lock()
 		empty := len(h.catalog.Models) == 0
 		h.mu.Unlock()

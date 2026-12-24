@@ -102,6 +102,16 @@ async function waitFor(test, timeoutMs = 25_000) {
   return undefined;
 }
 
+async function waitForAfter(start, test, timeoutMs = 25_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = received.slice(start).find(test);
+    if (found) return found;
+    await sleep(120);
+  }
+  return undefined;
+}
+
 const traceEvents = () => {
   if (!existsSync(tracePath)) return [];
   return readFileSync(tracePath, "utf8")
@@ -345,6 +355,102 @@ try {
       "an unknown category is forwarded untouched",
       optionById("mystery")?.category === "mystery" && optionById("mystery")?.current === "a",
       optionList.map((o) => `${o.id}:${o.category}`).join("|"),
+    );
+  } else if (optShape === "opencode" && stubRun) {
+    // OpenCode：默认模型不广告 effort，切到 deepseek-flash 才出现；每个模型分别记忆。
+    check(
+      "opencode starts without effort on the default model",
+      optionList.length === 0 && optionMsg?.modelId === "opencode/big-pickle",
+      `modelId=${optionMsg?.modelId ?? "-"} options=${optionList.map((o) => o.id).join("|") || "empty"}`,
+    );
+
+    send({ type: "model.set", modelId: "deepseek/deepseek-flash", sessionId });
+    const deepseek = await waitFor(
+      (msg) =>
+        msg.type === "agentOptions" &&
+        msg.modelId === "deepseek/deepseek-flash" &&
+        (msg.options ?? []).some((o) => o.id === "effort"),
+    );
+    check(
+      "switching to deepseek-flash advertises its effort option",
+      Boolean(deepseek),
+      deepseek ? `current=${deepseek.options.find((o) => o.id === "effort")?.current}` : "missing",
+    );
+    const effortOf = (msg) => (msg?.options ?? []).find((o) => o.id === "effort")?.current;
+    check(
+      "the model switch resets effort to the engine default",
+      effortOf(deepseek) === "low",
+      `current=${effortOf(deepseek) ?? "-"}`,
+    );
+
+    send({ type: "agent.setOption", configId: "effort", value: "max", sessionId, modelId: "deepseek/deepseek-flash" });
+    const raised = await waitFor(
+      (msg) =>
+        msg.type === "agentOptions" &&
+        msg.modelId === "deepseek/deepseek-flash" &&
+        effortOf(msg) === "max",
+    );
+    check("setting effort max sticks", Boolean(raised), `current=${effortOf(raised) ?? "-"}`);
+
+    send({ type: "prompt", text: "hello", sessionId });
+    await waitFor((msg) => msg.type === "turn.end" && msg.sessionId === sessionId);
+    await sleep(300);
+    const latestOptions = () =>
+      received.findLast(
+        (msg) => msg.type === "agentOptions" && msg.modelId === "deepseek/deepseek-flash",
+      );
+    check(
+      "effort stays max after sending a prompt",
+      effortOf(latestOptions()) === "max",
+      `current=${effortOf(latestOptions()) ?? "-"}`,
+    );
+
+    // 切到别的模型再切回来：deepseek 的记忆不能丢，也不能被别的模型的默认值污染。
+    send({ type: "model.set", modelId: "opencode/big-pickle", sessionId });
+    await waitFor((msg) => msg.type === "agentOptions" && msg.modelId === "opencode/big-pickle");
+    const mark = received.length;
+    send({ type: "model.set", modelId: "deepseek/deepseek-flash", sessionId });
+    const restored = await waitForAfter(
+      mark,
+      (msg) =>
+        msg.type === "agentOptions" &&
+        msg.modelId === "deepseek/deepseek-flash" &&
+        effortOf(msg) === "max",
+    );
+    check(
+      "switching back restores the remembered effort for that model",
+      Boolean(restored),
+      restored ? "" : `latest=${effortOf(latestOptions()) ?? "-"}`,
+    );
+
+    // 重新连接：侧栏带来的 optionValuesByModel 要在下次切到该模型时自动落地。
+    const effortMaxBefore = optionSets().filter((entry) => entry.configId === "effort" && entry.value === "max").length;
+    send({
+      type: "agent.connect",
+      providerId: agentId,
+      policy: "ask",
+      optionValuesByModel: { "deepseek/deepseek-flash": { effort: "max" } },
+    });
+    await waitFor((msg) => msg.type === "status" && msg.state === "ready", 40_000);
+    send({ type: "session.new", requestId: "reconnect" });
+    const reconnectedSession = await waitFor(
+      (msg) => msg.type === "session" && msg.requestId === "reconnect",
+      30_000,
+    );
+    const reconnectSessionId = reconnectedSession?.sessionId ?? "";
+    send({ type: "model.set", modelId: "deepseek/deepseek-flash", sessionId: reconnectSessionId });
+    const replayed = await waitFor(
+      (msg) =>
+        msg.type === "agentOptions" &&
+        msg.modelId === "deepseek/deepseek-flash" &&
+        effortOf(msg) === "max",
+      30_000,
+    );
+    const effortMaxAfter = optionSets().filter((entry) => entry.configId === "effort" && entry.value === "max").length;
+    check(
+      "per-model memory is replayed on the next connection",
+      Boolean(replayed) && effortMaxAfter > effortMaxBefore,
+      `current=${effortOf(replayed) ?? "-"} setsBefore=${effortMaxBefore} setsAfter=${effortMaxAfter}`,
     );
   } else if (stubRun) {
     check("nothing advertised -> an empty option list", optionList.length === 0,

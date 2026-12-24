@@ -65,6 +65,7 @@ import { buildTitlePrompt, resolveTitleResponse, titleRequestDecision, titleSeed
 import { BindRegistry, findSessionIdByAcpId } from "./session-bind";
 import { IDLE_STEER_BOUNDARY, steerBoundaryStep, type SteerBoundaryState } from "./steer-boundary";
 import { cardBelongsToSession, sessionAcpIds } from "./session-ids";
+import { optionApplyKey, optionMemoryFor, planOptionMemory, rememberOption, type AgentOptionMemory } from "./agent-option-memory";
 import { adoptableCurrentId, modelForSession, withSessionModel } from "./model-memory";
 import { displayVersion, isNewer, type ReleaseCheckState } from "./version";
 import {
@@ -177,13 +178,13 @@ export function App() {
   const skillsRef = useRef<SkillItem[]>([]);
   const [agentModeId, setAgentModeId] = useState("");
   const [agentModeByProvider, setAgentModeByProvider] = useState<Record<string, string>>({});
-  // 引擎广告的其它配置项（推理档位 / 模型开关…）与用户选中的值。值按 Agent 记
-  // （configId → value），与模式记忆同一路子；没广告过就是这家不支持，控件不出现。
+  // 引擎广告的其它配置项（推理档位 / 模型开关…）与用户选中的值。按
+  // provider → model → configId 记，不同模型的同一种档位互不影响。
   const [agentOptions, setAgentOptions] = useState<AgentOption[]>([]);
   // 划词工具条的「引用」：把一段网页原文插进输入框。用 id 区分两次相同的引用（同一段文字
   // 连点两次也要各插一次），插完由 ChatPane 回调清掉。
   const [quoteInsert, setQuoteInsert] = useState<{ id: string; text: string }>();
-  const [agentOptionByProvider, setAgentOptionByProvider] = useState<Record<string, Record<string, string>>>({});
+  const [agentOptionByModel, setAgentOptionByModel] = useState<AgentOptionMemory>({});
   const [selectedProviderId, setSelectedProviderId] = useState("");
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
@@ -284,8 +285,8 @@ export function App() {
   const agentModeRef = useRef(agentMode);
   const agentModesRef = useRef<AgentModeOption[]>([]);
   const agentModeByProviderRef = useRef<Record<string, string>>({});
-  const agentOptionByProviderRef = useRef<Record<string, Record<string, string>>>({});
-  // 已经发出去的「用户选中的配置项值」（configId=value），避免 Host 推回的旧值反复重发。
+  const agentOptionByModelRef = useRef<AgentOptionMemory>({});
+  // 已经发出去的「用户选中的配置项值」（modelId + configId + value），避免 Host 推回的旧值反复重发。
   const appliedAgentOptionRef = useRef<Set<string>>(new Set());
   const selectedProviderRef = useRef(selectedProviderId);
   const onboardingRef = useRef(onboardingCompleted);
@@ -369,9 +370,23 @@ export function App() {
   skillsRef.current = skills;
   agentsRef.current = agents;
   agentModeByProviderRef.current = agentModeByProvider;
-  agentOptionByProviderRef.current = agentOptionByProvider;
+  agentOptionByModelRef.current = agentOptionByModel;
   selectedProviderRef.current = selectedProviderId;
   onboardingRef.current = onboardingCompleted;
+
+  const currentOptionModelId = () => {
+    const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    return (
+      modelForSession(
+        session,
+        selectedProviderRef.current,
+        selectedModelByProviderRef.current,
+        selectedModelRef.current,
+      ) ||
+      selectedModelRef.current ||
+      ""
+    );
+  };
 
   const applyLoaded = (state: LoadedState) => {
     const nextSessions = state.sessions.length > 0 ? state.sessions : [emptySession()];
@@ -396,7 +411,7 @@ export function App() {
     setSelectedModelByProvider(state.selectedModelByProvider);
     setAgentMode(state.agentMode);
     setAgentModeByProvider(state.agentModeByProvider);
-    setAgentOptionByProvider(state.agentOptionByProvider);
+    setAgentOptionByModel(state.agentOptionByModel);
     setSelectedProviderId(state.selectedProviderId);
     setOnboardingCompleted(state.onboardingCompleted);
     setActiveTab(state.activeTab);
@@ -640,7 +655,7 @@ export function App() {
       providerId,
       policy: agentModeRef.current,
       modeId: agentModeByProviderRef.current[providerId] || undefined,
-      optionValues: agentOptionByProviderRef.current[providerId] || undefined,
+      optionValuesByModel: agentOptionByModelRef.current[providerId] || undefined,
     });
   };
 
@@ -1626,25 +1641,26 @@ export function App() {
     }
     if (msg.type === "agentOptions") {
       const options = msg.options ?? [];
-      setAgentOptions(options);
       const providerId = selectedProviderRef.current;
-      const remembered = agentOptionByProviderRef.current[providerId] ?? {};
+      const modelId = (typeof msg.modelId === "string" && msg.modelId) || currentOptionModelId();
+      const remembered = optionMemoryFor(agentOptionByModelRef.current, providerId, modelId);
       const applied = appliedAgentOptionRef.current;
-      // 记住的值还没落到会话上（刚连上、刚开会话、或引擎换模型后把档位重置了）：补一次。
-      // applied 保证同一个值只重试一次，不会与服务端来回拉锯；引擎报回同一个值时把它
-      // 撤掉，这样以后再次被重置还能补。
-      for (const option of options) {
-        const value = remembered[option.id];
-        if (!value) continue;
-        if (option.current === value) {
-          applied.delete(`${option.id}=${value}`);
-          continue;
-        }
-        const key = `${option.id}=${value}`;
-        if (applied.has(key)) continue;
-        applied.add(key);
-        const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-        sendRef.current({ type: "agent.setOption", configId: option.id, value, sessionId: session?.acpSessionId });
+      // 记住的值还没落到会话上（刚连上、刚开会话、切模型或引擎把档位重置了）：补一次。
+      // key 带 modelId：某个模型的一次未确认尝试不会拦住别的模型；引擎报回同一个值时会
+      // 撤掉 key，以后再次被重置还能补。
+      const plan = planOptionMemory(options, remembered, applied, (configId, value) =>
+        optionApplyKey(modelId, configId, value),
+      );
+      setAgentOptions(plan.options);
+      const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+      for (const entry of plan.apply) {
+        sendRef.current({
+          type: "agent.setOption",
+          configId: entry.configId,
+          value: entry.value,
+          sessionId: session?.acpSessionId,
+          modelId: modelId || undefined,
+        });
       }
       return;
     }
@@ -2112,7 +2128,7 @@ export function App() {
       selectedModelByProvider,
       agentMode,
       agentModeByProvider,
-      agentOptionByProvider,
+      agentOptionByModel,
       selectedProviderId,
       onboardingCompleted,
       activeTab,
@@ -2152,7 +2168,7 @@ export function App() {
         selectedModelByProvider,
         agentMode,
         agentModeByProvider,
-        agentOptionByProvider,
+        agentOptionByModel,
         selectedProviderId,
         onboardingCompleted,
         activeTab,
@@ -2178,7 +2194,7 @@ export function App() {
       if (!anyTurnRunning || !hostMirrorReady) return;
       const changed = sessions.filter(session => runningIdsRef.current.has(session.id) && checkpointVersions.current.get(session.id) !== session.updatedAt);
       if (!changed.length) return;
-      const payload = toPersistedState({ locale, theme, selectedId, selectedModelId, selectedModelByProvider, agentMode, agentModeByProvider, agentOptionByProvider, selectedProviderId, onboardingCompleted, activeTab, drawerPinned, sessionDrawerWidth: drawerWidth, sessions, queues });
+      const payload = toPersistedState({ locale, theme, selectedId, selectedModelId, selectedModelByProvider, agentMode, agentModeByProvider, agentOptionByModel, selectedProviderId, onboardingCompleted, activeTab, drawerPinned, sessionDrawerWidth: drawerWidth, sessions, queues });
       void saveState(payload).then(() => {
         sendRef.current({ type: "ui.state.set", state: { checkpoint: true, savedAt: payload.savedAt, sessions: payload.sessions.filter(session => changed.some(item => item.id === session.id)) } });
       });
@@ -2202,7 +2218,7 @@ export function App() {
     selectedModelByProvider,
     agentMode,
     agentModeByProvider,
-    agentOptionByProvider,
+    agentOptionByModel,
     selectedProviderId,
     onboardingCompleted,
     activeTab,
@@ -2962,23 +2978,29 @@ export function App() {
   const onAgentOption = (configId: string, value: string) => {
     if (!configId || !value) return;
     const providerId = selectedProviderRef.current;
-    appliedAgentOptionRef.current.add(`${configId}=${value}`);
+    const modelId = currentOptionModelId();
+    appliedAgentOptionRef.current.add(optionApplyKey(modelId, configId, value));
     setAgentOptions((options) =>
       options.map((option) => (option.id === configId ? { ...option, current: value } : option)),
     );
     if (providerId) {
-      setAgentOptionByProvider((current) => ({
-        ...current,
-        [providerId]: { ...(current[providerId] ?? {}), [configId]: value },
-      }));
+      setAgentOptionByModel((current) => rememberOption(current, providerId, modelId, configId, value));
     }
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    sendRef.current({ type: "agent.setOption", configId, value, sessionId: session?.acpSessionId });
+    sendRef.current({
+      type: "agent.setOption",
+      configId,
+      value,
+      sessionId: session?.acpSessionId,
+      modelId: modelId || undefined,
+    });
   };
 
   const onModel = (modelId: string) => {
     setSelectedModelId(modelId);
     appliedModelRef.current = modelId;
+    // 切模型后旧模型的未确认值不应影响新模型的重试判断。
+    appliedAgentOptionRef.current.clear();
     const providerId = selectedProviderRef.current;
     if (providerId) {
       setSelectedModelByProvider((current) => ({ ...current, [providerId]: modelId }));
