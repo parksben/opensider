@@ -15,7 +15,9 @@ export function readSlashQuery(range: Range): string | null {
   if (slash < 0 || offset <= slash) return null;
   if (slash > 0 && !isTriggerSpace(before[slash - 1])) return null;
   const query = before.slice(slash + 1);
-  if (query.includes("\n")) return null;
+  // Whitespace means the user has moved on to arguments: close the menu instead of
+  // keeping it (and its Enter interception) active.
+  if (/\s/.test(query)) return null;
   return query;
 }
 

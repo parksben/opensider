@@ -25,10 +25,17 @@ describe("readSlashQuery", () => {
     assert.equal(readSlashQuery(fakeRange("hello\t/", 7)), "");
   });
 
-  it("rejects paths, non-trigger slashes, newlines and a caret before the slash", () => {
+  it("closes as soon as the query contains whitespace", () => {
+    assert.equal(readSlashQuery(fakeRange("/lark ", 6)), null);
+    assert.equal(readSlashQuery(fakeRange("/lark arg", 9)), null);
+    assert.equal(readSlashQuery(fakeRange("hello /lark\targ", 15)), null);
+    assert.equal(readSlashQuery(fakeRange("/lark\u00a0arg", 9)), null);
+    assert.equal(readSlashQuery(fakeRange("/lark\nfoo", 9)), null);
+  });
+
+  it("rejects paths, non-trigger slashes and a caret before the slash", () => {
     assert.equal(readSlashQuery(fakeRange("/usr/local", 10)), null);
     assert.equal(readSlashQuery(fakeRange("hello/foo", 9)), null);
-    assert.equal(readSlashQuery(fakeRange("/lark\nfoo", 9)), null);
     assert.equal(readSlashQuery(fakeRange("/lark", 0)), null);
   });
 });
