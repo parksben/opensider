@@ -554,7 +554,7 @@ on them with page tools using args.selector.
 2. **来源**：记住目录来源（claude / cursor / codex / agents / cursorBuiltin / stepclaw），用于列表项右侧小标签与左侧 lucide 图标。按 `name` 折叠同名，优先级 claude > cursor > agents > codex > stepclaw > cursorBuiltin（本机 `cli-model-alias-mapper` 同时装在 `~/.claude/skills` 与 `~/.cursor/skills`，列表里只应出现一条）。
 3. **别名与名称**：`Alias` = `display_name`（有值就用），否则 `Name`；`Name` 缺 frontmatter 时回退目录名，两者都没有则跳过该目录。**芯片与发给 Agent 的一律是 `Name`**，别名只用于列表展示与搜索（`description` 不当别名：实测 395–943 字符，是写给模型的触发说明）。
 4. **线格式**：Host → 侧栏 `{type:"skills", items:[{name, alias, source, path, description}]}`（`path` 是 `SKILL.md` 绝对路径）；侧栏 → Host `{type:"skills.refresh"}`。与 `agentModes` 同一套：不持久化，连接就绪后推一次，面板按需刷新。
-5. **触发与搜索**：`@` 只要敲到就唤起；`/` 多一道限制——只在**行首或空白之后**才算触发（`slash-query.ts` 的 `readSlashQuery` 直接把这个判断当触发条件用），否则 `/usr/local/bin` 这种路径打到一半就弹菜单，纯属噪声。菜单打开期间焦点留在输入框（不抢焦点到弹层），继续打字就是内联搜索词（与 `@` 同一套内联查询），匹配 `name` / `alias` / `description` 三处，命中高亮只标在别名上；删光 `/`（包括输入框变空时也要同步查询并关闭菜单）、光标移出触发区、Esc 都会关闭菜单；左右方向键在输入框内正常移动光标并重算查询；匹配规则见 `scripts/verify-skill-menu.mjs` 覆盖的那几条（中文别名、大小写、仅说明命中）。
+5. **触发与搜索**：`@` 只要敲到就唤起；`/` 多一道限制——只在**行首或空白之后**才算触发（`slash-query.ts` 的 `readSlashQuery` 直接把这个判断当触发条件用），否则 `/usr/local/bin` 这种路径打到一半就弹菜单，纯属噪声。而且**斜杠后的查询词里出现任何空白字符（空格 / Tab 等）时 `readSlashQuery` 返回 null**：`ComposerEditor.syncAtQuery` 立刻把 null 交给 `handleSlashQueryChange` → `closeSlashMenu()`（关锁并清空 query），弹层卸载，键盘事件不再被菜单拦截，后面的参数照常输入。菜单打开期间焦点留在输入框（不抢焦点到弹层），继续打字就是内联搜索词（与 `@` 同一套内联查询），匹配 `name` / `alias` / `description` 三处，命中高亮只标在别名上；删光 `/`（包括输入框变空时也要同步查询并关闭菜单）、光标移出触发区、Esc 都会关闭菜单；左右方向键在输入框内正常移动光标并重算查询；匹配规则见 `scripts/verify-skill-menu.mjs` 覆盖的那几条（中文别名、大小写、仅说明命中）。
 6. **插入位置**：芯片沿用 `@` 的 token 机制（token 形如 `«/skill:name»`，展示为 `/name`），与 `MentionChip` 并列解析，所以用户气泡、复制粘贴、队列编辑都天然复用。插入**不走 `insertMention`**（那是插到光标处），而是自己算位置：前导区 = 开头的连续 skill 芯片及其间的空白/空文本节点（吃掉触发用的 `/` 会留下空节点，不跳过就会把新芯片插到最前面、顺序反了），新芯片插在**最后一个前导芯片之后**、正文之前；左侧补空格（草稿不以空格起头）、右侧只在紧跟正文时补。连选多个按选择顺序从左到右累积，按 `name` 去重（再选同一个只把光标放到已有芯片后面）。
 7. **发给 Agent**：正文里 token 反序列化成 `/name`，再按 `@` 提及的 appendix 写法附一段说明（放在正文之后），兜底不认识斜杠语法的 CLI：
 
@@ -688,7 +688,9 @@ Host → 侧栏 `{type:"agentModes", source:"config"|"modes", configId?, current
 
 **记忆**：按 `Agent id × 配置项 id` 记（与模式记忆同一路子，一起镜像进 `ui-state.json`）。只在「下次连同一个 Agent」且「记住的值仍在广告集合内」时下发，否则等引擎给的当前值。侧栏在 `agent.connect` 里把这份记忆一起带上（`optionValues`），Host 建立会话后落下去；侧栏还会在收到广告时补一次「记住了但当前值还不是它」的项——同一个 `configId=value` 只补一次（引擎报回同一个值后再解除），免得和服务端来回拉锯。
 
-**线格式**：Host → 侧栏 `{type:"agentOptions", options:[{id, category, name, type, current, values:[{id,name}]}]}`；侧栏 → Host `{type:"agent.setOption", configId, value}`，都按会话路由（带 `sessionId`）。两类都在这条消息里，侧栏按 `category` 分流渲染；一项都没有就发空数组（等同不显示）。
+**线格式**：Host → 侧栏 `{type:"agentOptions", modelId, options:[{id, category, name, type, current, values:[{id,name}]}]}`；侧栏 → Host `{type:"agent.setOption", configId, value, modelId}`，都按会话路由（带 `sessionId`）；`agent.connect` 另带 `optionValuesByModel`（modelId → configId → value）。两类选项都在 `agentOptions` 里，侧栏按 `category` 分流渲染；一项都没有就发空数组（等同不显示）。
+
+**按模型记忆**：`agent-option-memory.ts` 管理 `agentOptionByModel`（provider → modelId → configId → value，旧 `agentOptionByProvider` 在 hydration 时迁移到该 provider 当前选中的模型）。`planOptionMemory` 用 `agentOptions.modelId` 选对应模型的记忆：值已合法且不再是 current 时，先乐观显示并带 `modelId` 发 `agent.setOption`；Host 侧 `pinnedOptions` 同样是 modelId → configId → value，`acp.Client` 的 `pinnedOptions` 也按模型存并在 `CreateSession / UseSession / ForkSession / SetModel` 后按当前模型落到会话上（`SetModel` 吸收返回的 configOptions 后 `ApplyPinnedOptions`，Host 再推 `agentOptions`），因此会话重新加载、切换模型或消息发送后的引擎默认回报都不会把用户选过的 max 丢回 low。重试集合 `appliedAgentOptionRef` 的 key 含 `modelId + configId + value`，引擎确认 current 等于该值即删除；某次未确认只拦同模型同值的重复发送，不跨模型也不永久卡死。
 
 **少于两项不画**（一项等于没得选），与模式控件同一条规矩。**不猜**：引擎不广告就没有——Copilot CLI 1.0.86 的 ACP 至今只发 `mode` + `allow_all`，OpenCode 只发 `model` + `mode`；硬造一个档位下拉只会白发 RPC。
 
