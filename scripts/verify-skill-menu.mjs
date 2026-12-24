@@ -159,14 +159,21 @@ try {
   );
 
   // ---------------------------------------------------------------- 搜索
-  const search = panel.locator("[data-skill-search]");
-  const focused = await search.evaluate((node) => node === document.activeElement);
-  check("the search box sits in the menu and opens focused", (await search.count()) === 1 && focused);
+  const composerFocused = await composer().evaluate((node) => node === document.activeElement);
+  const searchInputs = await panel.locator("[data-skill-search]").count();
+  check(
+    "the menu has no filter input and keeps focus in the composer",
+    searchInputs === 0 && composerFocused,
+    `inputs=${searchInputs} focused=${composerFocused}`,
+  );
 
+  let inlineQuery = "";
   const typeQuery = async (value) => {
-    await search.fill("");
+    for (const _ of [...inlineQuery]) await panel.keyboard.press("Backspace");
+    inlineQuery = value;
     if (value) {
-      await search.type(value);
+      if (/^[\x00-\x7F]*$/.test(value)) await panel.keyboard.type(value);
+      else await panel.keyboard.insertText(value);
       await new Promise((r) => setTimeout(r, 150));
     }
     return itemNames();
@@ -182,6 +189,11 @@ try {
   );
   check("no match shows the empty state", (await typeQuery("zzz")).length === 0);
   await typeQuery("");
+  await panel.keyboard.press("Backspace");
+  await new Promise((r) => setTimeout(r, 150));
+  check("deleting the slash closes the skill menu", (await menu().count()) === 0);
+  inlineQuery = "";
+  await openMenu();
 
   // ---------------------------------------------------------------- 详情面板
   const geometry = () =>
@@ -286,8 +298,10 @@ try {
   await panel.keyboard.press("End");
   await panel.keyboard.type(" /");
   await new Promise((r) => setTimeout(r, 200));
-  await panel.locator("[data-skill-search]").fill("水产");
+  await panel.keyboard.insertText("水产");
   await new Promise((r) => setTimeout(r, 200));
+  const filteredAlias = await itemNames();
+  check("typing Chinese after the slash filters inline", JSON.stringify(filteredAlias) === JSON.stringify(["水产市场"]), filteredAlias.join(" | "));
   await panel.keyboard.press("Enter");
   await new Promise((r) => setTimeout(r, 250));
   const aliasDraft = await draft();
@@ -373,6 +387,27 @@ try {
   await slashButton().hover();
   await new Promise((r) => setTimeout(r, 300));
   check("the slash button hides its tooltip while its menu is open", (await panel.locator('[role="tooltip"]').count()) === 0);
+
+  // ---------------------------------------------------------------- 内联编辑边界
+  // 此时草稿是上次取消后留下的 `/`，工具栏再次打开没有插入第二个 `/`。
+  await panel.keyboard.type("lark");
+  await new Promise((r) => setTimeout(r, 150));
+  const larkNames = await itemNames();
+  check(
+    "typing after / filters the list inline instead of moving focus",
+    larkNames.length === 0 || larkNames.every((name) => name.startsWith("lark-")),
+    larkNames.join(" | "),
+  );
+  for (let i = 0; i < 4; i += 1) await panel.keyboard.press("ArrowLeft");
+  await new Promise((r) => setTimeout(r, 150));
+  check(
+    "moving the caret back inside the query keeps filtering (empty query restores all)",
+    (await itemNames()).length === 5,
+    (await itemNames()).join(" | "),
+  );
+  await panel.keyboard.press("ArrowLeft");
+  await new Promise((r) => setTimeout(r, 150));
+  check("moving the caret before the slash closes the menu", (await menu().count()) === 0);
 } finally {
   await context.close();
   console.log(`\nsandbox: ${sandbox.dir}`);

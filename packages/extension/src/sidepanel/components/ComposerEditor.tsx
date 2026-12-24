@@ -42,6 +42,8 @@ export type ComposerHandle = {
   appendMention: (mention: MentionChip) => void;
   /** 插到正文最前面（skill 芯片的前缀只有落在最前才会被 CLI 当 skill 调用）。 */
   insertSkill: (mention: SkillMention) => void;
+  /** 在当前光标处插入 `/` 触发符；光标已在合法 `/` 查询中时聚焦并复用，不重复插入。 */
+  insertSlash: () => void;
   moveCaretToEnd: () => void;
   getSerialized: () => string;
   getCaretRect: () => DOMRect | undefined;
@@ -568,6 +570,7 @@ export const ComposerEditor = forwardRef<
         return range;
       })();
       if (valueRef.current) onChange("");
+      syncAtQuery();
       return;
     }
     editor.dataset.empty = "false";
@@ -734,6 +737,30 @@ export const ComposerEditor = forwardRef<
       saveRange();
       emit();
     },
+    insertSlash: () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const range = liveRangeInEditor(editor) ?? restoreRange();
+      if (!range) return;
+      editor.focus();
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      if (readSlashQueryFromEditor() !== null) {
+        saveRange();
+        return;
+      }
+      range.deleteContents();
+      const slash = document.createTextNode("/");
+      range.insertNode(slash);
+      const next = document.createRange();
+      next.setStart(slash, 1);
+      next.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(next);
+      lastRangeRef.current = next.cloneRange();
+      emit();
+    },
     moveCaretToEnd: () => {
       const editor = editorRef.current;
       if (!editor) return;
@@ -844,7 +871,7 @@ export const ComposerEditor = forwardRef<
   const menuKeysActive = () => shouldBlockSubmit() || anyMenuOpen();
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (menuKeysActive() && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Enter", "Escape"].includes(event.key)) {
+    if (menuKeysActive() && ["ArrowUp", "ArrowDown", "Tab", "Enter", "Escape"].includes(event.key)) {
       event.preventDefault();
       event.stopPropagation();
       if (isEnterKey(event.nativeEvent)) atMenuLock.confirm?.(event.nativeEvent);
@@ -913,7 +940,7 @@ export const ComposerEditor = forwardRef<
         if (input.inputType?.startsWith("insert") && input.data === "@") onAtTyped?.();
         // 只有「行首或空白后」的斜杠才算触发，不然 `/usr/local` 这种路径也会弹菜单。
         if (input.inputType?.startsWith("insert") && input.data === "/" && readSlashQueryFromEditor() !== null) {
-          // 菜单的搜索框马上会抢走焦点，先把此刻的光标存下来，选中 skill 时才知道往哪儿插。
+          // 焦点留在输入框；先把此刻的光标存下来，选中 skill 时才知道往哪儿插。
           saveRange();
           onSlashTyped?.();
         }

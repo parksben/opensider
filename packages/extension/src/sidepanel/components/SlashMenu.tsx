@@ -58,8 +58,8 @@ const SOURCE_LABEL: Record<SkillSource, MessageKey> = {
 function matchSkill(skill: SkillItem, query: string): Match | null {
   const needle = query.trim().toLowerCase();
   if (!needle) return { skill, ranges: [] };
-  if (skill.name.toLowerCase().includes(needle)) return { skill, ranges: findMatchRanges(skill.alias, query) };
-  if (skill.alias.toLowerCase().includes(needle)) return { skill, ranges: findMatchRanges(skill.alias, query) };
+  if (skill.name.toLowerCase().includes(needle)) return { skill, ranges: findMatchRanges(skill.alias, needle) };
+  if (skill.alias.toLowerCase().includes(needle)) return { skill, ranges: findMatchRanges(skill.alias, needle) };
   if ((skill.description ?? "").toLowerCase().includes(needle)) return { skill, ranges: [] };
   return null;
 }
@@ -91,7 +91,6 @@ export function SlashMenu({
   skills,
   ignoreRef,
   getAnchorRect,
-  onQuery,
   onSelect,
   onClose,
 }: {
@@ -101,14 +100,12 @@ export function SlashMenu({
   skills: SkillItem[];
   ignoreRef?: RefObject<HTMLElement | null>;
   getAnchorRect?: () => DOMRect | undefined;
-  onQuery: (query: string) => void;
   onSelect: (skill: SkillItem) => void;
   onClose: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const [keyboardIndex, setKeyboardIndex] = useState(0);
   const [pointerIndex, setPointerIndex] = useState<number | null>(null);
   const [pos, setPos] = useState({ top: 0, left: 0, width: STACKED_WIDTH, maxHeight: 224, ready: false });
@@ -212,9 +209,6 @@ export function SlashMenu({
 
   useLayoutEffect(() => {
     if (!open) return;
-    // 搜索框弹出即聚焦，和模型下拉的筛选框同一套手感。
-    inputRef.current?.focus();
-    inputRef.current?.select();
     openAtMenuLock();
     pendingCloseRef.current = false;
     const onPointer = (event: PointerEvent) => {
@@ -359,20 +353,6 @@ export function SlashMenu({
           {detail ? <div className="shrink-0 px-2.5 py-2">{detail}</div> : null}
         </div>
       )}
-      <div className="shrink-0 border-t border-[var(--line)] px-2 py-1.5">
-        <input
-          ref={inputRef}
-          data-skill-search=""
-          value={query}
-          placeholder={t(locale, "skillFilter")}
-          onChange={(event) => onQuery(event.target.value)}
-          // 打字只筛列表：菜单里的搜索框不参与发送、也不换行。
-          onKeyDown={(event) => {
-            if (isEnterKey(event)) event.preventDefault();
-          }}
-          className="w-full bg-transparent text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
-        />
-      </div>
     </div>,
     document.body,
   );
