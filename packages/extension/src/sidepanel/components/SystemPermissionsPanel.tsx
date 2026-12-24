@@ -146,9 +146,6 @@ export function SystemPermissionsPanel({
               {label("permissionsOpenHelper")}
             </RippleButton>
           ) : null}
-          {loading ? (
-            <p className="m-0 text-[11px] text-[var(--muted)]">{label("permissionsLoading")}</p>
-          ) : null}
         </div>
       ) : (
         <p className="m-0 text-[11px] leading-relaxed text-[var(--muted)]">
