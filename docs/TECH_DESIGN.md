@@ -190,7 +190,7 @@ Host 是一份 Go 二进制（`cmd/opensider` + `internal/`）。`browser/tools.
 
 产物列表的目录按钮走新命令 `fs.openDir`：Host 校验绝对路径并确认是目录后用系统文件管理器打开目录本身（macOS `open <dir>`、Windows `explorer <dir>`、Linux `xdg-open`），与「打开文件位置」的 `reveal`（选中文件）分开，避免目录按钮只把父目录选中。
 
-「浏览」不把本机文件路径直接交给浏览器（`file://` 既不可靠也不安全），而是打开扩展自己的预览页 `src/preview/index.html?path=…&name=…`。预览页用 `preview` 端口连 Service Worker，发 `fs.read`；Host 用 `preview.ReadFile` 读文件（上限 32MB，按 512KB base64 分片，和图片预览共用分片协议），预览页按 MIME 渲染 markdown（复用侧栏 `Markdown`）、纯文本/代码、图片、PDF、沙箱化 HTML、音频/视频。只有 `artifact-preview.ts` 里的白名单扩展名会显示浏览按钮；不在白名单的文件即使能被 Host 读出也不显示入口。
+「浏览」不把本机文件路径直接交给浏览器（`file://` 既不可靠也不安全），而是打开扩展自己的预览页 `src/preview/index.html?path=…&name=…`。预览页用 `preview` 端口连 Service Worker，发 `fs.read`；Host 用 `preview.ReadFile` 读文件（上限 32MB，按 512KiB 原始字节分片、每片独立 base64 编码，和图片预览共用分片协议）；预览页解码时复用 `image-preview.ts` 的 `bytesFromBase64Chunks`（逐片 `atob` 后拼字节，禁止把 base64 文本直接拼接再 `atob`——512KiB = 524288 字节不是 3 的倍数，每片有独立 `=` 填充，拼接后会 `InvalidCharacterError` 导致大文件加载失败），再按 MIME 渲染 markdown（复用侧栏 `Markdown`）、纯文本/代码、图片、PDF、沙箱化 HTML、音频/视频。只有 `artifact-preview.ts` 里的白名单扩展名会显示浏览按钮；不在白名单的文件即使能被 Host 读出也不显示入口。
 
 产物列表是**逐轮**的：`beginTurn` 先把该会话的 `artifacts` 清空，只有本轮 `reportArtifacts` 送回非空列表才重新出现；因此没有产出的轮次不会继续挂着上一轮面板。列表整行标题栏用一个绝对定位的 `RippleButton` 铺满（标题文字和右侧按钮在上层），hover、点击和涟漪都覆盖整个顶栏；文件夹 / 箭头按钮各自 `stopPropagation` 或作为覆盖层之上的独立按钮，不触发折叠。
 
