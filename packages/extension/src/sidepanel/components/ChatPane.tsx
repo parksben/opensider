@@ -775,7 +775,7 @@ export function ChatPane({
         ) : (
           <div
             ref={listRef}
-            className="cs-thread flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto pl-6 pr-8"
+            className="cs-thread cs-overlay-scroll-host flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto pl-6 pr-8"
           >
             <div aria-hidden className="min-h-0 flex-1" />
             <div data-thread-body="" className="min-w-0 max-w-full shrink-0 py-3">
@@ -1748,7 +1748,8 @@ function ModelSelect({
             onPaste={(event) => event.stopPropagation()}
             onKeyDown={onFilterKeyDown}
           />
-          <div ref={listRef} className="max-h-56 overflow-y-auto py-1">
+          <div className="relative">
+          <div ref={listRef} className="cs-overlay-scroll-host max-h-56 overflow-y-auto py-1">
             {visible.length === 0 ? (
               <p className="px-2.5 py-1.5 text-[12px] text-[var(--muted)]">{t(locale, "noMatchingModels")}</p>
             ) : (
@@ -1808,6 +1809,8 @@ function ModelSelect({
                 );
               })
             )}
+          </div>
+          <OverlayScrollbar scrollerRef={listRef} />
           </div>
           {configs.length > 0 ? (
             <div className="shrink-0 border-t border-[var(--line)] py-1">

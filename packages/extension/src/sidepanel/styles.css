@@ -726,6 +726,16 @@ mark.cs-at-match {
   opacity: 1;
 }
 
+.cs-overlay-scroll-host {
+  scrollbar-width: none;
+}
+
+.cs-overlay-scroll-host::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .cs-overlay-scrollbar {
   position: absolute;
   top: 4px;
@@ -776,17 +786,10 @@ mark.cs-at-match {
   word-break: break-word;
 }
 
-.cs-thread::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
 .cs-thread {
   min-width: 0;
   max-width: 100%;
   overflow-x: hidden;
-  scrollbar-width: none;
   /* Keep the transcript selectable even if something upstream left
      `user-select: none` on the body. Chips still opt out below. */
   -webkit-user-select: text;

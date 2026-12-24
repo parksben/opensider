@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import type { ThemePreference } from "../theme";
 import { releaseCheckLabelKey, type ReleaseCheckState } from "../version";
 import { RippleButton } from "./RippleButton";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { SystemPermissionsPanel } from "./SystemPermissionsPanel";
 
 export function SettingsPage({
@@ -36,6 +37,7 @@ export function SettingsPage({
   onOpenPermissions: (capabilities?: SystemPermission[]) => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef(onRefreshPermissions);
   refreshRef.current = onRefreshPermissions;
   const hasPending = !systemPermissions ||
@@ -73,7 +75,7 @@ export function SettingsPage({
     "flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] hover:bg-[var(--hover)]";
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
       <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-3 px-3.5 py-4">
         <section className="flex flex-col gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
           <div className="flex flex-col gap-1.5">
@@ -136,7 +138,7 @@ export function SettingsPage({
           </div>
         </section>
       </div>
-    </div>
+    </OverlayScrollArea>
   );
 }
 

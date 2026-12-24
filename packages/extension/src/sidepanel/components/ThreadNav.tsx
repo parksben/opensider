@@ -6,6 +6,7 @@ import { displayMentionText } from "../mentions";
 import { stripEnvPrompt, textOf } from "../persist";
 import { atThreadBottom } from "../thread-follow";
 import { activeThreadNavId, sameUserMessages, threadNavPreview, type ThreadNavItem } from "../thread-nav";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 
 const CLOSE_DELAY_MS = 140;
 const JUMP_MARGIN_PX = 16;
@@ -210,7 +211,7 @@ function ThreadNavView({
           onBlur={closeNavSoon}
           className="pointer-events-auto absolute right-full top-1/2 z-30 mr-2 flex max-h-[70%] w-64 max-w-[calc(100vw-3rem)] -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-lg"
         >
-          <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+          <OverlayScrollArea scrollerRef={listRef} wrapperClassName="min-h-0 flex-1">
             {items.map((item) => {
               const active = item.id === activeId;
               const preview = !active && item.id === hoveredId;
@@ -235,7 +236,7 @@ function ThreadNavView({
                 </button>
               );
             })}
-          </div>
+          </OverlayScrollArea>
         </div>
       ) : null}
     </div>

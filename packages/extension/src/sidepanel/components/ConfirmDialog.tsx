@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Locale } from "../i18n";
 import { ModalShell } from "./ModalShell";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 /**
@@ -38,7 +39,7 @@ export function ConfirmDialog({
 
   return (
     <ModalShell locale={locale} title={title} onClose={onCancel}>
-      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-3 py-3">
+      <OverlayScrollArea wrapperClassName="min-h-0" scrollerClassName="flex flex-col gap-3 px-3 py-3">
         <p className="m-0 text-[12px] leading-relaxed text-[var(--text)]">{message}</p>
         <div className="flex shrink-0 justify-end gap-1.5">
           {/* 高危动作前的确认：焦点默认落在「取消」上，别让一个回车就把事情做了。 */}
@@ -56,7 +57,7 @@ export function ConfirmDialog({
             {confirmLabel}
           </RippleButton>
         </div>
-      </div>
+      </OverlayScrollArea>
     </ModalShell>
   );
 }

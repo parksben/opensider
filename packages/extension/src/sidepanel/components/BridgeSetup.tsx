@@ -5,11 +5,13 @@ import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { hostInstallPrompt } from "../platform";
 import { IconButton } from "./IconButton";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 
 export function BridgeSetup({ locale }: { locale: Locale }) {
   const prompt = hostInstallPrompt(locale);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef(0);
+  const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
   const copyPrompt = async () => {
@@ -21,7 +23,7 @@ export function BridgeSetup({ locale }: { locale: Locale }) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto px-5 py-8">
+    <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="h-full min-h-0 flex-1" scrollerClassName="flex flex-col items-center justify-center px-5 py-8">
       <div className="flex w-full max-w-[22rem] flex-col items-center gap-5">
         <p className="text-center text-[13px] leading-relaxed text-[var(--muted)]">
           {t(locale, "bridgeHint")}
@@ -42,6 +44,6 @@ export function BridgeSetup({ locale }: { locale: Locale }) {
           </div>
         </div>
       </div>
-    </div>
+    </OverlayScrollArea>
   );
 }

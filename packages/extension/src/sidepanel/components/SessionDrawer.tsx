@@ -6,6 +6,7 @@ import { clampSessionDrawerWidth, isPlaceholderTitle, SESSION_DRAWER_MAX, SESSIO
 import { groupSessions, type SessionGroupId } from "../session-groups";
 import { ConfirmPopover } from "./ConfirmPopover";
 import { IconButton } from "./IconButton";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 const GROUP_KEYS = {
@@ -342,7 +343,7 @@ export function SessionDrawer({
           {label("newChat")}
         </RippleButton>
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto pb-2">
+      <OverlayScrollArea scrollerRef={listRef} wrapperClassName="min-h-0 flex-1" scrollerClassName="pb-2">
         {groups.length === 0 ? (
           <p className="px-2.5 py-1.5 text-[12px] text-[var(--muted)]">{label("noMatchingSessions")}</p>
         ) : (
@@ -497,7 +498,7 @@ export function SessionDrawer({
             );
           })
         )}
-      </div>
+      </OverlayScrollArea>
       <ConfirmPopover
         open={Boolean(confirmDelete)}
         title={label("deleteSessionConfirmTitle")}

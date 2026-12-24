@@ -4,6 +4,7 @@ import { writeClipboard } from "../clipboard";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { ModalShell } from "./ModalShell";
+import { OverlayScrollArea, OverlayScrollbar } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 /**
@@ -37,6 +38,7 @@ export function PromptDialog({
 }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(0);
+  const preRef = useRef<HTMLPreElement>(null);
   const label = (key: Parameters<typeof t>[1]) => t(locale, key);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -50,17 +52,18 @@ export function PromptDialog({
 
   return (
     <ModalShell locale={locale} title={title} onClose={onClose}>
-      <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto px-3 py-3">
+      <OverlayScrollArea wrapperClassName="min-h-0" scrollerClassName="flex flex-col gap-2.5 px-3 py-3">
         {children}
 
         <p className="m-0 text-[12px] leading-relaxed text-[var(--muted)]">{hint}</p>
 
         {extra}
 
-        <div className="rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2">
-          <pre className="m-0 max-h-[9rem] overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-[var(--text)]">
+        <div className="relative rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2">
+          <pre ref={preRef} className="cs-overlay-scroll-host m-0 max-h-[9rem] overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-[var(--text)]">
             {prompt}
           </pre>
+          <OverlayScrollbar scrollerRef={preRef} />
         </div>
 
         <RippleButton
@@ -79,7 +82,7 @@ export function PromptDialog({
             </span>
           )}
         </RippleButton>
-      </div>
+      </OverlayScrollArea>
     </ModalShell>
   );
 }

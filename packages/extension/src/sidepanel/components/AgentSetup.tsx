@@ -1,8 +1,10 @@
 import type { AgentInfo, AgentProgress } from "@shared";
 import { LoaderCircle } from "lucide-react";
+import { useRef } from "react";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { progressPercent, progressText } from "../progress-label";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 export function AgentSetup({
@@ -30,9 +32,10 @@ export function AgentSetup({
 }) {
   const selected = agents.find((item) => item.id === selectedId);
   const showEmpty = !connecting && !scanning && agents.length === 0;
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   return (
-    <div className="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto px-5 py-8">
+    <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="h-full min-h-0 flex-1" scrollerClassName="flex flex-col items-center justify-center px-5 py-8">
       <div className="flex w-full max-w-[22rem] flex-col items-center gap-5">
         {connecting ? null : (
           <p className="text-center text-[13px] leading-relaxed text-[var(--muted)]">{t(locale, "setupHint")}</p>
@@ -108,6 +111,6 @@ export function AgentSetup({
 
         {error ? <p className="w-full text-center text-[12px] leading-relaxed text-[var(--bad)]">{error}</p> : null}
       </div>
-    </div>
+    </OverlayScrollArea>
   );
 }

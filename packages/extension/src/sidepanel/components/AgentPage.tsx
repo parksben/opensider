@@ -1,9 +1,11 @@
 import type { AgentInfo, AgentProgress, HostStatusState } from "@shared";
 import { Bot, Check, LoaderCircle } from "lucide-react";
+import { useRef } from "react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { progressPercent, progressText } from "../progress-label";
 import { AgentSetup } from "./AgentSetup";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 export function AgentPage({
@@ -30,6 +32,7 @@ export function AgentPage({
   onRetry: () => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const connecting = status === "connecting";
   const selected = agents.find((item) => item.id === selectedId);
 
@@ -50,7 +53,7 @@ export function AgentPage({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
       <div className="mx-auto flex w-full max-w-[36rem] flex-col gap-2.5 px-3.5 py-4">
         <p className="m-0 px-0.5 text-[11.5px] text-[var(--muted)]">{label("agentPageHint")}</p>
         {connecting ? (
@@ -133,6 +136,6 @@ export function AgentPage({
 
         {error ? <p className="m-0 text-[11.5px] leading-relaxed text-[var(--bad)]">{error}</p> : null}
       </div>
-    </div>
+    </OverlayScrollArea>
   );
 }

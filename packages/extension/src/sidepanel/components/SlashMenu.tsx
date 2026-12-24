@@ -15,6 +15,7 @@ import { findMatchRanges } from "../at-menu-search";
 import { SKILL_DETAIL_PX, SKILL_LIST_MIN_PX } from "../layout";
 import { t, type Locale, type MessageKey } from "../i18n";
 import { HighlightText } from "./HighlightText";
+import { OverlayScrollbar } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 const SAFE = 16;
@@ -106,6 +107,7 @@ export function SlashMenu({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [keyboardIndex, setKeyboardIndex] = useState(0);
   const [pointerIndex, setPointerIndex] = useState<number | null>(null);
@@ -271,7 +273,8 @@ export function SlashMenu({
   if (!open) return null;
 
   const list = (
-    <div ref={listRef} data-skill-list="" className="min-h-0 flex-1 overflow-y-auto py-1">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={listRef} data-skill-list="" className="cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto py-1">
       {matches.length === 0 ? (
         <p className="px-2.5 py-1.5 text-[12px] text-[var(--muted)]">{t(locale, "skillNoMatches")}</p>
       ) : (
@@ -306,26 +309,34 @@ export function SlashMenu({
           );
         })
       )}
+      </div>
+      <OverlayScrollbar scrollerRef={listRef} />
     </div>
   );
 
   const detail = active ? (
     <div
-      data-skill-detail=""
-      className={twoColumn ? "min-h-0 overflow-y-auto" : "min-h-0 overflow-y-auto border-t border-[var(--line)]"}
+      className={`relative flex min-h-0 flex-col ${twoColumn ? "flex-1" : "border-t border-[var(--line)]"}`}
       style={twoColumn ? undefined : { maxHeight: STACKED_DETAIL_MAX }}
     >
-      <p className="text-[12px] text-[var(--text)]">{active.skill.alias}</p>
-      {active.skill.alias !== active.skill.name ? (
-        <p className="mt-0.5 text-[11px] text-[var(--muted)]">{`/${active.skill.name}`}</p>
-      ) : null}
-      <p className="mt-1 text-[10px] uppercase tracking-wide text-[var(--muted)]">{t(locale, "skillPath")}</p>
-      <p className="break-all text-[11px] text-[var(--muted)]">{active.skill.path}</p>
-      {active.skill.description ? (
-        <p className="mt-1.5 whitespace-pre-wrap break-words text-[11.5px] leading-[1.5] text-[var(--muted)]">
-          {active.skill.description}
-        </p>
-      ) : null}
+      <div
+        ref={detailRef}
+        data-skill-detail=""
+        className="cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto"
+      >
+        <p className="text-[12px] text-[var(--text)]">{active.skill.alias}</p>
+        {active.skill.alias !== active.skill.name ? (
+          <p className="mt-0.5 text-[11px] text-[var(--muted)]">{`/${active.skill.name}`}</p>
+        ) : null}
+        <p className="mt-1 text-[10px] uppercase tracking-wide text-[var(--muted)]">{t(locale, "skillPath")}</p>
+        <p className="break-all text-[11px] text-[var(--muted)]">{active.skill.path}</p>
+        {active.skill.description ? (
+          <p className="mt-1.5 whitespace-pre-wrap break-words text-[11.5px] leading-[1.5] text-[var(--muted)]">
+            {active.skill.description}
+          </p>
+        ) : null}
+      </div>
+      <OverlayScrollbar scrollerRef={detailRef} />
     </div>
   ) : null;
 

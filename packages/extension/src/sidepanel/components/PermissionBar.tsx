@@ -1,17 +1,23 @@
 import { ShieldAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { CurrentPage } from "@shared";
 import type { PermissionRequest, PlanPrompt, QuestionPrompt } from "../chat-types";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { Markdown } from "./Markdown";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 function HitlBody({ children }: { children: ReactNode }) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
   return (
-    <div className="cs-hitl-scroll min-w-0 flex-1 overflow-y-auto break-words text-[12.5px] leading-relaxed">
+    <OverlayScrollArea
+      scrollerRef={scrollerRef}
+      wrapperClassName="cs-hitl-scroll min-w-0 flex-1"
+      scrollerClassName="break-words text-[12.5px] leading-relaxed"
+    >
       {children}
-    </div>
+    </OverlayScrollArea>
   );
 }
 

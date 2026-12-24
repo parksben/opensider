@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -14,7 +15,7 @@ export function OverlayScrollbar({
   scrollerRef,
   reversed = false,
 }: {
-  scrollerRef: RefObject<HTMLDivElement | null>;
+  scrollerRef: RefObject<HTMLElement | null>;
   reversed?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -217,6 +218,34 @@ export function OverlayScrollbar({
           hideLater();
         }}
       />
+    </div>
+  );
+}
+
+export function OverlayScrollArea({
+  scrollerRef,
+  wrapperClassName = "",
+  scrollerClassName = "",
+  reversed = false,
+  children,
+}: {
+  scrollerRef?: RefObject<HTMLDivElement | null>;
+  wrapperClassName?: string;
+  scrollerClassName?: string;
+  reversed?: boolean;
+  children: ReactNode;
+}) {
+  const localRef = useRef<HTMLDivElement>(null);
+  const ref = scrollerRef ?? localRef;
+  return (
+    <div className={`relative flex min-h-0 flex-col ${wrapperClassName}`}>
+      <div
+        ref={ref}
+        className={`cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto ${scrollerClassName}`}
+      >
+        {children}
+      </div>
+      <OverlayScrollbar scrollerRef={ref} reversed={reversed} />
     </div>
   );
 }

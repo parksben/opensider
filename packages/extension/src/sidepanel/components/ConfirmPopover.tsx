@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 const SAFE = 16;
@@ -143,12 +144,12 @@ export function ConfirmPopover({
         opacity: pos.ready ? 1 : 0,
       }}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2.5">
+      <OverlayScrollArea wrapperClassName="min-h-0 flex-1" scrollerClassName="px-3 pt-2.5">
         <p className="text-[12.5px] font-medium text-[var(--text)]">{title}</p>
         {description ? (
           <div className="mt-1 text-[11px] leading-snug text-[var(--muted)]">{description}</div>
         ) : null}
-      </div>
+      </OverlayScrollArea>
       <div className="flex shrink-0 justify-end gap-1.5 px-3 py-2">
         <RippleButton
           onClick={onCancel}

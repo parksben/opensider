@@ -16,6 +16,7 @@ import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import type { HistoryTab } from "../composer-history";
 import { HighlightText } from "./HighlightText";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 import { MentionIcon, TabFavicon } from "./MentionChip";
 
@@ -287,7 +288,7 @@ export function AtMenu({
           );
         })}
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1">
+      <OverlayScrollArea scrollerRef={listRef} wrapperClassName="min-h-0 flex-1" scrollerClassName="py-1">
         {emptyKey ? (
           <p className="px-2.5 py-1.5 text-[12px] text-[var(--muted)]">{t(locale, emptyKey)}</p>
         ) : pane === "tabs" ? (
@@ -347,7 +348,7 @@ export function AtMenu({
             );
           })
         )}
-      </div>
+      </OverlayScrollArea>
     </div>,
     document.body,
   );
