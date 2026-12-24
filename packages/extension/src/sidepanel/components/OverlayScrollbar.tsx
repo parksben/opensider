@@ -44,13 +44,23 @@ export function OverlayScrollbar({
     if (!scroller || !root || !thumb) return;
     const maxScroll = scroller.scrollHeight - scroller.clientHeight;
     const trackHeight = root.clientHeight;
+    const viewport = root.parentElement;
+    const setFade = (top: boolean, bottom: boolean) => {
+      if (!viewport) return;
+      viewport.dataset.fadeTop = top ? "true" : "false";
+      viewport.dataset.fadeBottom = bottom ? "true" : "false";
+    };
     if (maxScroll <= 0 || trackHeight <= 0) {
       root.setAttribute("data-scrollable", "false");
       thumb.style.height = "0px";
       thumb.style.transform = "translate3d(0, 0, 0)";
+      setFade(false, false);
       return;
     }
     root.setAttribute("data-scrollable", "true");
+    const atBottom = reversed ? Math.abs(scroller.scrollTop) <= 2 : scroller.scrollTop >= maxScroll - 2;
+    const atTop = reversed ? scroller.scrollTop <= -maxScroll + 2 : scroller.scrollTop <= 2;
+    setFade(!atTop, !atBottom);
     const thumbHeight = Math.max(
       MIN_THUMB_PX,
       Math.min(trackHeight, (scroller.clientHeight / scroller.scrollHeight) * trackHeight),
@@ -80,6 +90,7 @@ export function OverlayScrollbar({
 
   useEffect(() => {
     const scroller = scrollerRef.current;
+    const viewport = rootRef.current?.parentElement;
     if (!scroller) return;
     let frame = 0;
     const scheduleUpdate = () => {
@@ -116,6 +127,10 @@ export function OverlayScrollbar({
       scroller.removeEventListener("scroll", onScroll);
       resizeObserver.disconnect();
       mutationObserver.disconnect();
+      if (viewport) {
+        delete viewport.dataset.fadeTop;
+        delete viewport.dataset.fadeBottom;
+      }
     };
   }, [scrollerRef, update, reveal]);
 

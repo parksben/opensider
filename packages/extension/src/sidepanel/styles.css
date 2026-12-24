@@ -33,7 +33,7 @@
   --hover-strong: rgb(255 255 255 / 0.08);
   --on-brass: #1a140b;
   --overlay: rgb(8 9 6 / 0.55);
-  --thread-nav-bg: rgb(0 0 0 / 0.38);
+  --thread-nav-bg: rgb(0 0 0 / 0.24);
   --scrollbar-thumb: rgb(163 155 132 / 0.55);
   --scrollbar-thumb-hover: rgb(212 160 84 / 0.8);
   --scrollbar-thumb-active: rgb(212 160 84 / 0.95);
@@ -63,7 +63,7 @@
   --hover-strong: rgb(26 35 48 / 0.05);
   --on-brass: #f4f8fc;
   --overlay: rgb(243 244 246 / 0.64);
-  --thread-nav-bg: rgb(18 20 16 / 0.15);
+  --thread-nav-bg: rgb(18 20 16 / 0.09);
   --scrollbar-thumb: rgb(90 104 118 / 0.45);
   --scrollbar-thumb-hover: rgb(58 109 154 / 0.75);
   --scrollbar-thumb-active: rgb(58 109 154 / 0.92);
@@ -645,7 +645,7 @@ mark.cs-at-match {
 }
 
 .cs-thread-nav {
-  border-radius: 5px;
+  border-radius: 3px;
   background-color: transparent;
   transition: background-color 140ms ease;
 }
@@ -696,6 +696,34 @@ mark.cs-at-match {
 .cs-thread-nav-dot:focus-visible {
   outline: 1px solid var(--brass);
   outline-offset: 2px;
+}
+
+.cs-thread-viewport::before,
+.cs-thread-viewport::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 5;
+  height: 20px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.cs-thread-viewport::before {
+  top: 0;
+  background: linear-gradient(to bottom, var(--ink), transparent);
+}
+
+.cs-thread-viewport::after {
+  bottom: 0;
+  background: linear-gradient(to top, var(--ink), transparent);
+}
+
+.cs-thread-viewport[data-fade-top="true"]::before,
+.cs-thread-viewport[data-fade-bottom="true"]::after {
+  opacity: 1;
 }
 
 .cs-overlay-scrollbar {

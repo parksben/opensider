@@ -764,7 +764,7 @@ export function ChatPane({
           </div>
         </div>
       ) : null}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="cs-thread-viewport relative flex min-h-0 flex-1 flex-col">
         {messages.length === 0 ? (
           <div className="flex min-h-0 w-full flex-1 select-none flex-col items-center justify-center">
             <img src={logoUrl} alt="" width={120} height={120} aria-hidden="true" draggable={false} className="opacity-30 saturate-[.2]" />
@@ -821,7 +821,7 @@ export function ChatPane({
           </>
         ) : null}
       </div>
-      <div className="sticky bottom-0 bg-gradient-to-t from-[var(--ink)] via-[var(--ink)] to-transparent px-6 pb-3 pt-2">
+      <div className="sticky bottom-0 bg-gradient-to-t from-[var(--ink)] via-[var(--ink)] to-transparent px-6 pb-3">
         <div className="relative">
           {awayFromBottom ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-4 flex justify-center">

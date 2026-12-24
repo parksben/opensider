@@ -170,7 +170,7 @@ function ThreadNavView({
         onPointerLeave={closeNavSoon}
         onFocus={openNav}
         onBlur={closeNavSoon}
-        className="cs-thread-nav pointer-events-auto flex max-h-[min(22rem,60vh)] flex-col items-center gap-[3px] overflow-y-auto px-1.5 py-2.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--brass)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="cs-thread-nav pointer-events-auto flex max-h-[min(22rem,60vh)] flex-col items-center gap-[3px] overflow-y-auto px-[5px] py-[9px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--brass)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {items.map((item) => (
           <button
