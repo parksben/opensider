@@ -25,7 +25,7 @@ export function NavRail({
   return (
     <nav
       aria-label="OpenSider"
-      className="flex h-full w-11 shrink-0 flex-col items-center gap-1 border-l border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_72%,var(--ink))] py-2.5"
+      className="flex h-full w-11 shrink-0 flex-col items-center justify-center gap-1 border-l border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_72%,var(--ink))] py-2.5"
     >
       {ITEMS.map((item) => {
         const Icon = item.icon;
