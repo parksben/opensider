@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import type { Locale } from "../i18n";
 import { t, type MessageKey } from "../i18n";
+import { COMPOSER_ICON_PX } from "../layout";
+import { IconButton } from "./IconButton";
 import { RippleButton } from "./RippleButton";
 
 const CAPABILITY_ICON: Record<SystemPermission, LucideIcon> = {
@@ -80,10 +82,15 @@ export function SystemPermissionsPanel({
           <ShieldCheck size={13} className="shrink-0 text-[var(--brass)]" />
           <span>{label("systemPermissions")}</span>
         </div>
-        <RippleButton onClick={() => onRefresh()} disabled={loading} className={secondaryButtonClass}>
-          <RefreshCw size={13} className={loading ? "animate-spin" : undefined} />
-          <span>{label("permissionsRefresh")}</span>
-        </RippleButton>
+        <IconButton
+          side="top"
+          label={label("permissionsRefresh")}
+          onClick={() => onRefresh()}
+          disabled={loading}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--hover)] disabled:opacity-30 disabled:hover:bg-transparent"
+        >
+          <RefreshCw size={COMPOSER_ICON_PX} className={loading ? "animate-spin" : undefined} />
+        </IconButton>
       </div>
       {report ? (
         <div className="flex flex-col gap-3">
