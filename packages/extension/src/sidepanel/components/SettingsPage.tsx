@@ -20,6 +20,7 @@ export function SettingsPage({
   onShowUninstall,
   systemPermissions,
   permissionsLoading,
+  permissionsConnecting,
   onRefreshPermissions,
   onOpenPermissions,
 }: {
@@ -33,6 +34,7 @@ export function SettingsPage({
   onShowUninstall: () => void;
   systemPermissions?: SystemPermissionsReport;
   permissionsLoading: boolean;
+  permissionsConnecting: boolean;
   onRefreshPermissions: (options?: { silent?: boolean }) => void;
   onOpenPermissions: (capabilities?: SystemPermission[]) => void;
 }) {
@@ -109,6 +111,7 @@ export function SettingsPage({
           locale={locale}
           report={systemPermissions}
           loading={permissionsLoading}
+          connecting={permissionsConnecting}
           onRefresh={() => onRefreshPermissions()}
           onOpen={onOpenPermissions}
         />

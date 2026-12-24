@@ -808,8 +808,13 @@ export function App() {
   ) => {
     const silent = options?.silent === true;
     if (silent && permissionsRequestRef.current) return;
-    if (statusRef.current !== "ready") {
-      if (!silent) {
+    const currentStatus = statusRef.current;
+    if (currentStatus !== "ready" && currentStatus !== "idle") {
+      if (
+        !silent &&
+        currentStatus !== "starting" &&
+        currentStatus !== "connecting"
+      ) {
         setSystemPermissions({
           platform: "",
           rows: [],
@@ -851,11 +856,11 @@ export function App() {
     requestPermissions("open", capabilities);
 
   useEffect(() => {
-    const ready = status === "ready";
-    if (ready && !permissionsHostReadyRef.current && activeTab === "settings") {
+    const hostReady = status === "ready" || status === "idle";
+    if (activeTab === "settings" && hostReady && !permissionsHostReadyRef.current) {
       refreshSystemPermissions();
     }
-    permissionsHostReadyRef.current = ready;
+    permissionsHostReadyRef.current = hostReady;
   }, [activeTab, status]);
 
   const openSessionDrawer = useCallback(() => {
@@ -3619,6 +3624,7 @@ export function App() {
               onShowUninstall={() => setUninstallOpen(true)}
               systemPermissions={systemPermissions}
               permissionsLoading={permissionsLoading}
+              permissionsConnecting={status === "starting" || status === "connecting"}
               onRefreshPermissions={refreshSystemPermissions}
               onOpenPermissions={openSystemPermissions}
             />

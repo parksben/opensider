@@ -63,16 +63,19 @@ export function SystemPermissionsPanel({
   locale,
   report,
   loading,
+  connecting,
   onRefresh,
   onOpen,
 }: {
   locale: Locale;
   report?: SystemPermissionsReport;
   loading: boolean;
+  connecting: boolean;
   onRefresh: () => void;
   onOpen: (capabilities?: SystemPermission[]) => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
+  const busy = loading || connecting;
   const secondaryButtonClass =
     "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] hover:bg-[var(--hover)] disabled:cursor-default disabled:opacity-50";
   return (
@@ -86,13 +89,17 @@ export function SystemPermissionsPanel({
           side="top"
           label={label("permissionsRefresh")}
           onClick={() => onRefresh()}
-          disabled={loading}
+          disabled={busy}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--hover)] disabled:opacity-30 disabled:hover:bg-transparent"
         >
-          <RefreshCw size={COMPOSER_ICON_PX} className={loading ? "animate-spin" : undefined} />
+          <RefreshCw size={COMPOSER_ICON_PX} className={busy ? "animate-spin" : undefined} />
         </IconButton>
       </div>
-      {report ? (
+      {connecting ? (
+        <p className="m-0 text-[11px] leading-relaxed text-[var(--muted)]">
+          {label("permissionsLoading")}
+        </p>
+      ) : report ? (
         <div className="flex flex-col gap-3">
           {report.rows.map((row) => {
             const Icon = CAPABILITY_ICON[row.capability] ?? ShieldCheck;
@@ -139,7 +146,7 @@ export function SystemPermissionsPanel({
           {report.platform === "darwin" ? (
             <RippleButton
               onClick={() => onOpen()}
-              disabled={loading}
+              disabled={busy}
               className={`${secondaryButtonClass} w-full`}
             >
               <ShieldCheck size={13} />
