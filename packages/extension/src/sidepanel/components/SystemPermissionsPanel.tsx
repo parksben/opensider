@@ -5,7 +5,6 @@ import type {
 } from "@shared";
 import {
   Accessibility,
-  ExternalLink,
   Mic,
   Monitor,
   RefreshCw,
@@ -15,6 +14,7 @@ import {
 } from "lucide-react";
 import type { Locale } from "../i18n";
 import { t, type MessageKey } from "../i18n";
+import { RippleButton } from "./RippleButton";
 
 const CAPABILITY_ICON: Record<SystemPermission, LucideIcon> = {
   microphone: Mic,
@@ -44,17 +44,17 @@ function isActionable(status: SystemPermissionStatus): boolean {
 
 function actionButtonClass(status: SystemPermissionStatus): string {
   const base =
-    "inline-flex h-8 max-w-[55%] shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors disabled:cursor-default";
+    "inline-flex h-7 w-[6.25rem] max-w-[55%] shrink-0 items-center justify-center rounded-md px-2.5 text-[11.5px] font-medium transition-colors disabled:cursor-default";
   if (isActionable(status)) {
-    return `${base} border-[color-mix(in_oklab,var(--brass)_38%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] text-[var(--brass)] hover:border-[var(--brass)] hover:bg-[color-mix(in_oklab,var(--brass)_16%,var(--panel))]`;
+    return `${base} bg-[var(--brass)] text-[var(--on-brass)]`;
   }
   if (status === "granted") {
-    return `${base} border-[color-mix(in_oklab,var(--ok)_35%,var(--line))] bg-[color-mix(in_oklab,var(--ok)_9%,var(--panel))] text-[var(--ok)]`;
+    return `${base} bg-[var(--ok)] text-[var(--on-brass)]`;
   }
   if (status === "unsupported") {
-    return `${base} border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] text-[var(--bad)]`;
+    return `${base} bg-[var(--bad)] text-[var(--on-brass)]`;
   }
-  return `${base} border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] text-[var(--muted)]`;
+  return `${base} bg-[var(--panel-2)] text-[var(--muted)]`;
 }
 
 export function SystemPermissionsPanel({
@@ -72,7 +72,7 @@ export function SystemPermissionsPanel({
 }) {
   const label = (key: MessageKey) => t(locale, key);
   const secondaryButtonClass =
-    "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] hover:bg-[var(--hover)] hover:text-[var(--brass)] disabled:opacity-50";
+    "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] hover:bg-[var(--hover)] disabled:cursor-default disabled:opacity-50";
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
       <div className="flex min-h-8 items-center justify-between gap-2">
@@ -80,15 +80,10 @@ export function SystemPermissionsPanel({
           <ShieldCheck size={13} className="shrink-0 text-[var(--brass)]" />
           <span>{label("systemPermissions")}</span>
         </div>
-        <button
-          type="button"
-          onClick={() => onRefresh()}
-          disabled={loading}
-          className={secondaryButtonClass}
-        >
+        <RippleButton onClick={() => onRefresh()} disabled={loading} className={secondaryButtonClass}>
           <RefreshCw size={13} className={loading ? "animate-spin" : undefined} />
           <span>{label("permissionsRefresh")}</span>
-        </button>
+        </RippleButton>
       </div>
       {report ? (
         <div className="flex flex-col gap-3">
@@ -104,19 +99,19 @@ export function SystemPermissionsPanel({
                   <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text)]">
                     {capabilityLabel}
                   </span>
-                  <button
-                    type="button"
+                  <RippleButton
                     disabled={!actionable}
                     aria-label={`${capabilityLabel}: ${actionLabel}`}
                     title={actionLabel}
+                    variant={actionable ? "primary" : "ghost"}
+                    hoverBg={false}
                     onClick={() => {
                       if (actionable) onOpen([row.capability]);
                     }}
                     className={actionButtonClass(row.status)}
                   >
-                    <span className="truncate">{actionLabel}</span>
-                    {actionable ? <ExternalLink size={11} className="shrink-0" /> : null}
-                  </button>
+                    <span className="min-w-0 truncate">{actionLabel}</span>
+                  </RippleButton>
                 </div>
                 {row.detail ? (
                   <p className="m-0 pl-[19px] text-[11px] leading-snug text-[var(--muted)]">
@@ -135,15 +130,14 @@ export function SystemPermissionsPanel({
             <p className="m-0 text-[11px] leading-relaxed text-[var(--bad)]">{report.error}</p>
           ) : null}
           {report.platform === "darwin" ? (
-            <button
-              type="button"
+            <RippleButton
               onClick={() => onOpen()}
               disabled={loading}
               className={`${secondaryButtonClass} w-full`}
             >
               <ShieldCheck size={13} />
               {label("permissionsOpenHelper")}
-            </button>
+            </RippleButton>
           ) : null}
           {loading ? (
             <p className="m-0 text-[11px] text-[var(--muted)]">{label("permissionsLoading")}</p>

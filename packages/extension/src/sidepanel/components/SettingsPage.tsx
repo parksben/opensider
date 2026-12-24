@@ -177,7 +177,7 @@ function SegmentedControl<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(option.id)}
-            className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 py-1.5 text-[12px] ${
+            className={`flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 text-[12px] ${
               active
                 ? "bg-[var(--panel)] text-[var(--text)] shadow-[0_1px_4px_rgb(0_0_0/0.14)]"
                 : "text-[var(--muted)] hover:text-[var(--text)]"
