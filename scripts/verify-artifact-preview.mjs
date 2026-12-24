@@ -181,6 +181,73 @@ try {
   const scale2 = await scaleOf();
   ok("reset restores the artifact image scale", Math.abs(scale2 - scale0) < 0.01, `${scale0} -> ${scale2}`);
 
+  // 平移：适应窗口的初始比例也要能拖，放大后立即拖拽不能被残留缩放动画吞掉
+  const panPath = join(sandbox.workspace, "outputs", "pan.svg");
+  writeFileSync(
+    panPath,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="#123456"/></svg>',
+  );
+  const panViewer = await context.newPage();
+  await panViewer.setViewportSize({ width: 1000, height: 800 });
+  await panViewer.goto(`${previewUrl}?path=${encodeURIComponent(panPath)}&name=pan.svg`);
+  await panViewer.locator("[data-preview-image]").waitFor({ state: "visible", timeout: 20_000 });
+  await panViewer.waitForFunction(
+    () => document.querySelector("[data-preview-image]")?.naturalWidth === 1200,
+    undefined,
+    { timeout: 10_000 },
+  );
+  await panViewer.waitForTimeout(300);
+  const transformOf = () =>
+    panViewer.locator(".cs-preview-image").evaluate((el) => {
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+      return { scale: matrix.a, x: matrix.e, y: matrix.f };
+    });
+  const panStage = await panViewer.locator(".cs-preview-stage").boundingBox();
+  const panCenter = { x: panStage.x + panStage.width / 2, y: panStage.y + panStage.height / 2 };
+  const dragPreview = async (dx, dy) => {
+    await panViewer.mouse.move(panCenter.x, panCenter.y);
+    await panViewer.mouse.down();
+    await panViewer.mouse.move(panCenter.x + dx, panCenter.y + dy, { steps: 8 });
+    await panViewer.mouse.up();
+    await panViewer.waitForTimeout(60);
+  };
+  const fitStart = await transformOf();
+  await dragPreview(-120, -80);
+  const fitPanned = await transformOf();
+  ok(
+    "artifact image can be dragged at the fit scale",
+    fitPanned.x < fitStart.x - 5 && fitPanned.y < fitStart.y - 5,
+    `${JSON.stringify(fitStart)} -> ${JSON.stringify(fitPanned)}`,
+  );
+  const fitBounds = await panViewer.evaluate(() => {
+    const stage = document.querySelector(".cs-preview-stage").getBoundingClientRect();
+    const img = document.querySelector("[data-preview-image]").getBoundingClientRect();
+    return { left: img.left >= stage.left - 1, top: img.top >= stage.top - 1 };
+  });
+  ok("fit-scale panning stays inside the preview stage", fitBounds.left && fitBounds.top, JSON.stringify(fitBounds));
+
+  await panViewer.locator("[data-preview-chrome] button").nth(2).click();
+  const fitReset = await transformOf();
+  ok(
+    "reset recenters the image even after panning it to the edge",
+    Math.abs(fitReset.scale - fitStart.scale) < 0.01 &&
+      Math.abs(fitReset.x - fitStart.x) < 1 &&
+      Math.abs(fitReset.y - fitStart.y) < 1,
+    `${JSON.stringify(fitReset)} vs ${JSON.stringify(fitStart)}`,
+  );
+
+  await panViewer.locator("[data-preview-chrome] button").nth(0).click();
+  const zoomedStart = await transformOf();
+  await dragPreview(-100, -60);
+  const zoomedPanned = await transformOf();
+  ok(
+    "dragging immediately after zoom pans the zoomed image",
+    zoomedPanned.scale > fitStart.scale + 0.05 &&
+      zoomedPanned.x < zoomedStart.x - 50 &&
+      zoomedPanned.y < zoomedStart.y - 30,
+    `${JSON.stringify(zoomedStart)} -> ${JSON.stringify(zoomedPanned)}`,
+  );
+
   // 图片预览右键「复制图片」：只在写入前记一笔载荷（类型 / 字节数），真实写入照旧执行
   // ——扩展页是不透明来源，CDP 不给它发剪贴板读权限，读回来这条路走不通。
   await imageViewer.evaluate(() => {

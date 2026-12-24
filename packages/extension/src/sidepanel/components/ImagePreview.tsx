@@ -11,10 +11,6 @@ import { IconButton } from "./IconButton";
 
 const CHROME_CLASS = "cs-preview-chrome";
 
-function reduceMotion(): boolean {
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 const chromeBtn = "flex h-7 w-7 items-center justify-center rounded-md text-[var(--text)]";
 
 function PreviewChrome({
@@ -44,7 +40,7 @@ function PreviewChrome({
 }
 
 function PreviewTools({ locale, onClose }: { locale: Locale; onClose?: () => void }) {
-  const { zoomIn, zoomOut, resetTransform } = useControls();
+  const { centerView, zoomIn, zoomOut } = useControls();
   return (
     <PreviewChrome locale={locale} onClose={onClose}>
       <IconButton side="bottom" label={t(locale, "previewZoomIn")} onClick={() => zoomIn()} className={chromeBtn}>
@@ -53,7 +49,7 @@ function PreviewTools({ locale, onClose }: { locale: Locale; onClose?: () => voi
       <IconButton side="bottom" label={t(locale, "previewZoomOut")} onClick={() => zoomOut()} className={chromeBtn}>
         <ZoomOut size={14} />
       </IconButton>
-      <IconButton side="bottom" label={t(locale, "previewReset")} onClick={() => resetTransform()} className={chromeBtn}>
+      <IconButton side="bottom" label={t(locale, "previewReset")} onClick={() => centerView(1, 0)} className={chromeBtn}>
         <RotateCcw size={14} />
       </IconButton>
       {onClose ? <span aria-hidden className="mx-0.5 h-4 w-px bg-[var(--line)]" /> : null}
@@ -83,7 +79,6 @@ export function ImageViewer({
   imageClassName?: string;
   onError?: () => void;
 }) {
-  const motionOff = reduceMotion();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [flash, setFlash] = useState<"copied" | "failed" | null>(null);
 
@@ -123,12 +118,13 @@ export function ImageViewer({
         minScale={0.25}
         maxScale={8}
         centerOnInit
-        centerZoomedOut
+        centerZoomedOut={false}
+        autoAlignment={{ sizeX: 0, sizeY: 0 }}
         wheel={{ step: 0.12, excluded: [CHROME_CLASS] }}
         pinch={{ excluded: [CHROME_CLASS] }}
         panning={{ velocityDisabled: true, excluded: [CHROME_CLASS] }}
-        doubleClick={{ mode: "zoomIn", animationTime: motionOff ? 0 : 200, excluded: [CHROME_CLASS] }}
-        zoomAnimation={{ disabled: motionOff, animationTime: motionOff ? 0 : 200 }}
+        doubleClick={{ mode: "zoomIn", animationTime: 0, excluded: [CHROME_CLASS] }}
+        zoomAnimation={{ disabled: true }}
         velocityAnimation={{ disabled: true }}
       >
         <PreviewTools locale={locale} onClose={onClose} />
