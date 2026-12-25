@@ -107,7 +107,7 @@ export function Header({
   const hasDrawerToggle = Boolean(drawerButton);
 
   return (
-    <header className="relative z-40 border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_88%,transparent)] px-3 py-2.5 backdrop-blur">
+    <header className="relative z-40 bg-[color-mix(in_oklab,var(--panel)_88%,transparent)] px-3 py-2.5 backdrop-blur">
       <div
         className={`grid min-w-0 items-center gap-2 ${
           hasDrawerToggle

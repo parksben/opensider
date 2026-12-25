@@ -705,7 +705,7 @@ mark.cs-at-match {
   right: 0;
   left: 0;
   z-index: 5;
-  height: 20px;
+  height: 36px;
   pointer-events: none;
   opacity: 0;
   transition: opacity 140ms ease;
@@ -713,12 +713,24 @@ mark.cs-at-match {
 
 .cs-thread-viewport::before {
   top: 0;
-  background: linear-gradient(to bottom, var(--ink), transparent);
+  background: linear-gradient(
+    to bottom,
+    var(--panel) 0%,
+    color-mix(in srgb, var(--panel) 82%, transparent) 38%,
+    color-mix(in srgb, var(--panel) 34%, transparent) 70%,
+    transparent 100%
+  );
 }
 
 .cs-thread-viewport::after {
   bottom: 0;
-  background: linear-gradient(to top, var(--ink), transparent);
+  background: linear-gradient(
+    to top,
+    var(--ink) 0%,
+    color-mix(in srgb, var(--ink) 82%, transparent) 38%,
+    color-mix(in srgb, var(--ink) 34%, transparent) 70%,
+    transparent 100%
+  );
 }
 
 .cs-thread-viewport[data-fade-top="true"]::before,
