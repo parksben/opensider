@@ -62,6 +62,12 @@ func (s Scheduler) Unregister(id string) error {
 	return nil
 }
 
+func (s Scheduler) Disarm(id string) error {
+	// Deleting the current Task Scheduler task does not terminate the running
+	// instance, so Unregister is safe here.
+	return s.Unregister(id)
+}
+
 func (s Scheduler) registeredTaskNames() []string {
 	out, err := runSchtasks("/Query", "/FO", "CSV", "/NH")
 	if err != nil {

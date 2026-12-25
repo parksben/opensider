@@ -135,3 +135,88 @@ func TestStoreQuickAndCronCleanup(t *testing.T) {
 		t.Fatal("run directory should be removed with the job")
 	}
 }
+
+func TestListRecoversStaleRunAndMissedOnceTask(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	past := time.Now().Add(-30 * time.Minute).UnixMilli()
+	job := CronJob{
+		ID: "stuck1", Name: "stuck one-time", Prompt: "hi", ScheduleKind: ScheduleKindOnce,
+		RunAt: past, Enabled: true, ProviderID: "copilot", Workspace: home,
+		Runs:          []RunSummary{{ID: "run1", At: past, StartedAt: past, Running: true, Trigger: RunTriggerSchedule}},
+		LastRunStatus: "running", LastRunAt: past,
+	}
+	if err := saveCrons([]CronJob{job}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONAtomic(RunPath(job.ID, "run1"), RunRecord{
+		ID: "run1", JobID: job.ID, At: past, StartedAt: past, Running: true, Trigger: RunTriggerSchedule, Events: []RunEvent{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lock := runLockDir(job.ID)
+	if err := os.MkdirAll(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-10 * time.Minute)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	state, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Crons) != 1 {
+		t.Fatalf("crons=%+v", state.Crons)
+	}
+	got := state.Crons[0]
+	if got.Enabled {
+		t.Fatalf("missed one-time task should be disabled: %+v", got)
+	}
+	if len(got.Runs) != 1 || got.Runs[0].Running || got.Runs[0].Error != "run interrupted" || got.LastRunStatus != "failed" {
+		t.Fatalf("stale run not recovered: %+v", got.Runs)
+	}
+	rec, err := ReadRun(job.ID, "run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Running || rec.Error != "run interrupted" {
+		t.Fatalf("run record not recovered: %+v", rec)
+	}
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatalf("stale lock should be removed: %v", err)
+	}
+}
+
+func TestFinishRunDisarmsOnceScheduledWithoutKillingRunner(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	future := time.Now().Add(10 * time.Minute).UnixMilli()
+	job := CronJob{
+		ID: "once1", Name: "once", Prompt: "hi", ScheduleKind: ScheduleKindOnce,
+		RunAt: future, Enabled: true, ProviderID: "copilot", Workspace: home,
+	}
+	if err := saveCrons([]CronJob{job}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := StartRun(job.ID, RunTriggerSchedule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Running = false
+	rec.OK = true
+	rec.FinishedAt = time.Now().UnixMilli()
+	if err := FinishRun(rec, "/bin/true"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Crons[0].Enabled {
+		t.Fatalf("one-time task should be disabled after success: %+v", state.Crons[0])
+	}
+	if state.Crons[0].LastRunStatus != "ok" || len(state.Crons[0].Runs) != 1 || state.Crons[0].Runs[0].Running {
+		t.Fatalf("finished run not persisted: %+v", state.Crons[0])
+	}
+}

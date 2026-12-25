@@ -94,8 +94,20 @@ func RunCLI(args []string) int {
 		if len(args) < 2 {
 			return failCLI(fmt.Errorf("usage: automation run <jobId>"))
 		}
-		if err := RunScheduled(args[1]); err != nil {
+		jobID := args[1]
+		if err := RunScheduled(jobID); err != nil {
 			return failCLI(err)
+		}
+		// The scheduled run is finished and all state is flushed. If it was a
+		// completed one-time task, clean up the loaded OS entry now that the run
+		// no longer depends on staying alive.
+		if state, err := List(); err == nil {
+			for _, job := range state.Crons {
+				if job.ID == jobID && job.ScheduleKind == ScheduleKindOnce && !job.Enabled {
+					_ = (Scheduler{Binary: binary}).Unregister(job.ID)
+					break
+				}
+			}
 		}
 		return 0
 	case "cron":

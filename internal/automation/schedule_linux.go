@@ -122,6 +122,19 @@ func (s Scheduler) Register(job CronJob) error {
 	return nil
 }
 
+func (s Scheduler) Disarm(id string) error {
+	s.unregisterCrontab(id)
+	base := systemdBase(id)
+	dir := systemdUserDir()
+	// Do not pass --now: the scheduled run calls this while it is the unit's own
+	// process, and stopping it here would kill the runner before it finishes.
+	_, _ = runSystemctl("--user", "disable", base+".timer")
+	_ = os.Remove(filepath.Join(dir, base+".timer"))
+	_ = os.Remove(filepath.Join(dir, base+".service"))
+	_, _ = runSystemctl("--user", "daemon-reload")
+	return nil
+}
+
 func (s Scheduler) Unregister(id string) error {
 	s.unregisterCrontab(id)
 	base := systemdBase(id)

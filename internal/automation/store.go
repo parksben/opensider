@@ -57,6 +57,8 @@ func withStoreLock(fn func() error) error {
 }
 
 // withDirLock serializes cross-process store access with an atomic mkdir lock.
+// The owner pid lets a killed process's lock be cleared immediately instead of
+// blocking the store for a fixed timeout.
 func withDirLock(lockPath string, fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return err
@@ -65,13 +67,14 @@ func withDirLock(lockPath string, fn func() error) error {
 	for {
 		err := os.Mkdir(lockPath, 0o700)
 		if err == nil {
+			writeRunLockOwner(lockPath)
 			defer os.RemoveAll(lockPath)
 			return fn()
 		}
 		if !os.IsExist(err) {
 			return err
 		}
-		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > 30*time.Minute {
+		if dirLockStale(lockPath) {
 			_ = os.RemoveAll(lockPath)
 			continue
 		}
@@ -80,6 +83,23 @@ func withDirLock(lockPath string, fn func() error) error {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+}
+
+func dirLockStale(lockPath string) bool {
+	info, err := os.Stat(lockPath)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(lockPath, "owner.json")); err == nil {
+		var owner runLockOwner
+		if json.Unmarshal(raw, &owner) == nil && owner.PID > 0 {
+			if owner.PID == os.Getpid() {
+				return false
+			}
+			return !processAlive(owner.PID)
+		}
+	}
+	return time.Since(info.ModTime()) > 2*time.Second
 }
 
 func loadState() (State, error) {
@@ -148,11 +168,42 @@ func saveQuicks(quicks []QuickCommand) error {
 	return writeJSONAtomic(QuicksPath(), quicks)
 }
 
-// List returns a consistent copy of the automation state.
+// List returns a consistent copy of the automation state. It also repairs runs
+// left in "running" by a crashed/killed runner and retires one-time tasks whose
+// scheduled moment is long past and no longer have an active run.
 func List() (State, error) {
 	state, err := loadState()
 	if err != nil {
 		return State{}, err
+	}
+	now := nowMs()
+	if needsAutomationRecovery(state, now) {
+		if lockErr := withStoreLock(func() error {
+			fresh, err := loadState()
+			if err != nil {
+				return err
+			}
+			if recoverAutomationState(&fresh, nowMs()) {
+				if err := saveCrons(fresh.Crons); err != nil {
+					return err
+				}
+			}
+			state = fresh
+			return nil
+		}); lockErr != nil {
+			return State{}, lockErr
+		}
+	}
+	normalizeState(&state)
+	return state, nil
+}
+
+func normalizeState(state *State) {
+	if state.Crons == nil {
+		state.Crons = []CronJob{}
+	}
+	if state.Quicks == nil {
+		state.Quicks = []QuickCommand{}
 	}
 	for i := range state.Crons {
 		if state.Crons[i].Runs == nil {
@@ -162,7 +213,138 @@ func List() (State, error) {
 			return state.Crons[i].Runs[a].At > state.Crons[i].Runs[b].At
 		})
 	}
-	return state, nil
+}
+
+const onceMissedGraceMs = int64(10 * 60 * 1000)
+
+func needsAutomationRecovery(state State, now int64) bool {
+	for i := range state.Crons {
+		job := &state.Crons[i]
+		for j := range job.Runs {
+			if job.Runs[j].Running {
+				return true
+			}
+		}
+		if job.ScheduleKind == ScheduleKindOnce && job.Enabled && job.RunAt > 0 && now > job.RunAt+onceMissedGraceMs {
+			return true
+		}
+	}
+	return false
+}
+
+// RecoverStaleRuns repairs state before a new run tries to take the job lock.
+func RecoverStaleRuns() {
+	state, err := loadState()
+	if err != nil || !needsAutomationRecovery(state, nowMs()) {
+		return
+	}
+	_ = withStoreLock(func() error {
+		fresh, err := loadState()
+		if err != nil {
+			return err
+		}
+		if recoverAutomationState(&fresh, nowMs()) {
+			return saveCrons(fresh.Crons)
+		}
+		return nil
+	})
+}
+
+func runLockDir(jobID string) string {
+	return filepath.Join(LocksDir(), "run-"+safeID(jobID)+".lock")
+}
+
+type runLockOwner struct {
+	PID int   `json:"pid"`
+	At  int64 `json:"at"`
+}
+
+func writeRunLockOwner(lockPath string) {
+	owner := runLockOwner{PID: os.Getpid(), At: nowMs()}
+	if raw, err := json.Marshal(owner); err == nil {
+		_ = os.WriteFile(filepath.Join(lockPath, "owner.json"), raw, 0o600)
+	}
+}
+
+func runLockStale(jobID string) bool {
+	lockPath := runLockDir(jobID)
+	info, err := os.Stat(lockPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return true
+		}
+		return false
+	}
+	if raw, err := os.ReadFile(filepath.Join(lockPath, "owner.json")); err == nil {
+		var owner runLockOwner
+		if json.Unmarshal(raw, &owner) == nil && owner.PID > 0 {
+			if owner.PID == os.Getpid() {
+				return false
+			}
+			return !processAlive(owner.PID)
+		}
+	}
+	// Older locks have no owner file; allow a short grace period while a fresh
+	// runner is still writing it, then treat them as abandoned.
+	return time.Since(info.ModTime()) > 2*time.Minute
+}
+
+func recoverAutomationState(state *State, now int64) bool {
+	changed := false
+	for i := range state.Crons {
+		job := &state.Crons[i]
+		jobChanged := false
+		active := false
+		for j := range job.Runs {
+			run := &job.Runs[j]
+			if !run.Running {
+				continue
+			}
+			if !runLockStale(job.ID) {
+				active = true
+				continue
+			}
+			run.Running = false
+			run.OK = false
+			if run.Error == "" {
+				run.Error = "run interrupted"
+			}
+			if run.FinishedAt == 0 {
+				run.FinishedAt = now
+			}
+			if run.StartedAt > 0 && run.FinishedAt > run.StartedAt {
+				run.DurationMs = run.FinishedAt - run.StartedAt
+			}
+			jobChanged = true
+			if rec, err := ReadRun(job.ID, run.ID); err == nil {
+				rec.Running = false
+				rec.OK = false
+				if rec.Error == "" {
+					rec.Error = run.Error
+				}
+				rec.FinishedAt = run.FinishedAt
+				rec.DurationMs = run.DurationMs
+				_ = writeJSONAtomic(RunPath(job.ID, run.ID), rec)
+			}
+			_ = os.RemoveAll(runLockDir(job.ID))
+		}
+		if jobChanged {
+			if job.LastRunStatus == "running" {
+				job.LastRunStatus = "failed"
+				if job.LastError == "" {
+					job.LastError = "run interrupted"
+				}
+			}
+			job.UpdatedAt = now
+			changed = true
+		}
+		if job.ScheduleKind == ScheduleKindOnce && job.Enabled && job.RunAt > 0 && now > job.RunAt+onceMissedGraceMs && !active {
+			job.Enabled = false
+			job.UpdatedAt = now
+			changed = true
+		}
+	}
+	return changed
 }
 
 func SaveLastSelection(providerID, modelID string) error {
@@ -461,7 +643,8 @@ func SaveRunProgress(record RunRecord) error {
 
 // FinishRun updates the run file and the job summary (including one-time cleanup).
 func FinishRun(record RunRecord, binary string) error {
-	return withStoreLock(func() error {
+	disarm := false
+	err := withStoreLock(func() error {
 		state, err := loadState()
 		if err != nil {
 			return err
@@ -518,7 +701,7 @@ func FinishRun(record RunRecord, binary string) error {
 			}
 			if record.OK && job.ScheduleKind == ScheduleKindOnce {
 				job.Enabled = false
-				_ = Scheduler{Binary: binary}.Unregister(job.ID)
+				disarm = true
 			}
 			job.UpdatedAt = nowMs()
 			if err := saveCrons(state.Crons); err != nil {
@@ -527,6 +710,18 @@ func FinishRun(record RunRecord, binary string) error {
 		}
 		return writeJSONAtomic(RunPath(record.JobID, record.ID), record)
 	})
+	if err != nil || !disarm {
+		return err
+	}
+	scheduler := Scheduler{Binary: binary}
+	if record.Trigger == RunTriggerSchedule {
+		// A one-time task is disarmed by the scheduled runner itself. Do not
+		// bootout/boot the current service from inside it (see Disarm).
+		_ = scheduler.Disarm(record.JobID)
+	} else {
+		_ = scheduler.Unregister(record.JobID)
+	}
+	return nil
 }
 
 func summaryOf(rec RunRecord) RunSummary {

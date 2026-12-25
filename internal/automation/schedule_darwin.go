@@ -66,6 +66,16 @@ func (s Scheduler) Unregister(id string) error {
 	return nil
 }
 
+// Disarm removes the persistent schedule definition without booting out the
+// currently running job. The scheduled runner must not call bootout on its own
+// LaunchAgent: launchd would terminate the process before it can persist the
+// finished run, leaving the task stuck as "running". A subsequent host Sync or
+// Unregister cleans up the loaded service.
+func (s Scheduler) Disarm(id string) error {
+	_ = os.Remove(s.plistPath(id))
+	return nil
+}
+
 func (s Scheduler) matchingPlists() []string {
 	entries, err := os.ReadDir(launchAgentsDir())
 	if err != nil {

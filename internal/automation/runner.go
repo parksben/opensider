@@ -36,19 +36,20 @@ func runTimeout() time.Duration {
 }
 
 func tryRunLock(jobID string) (func(), bool) {
-	lockPath := filepath.Join(LocksDir(), "run-"+safeID(jobID)+".lock")
+	lockPath := runLockDir(jobID)
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return nil, false
 	}
 	if err := os.Mkdir(lockPath, 0o700); err != nil {
-		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > 6*time.Hour {
-			_ = os.RemoveAll(lockPath)
-			if err := os.Mkdir(lockPath, 0o700); err == nil {
-				return func() { _ = os.RemoveAll(lockPath) }, true
-			}
+		if !runLockStale(jobID) {
+			return nil, false
 		}
-		return nil, false
+		_ = os.RemoveAll(lockPath)
+		if err := os.Mkdir(lockPath, 0o700); err != nil {
+			return nil, false
+		}
 	}
+	writeRunLockOwner(lockPath)
 	return func() { _ = os.RemoveAll(lockPath) }, true
 }
 
@@ -495,6 +496,7 @@ func compactMemory(job CronJob, agent *detect.ResolvedAgent, cwd string, finalTe
 
 // RunJob executes one scheduled or manual run, persisting every step and updating the job.
 func RunJob(jobID, trigger, binary string) (RunRecord, error) {
+	RecoverStaleRuns()
 	release, ok := tryRunLock(jobID)
 	if !ok {
 		rec, err := StartRun(jobID, trigger)
@@ -532,9 +534,13 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 		if !job.Enabled {
 			return RunRecord{}, nil
 		}
-		if job.ScheduleKind == ScheduleKindOnce && now.UnixMilli() < job.RunAt-2*60*1000 {
-			// launchd calendar entries repeat yearly; ignore early wakes.
-			return RunRecord{}, nil
+		if job.ScheduleKind == ScheduleKindOnce {
+			nowMs := now.UnixMilli()
+			// launchd calendar entries repeat yearly; ignore early wakes and
+			// missed occurrences instead of firing a year later.
+			if nowMs < job.RunAt-2*60*1000 || nowMs > job.RunAt+onceMissedGraceMs {
+				return RunRecord{}, nil
+			}
 		}
 	}
 	rec, err := StartRun(jobID, trigger)
