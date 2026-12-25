@@ -95,6 +95,32 @@ try {
   ok("the panel starts on the remembered agent", (await pill()).includes("Hermes"), await pill());
 
   await panel.locator('button[title^="Switch agent"]').click();
+  await panel
+    .waitForFunction(() => [...document.querySelectorAll("body > div")].some((el) => el.className.includes("z-[70]")))
+    .catch(() => undefined);
+  const menuBox = await panel.evaluate(() => {
+    const menu = [...document.querySelectorAll("body > div")].find((el) => el.className.includes("z-[70]"));
+    if (!menu) return null;
+    const rect = menu.getBoundingClientRect();
+    return {
+      position: getComputedStyle(menu).position,
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+    };
+  });
+  ok(
+    "the agent menu opens visibly inside the viewport",
+    menuBox?.position === "fixed" &&
+      menuBox.top >= 0 &&
+      menuBox.bottom <= menuBox.vh &&
+      menuBox.left >= 0 &&
+      menuBox.right <= menuBox.vw,
+    JSON.stringify(menuBox),
+  );
   await panel.getByRole("button", { name: "OpenCode", exact: true }).click();
   const cancel = panel.getByRole("button", { name: /^Cancel$|^取消$/ });
   await cancel.waitFor({ state: "visible", timeout: 20_000 }).catch(() => undefined);

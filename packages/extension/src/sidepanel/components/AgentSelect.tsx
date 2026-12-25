@@ -123,7 +123,7 @@ export function AgentSelect({
             <div
               ref={menuRef}
               style={{ top: menuBox.top, left: menuBox.left, minWidth: menuBox.width }}
-              className="fixed z-[70] relative flex max-h-64 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl"
+              className="fixed z-[70] flex max-h-64 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl"
             >
               <div ref={listRef} className="cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto py-1">
               {agents.map((agent) => {
