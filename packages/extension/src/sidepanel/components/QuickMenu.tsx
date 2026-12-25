@@ -21,16 +21,20 @@ const GAP = 6;
 const WIDTH = 248;
 const MAX_HEIGHT = 240;
 
-function placeMenu(anchor: DOMRect, vw: number, vh: number) {
+type MenuPos = { top?: number; bottom?: number; left: number; width: number; maxHeight: number; ready: boolean };
+
+function placeMenu(anchor: DOMRect, vw: number, vh: number): Omit<MenuPos, "ready"> {
   const width = Math.min(WIDTH, Math.max(120, vw - SAFE * 2));
-  const maxHeight = Math.max(96, Math.min(MAX_HEIGHT, vh - SAFE * 2));
   const spaceAbove = Math.max(0, anchor.top - SAFE - GAP);
-  let top = spaceAbove > 96 ? anchor.top - GAP - MAX_HEIGHT : Math.min(anchor.bottom + GAP, vh - SAFE - MAX_HEIGHT);
-  top = Math.max(SAFE, Math.min(top, vh - SAFE - MAX_HEIGHT));
+  const spaceBelow = Math.max(0, vh - SAFE - anchor.bottom - GAP);
+  const above = spaceAbove >= 120 || spaceAbove > spaceBelow;
+  const available = above ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(72, Math.min(MAX_HEIGHT, available));
   let left = anchor.left;
   if (left + width > vw - SAFE) left = vw - SAFE - width;
   if (left < SAFE) left = SAFE;
-  return { top, left, width, maxHeight };
+  if (above) return { bottom: vh - anchor.top + GAP, left, width, maxHeight };
+  return { top: anchor.bottom + GAP, left, width, maxHeight };
 }
 
 export function QuickMenu({
@@ -57,7 +61,7 @@ export function QuickMenu({
   const listRef = useRef<HTMLDivElement>(null);
   const [keyboardIndex, setKeyboardIndex] = useState(0);
   const [pointerIndex, setPointerIndex] = useState<number | null>(null);
-  const [pos, setPos] = useState({ top: 0, left: 0, width: WIDTH, maxHeight: MAX_HEIGHT, ready: false });
+  const [pos, setPos] = useState<MenuPos>({ left: 0, width: WIDTH, maxHeight: MAX_HEIGHT, ready: false });
 
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -209,6 +213,7 @@ export function QuickMenu({
       data-quick-menu=""
       style={{
         top: pos.top,
+        bottom: pos.bottom,
         left: pos.left,
         width: pos.width,
         maxHeight: pos.maxHeight,
@@ -219,9 +224,7 @@ export function QuickMenu({
       <div ref={listRef} className="cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto py-1">
         {matches.length === 0 ? (
           <div className="px-3 py-3 text-center">
-            <p className="m-0 text-[12px] text-[var(--text)]">
-              {commands.some((item) => item.enabled) ? text.noQuickCommands : text.noQuickCommands}
-            </p>
+            <p className="m-0 text-[12px] text-[var(--text)]">{text.noQuickCommands}</p>
             <p className="m-0 mt-1 text-[11px] leading-snug text-[var(--muted)]">{text.noQuickCommandsHint}</p>
           </div>
         ) : (
@@ -234,14 +237,16 @@ export function QuickMenu({
               onMouseDown={(event) => event.preventDefault()}
               onMouseEnter={() => setPointerIndex(index)}
               onClick={() => pick(command)}
+              title={`#${command.name}\n${command.content}`}
+              hoverBg={false}
               className={`flex w-full items-start gap-2 px-2.5 py-1.5 text-left ${
                 index === activeIndex ? "bg-[var(--hover-strong)]" : "hover:bg-[var(--hover)]"
               }`}
             >
               <Zap size={13} className="mt-0.5 shrink-0 text-[var(--brass)]" />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate text-[12px] font-medium text-[var(--text)]">#{command.name}</span>
-                <span className="line-clamp-2 text-[11px] leading-snug text-[var(--muted)]">{command.content}</span>
+                <span className="block truncate text-[12px] font-medium text-[var(--text)]">#{command.name}</span>
+                <span className="block truncate text-[11px] leading-snug text-[var(--muted)]">{command.content}</span>
               </span>
             </RippleButton>
           ))

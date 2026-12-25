@@ -410,6 +410,7 @@ export function ChatPane({
     }
     if (atOpen) closeAtMenu();
     if (slashOpen) closeSlashMenu();
+    composerRef.current?.insertHash();
     openQuickMenu();
   };
 
@@ -1159,10 +1160,7 @@ export function ChatPane({
                 query={quickQuery}
                 commands={quickCommands ?? []}
                 ignoreRef={quickButtonRef}
-                getAnchorRect={() =>
-                  (quickButtonRef.current ?? plusButtonRef.current)?.getBoundingClientRect() ??
-                  composerRef.current?.getCaretRect()
-                }
+                getAnchorRect={() => composerRef.current?.getCaretRect()}
                 onSelect={(command) =>
                   composerRef.current?.insertQuick({ kind: "quick", name: command.name, content: command.content })
                 }
@@ -1940,8 +1938,8 @@ function ModelConfigRow({
             }`}
           >
             <span
-              className={`absolute top-0.5 h-3 w-3 rounded-full bg-[var(--panel)] transition-transform ${
-                on ? "translate-x-3.5" : "translate-x-0.5"
+              className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-[var(--panel)] transition-transform ${
+                on ? "translate-x-3" : "translate-x-0"
               }`}
             />
           </span>

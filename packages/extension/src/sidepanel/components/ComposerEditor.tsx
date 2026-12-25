@@ -46,6 +46,8 @@ export type ComposerHandle = {
   insertSkill: (mention: SkillMention) => void;
   /** Insert a quick-command chip at the caret, consuming any `#query` before it. */
   insertQuick: (mention: QuickMention) => void;
+  /** Insert a `#` trigger at the caret; focus stays in the composer so the quick menu follows it. */
+  insertHash: () => void;
   /** 在当前光标处插入 `/` 触发符；光标已在合法 `/` 查询中时聚焦并复用，不重复插入。 */
   insertSlash: () => void;
   moveCaretToEnd: () => void;
@@ -786,6 +788,30 @@ export const ComposerEditor = forwardRef<
       range.insertNode(slash);
       const next = document.createRange();
       next.setStart(slash, 1);
+      next.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(next);
+      lastRangeRef.current = next.cloneRange();
+      emit();
+    },
+    insertHash: () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const range = liveRangeInEditor(editor) ?? restoreRange();
+      if (!range) return;
+      editor.focus();
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      if (readQuickQueryFromEditor() !== null) {
+        saveRange();
+        return;
+      }
+      range.deleteContents();
+      const hash = document.createTextNode("#");
+      range.insertNode(hash);
+      const next = document.createRange();
+      next.setStart(hash, 1);
       next.collapse(true);
       selection?.removeAllRanges();
       selection?.addRange(next);
