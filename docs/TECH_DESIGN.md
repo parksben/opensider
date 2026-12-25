@@ -50,7 +50,11 @@ macOS 发布二进制经 cgo 由系统 clang 链接，未设置部署目标时�
 
 **快捷指令**：`#` 查询逻辑同 `/`（行首/空白后触发、空白关闭），`QuickMenu` 复用 SlashMenu 交互；选择后插入 `QuickMention` 芯片（序列化保存名称与内容快照）。发送时把消息整理为「快捷指令正文块 + 用户输入整段入参块」并附简短格式提示；Host 在每次 prompt 前注入精简的自动能力说明（两插件通用），浏览器同时写入 workspace `AGENTS.md`。工具栏 `/` 后加 `Hash` 按钮；窄宽度 `+` 弹出层加第五项；空列表显示空态。
 
-**UI 与标签复用**：`MainTab` 增加 `crons`/`quicks`，NavRail 按会话 → 定时任务 → 快捷指令 → Agent → 设置排列。浏览器后台管理唯一详情标签页（`tabs.get` + URL 前缀查找，`tabs.update` 替换 URL 并聚焦窗口）；VS Code 用 singleton `WebviewPanel` 做同样的事。详情页是独立扩展页（浏览器 `src/detail/index.html`；VS Code `dist/detail`），表单与运行记录均使用统一主题组件；运行记录展示为任务执行视图（步骤/工具调用/结果），不使用聊天气泡。
+**UI 与模态框**：`MainTab` 增加 `crons`/`quicks`，NavRail 按会话 → 定时任务 → 快捷指令 → Agent → 设置排列。列表、表单与执行记录全部在侧边栏内完成，无独立详情页/标签页/WebviewPanel：App 持有 `automationDialog` 状态并渲染 `AutomationModal`（基于 `ModalShell`），通过 `automation.*` 请求-响应（App 的 pending map 按 requestId 结算 `automation.state` / `automation.run`）与 Host 通信。模态框内按 view 切换：新建/编辑表单、任务执行记录列表、单次执行下钻（顶部 leading 返回列表）；删除用 `ConfirmDialog` 做高危二次确认。执行记录默认只展示最终结果，过程事件包在默认关闭的 `<details>` 中。快捷指令的创建/编辑复用同一个模态框表单。
+
+**调度收尾与卡死恢复**：一次性任务由 OS 调度器执行成功后，`FinishRun` 先持久化禁用状态、摘要与 run 文件，再由 `Scheduler.Disarm` 移除持久化调度定义而不 `bootout/stop` 当前自身进程（避免 runner 被自己杀掉、状态永远停在 running）；CLI 在 `RunScheduled` 返回、锁释放后再清理已加载的 OS 项。目录锁与 per-job run 锁写入 owner pid；`List`/`RecoverStaleRuns` 会发现锁主已退出（或旧锁超过宽限时间）的 running 记录并标记为 interrupted/failed，超过 10 分钟仍启用的一次性任务自动禁用，避免 launchd 年度日历项一年后误触发；历史 run 文件同步修正。
+
+**快捷指令菜单与控件样式**：`QuickMenu` 以输入框光标 `getCaretRect()` 为锚点，用 `bottom`/`top` 直接贴住锚点（不再用固定 `MAX_HEIGHT` 空出大段距离）；工具栏与窄 `+` 菜单的快捷指令入口调用 `ComposerEditor.insertHash()` 插入 `#` 后打开菜单。菜单标题与内容均单行截断。表单 `<select>` 用 `appearance-none` + Lucide `ChevronDown` 保证箭头内边距；`AutomationSwitch` 显式 `left` 与行程避免滑块溢出；`RippleButton` 在调用方已提供 `hover:bg-*` 时不再叠加中性灰 hover，避免实心/描边按钮 hover 变灰像禁用。
 
 **Agent CLI**：`opensider automation cron|quick ...`（VS Code 为稳定 host 的同命令）供 Agent 通过 shell 做 CRUD、启停、立即运行、sync/cleanup；默认 Agent/模型取 `last-selection.json`（Host 在连接/切模型时写入）。浏览器能力说明来自生成的 `workspace/AGENTS.md`，VS Code 不修改用户项目文件，而是在 ACP prompt 前注入同样的精简说明。
 
