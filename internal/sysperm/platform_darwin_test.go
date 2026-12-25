@@ -2,7 +2,10 @@
 
 package sysperm
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestBuildUISpecMergesStatusButtonsAndRequestsAutomation(t *testing.T) {
 	statuses := map[Capability]Status{
@@ -56,5 +59,53 @@ func TestStaleTCCServices(t *testing.T) {
 	all := allPermissionServices()
 	if len(all) != 4 {
 		t.Fatalf("allPermissionServices = %v, want 4 services", all)
+	}
+}
+
+func TestParseSystemVersion(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want uint32
+		ok   bool
+	}{
+		{"15.6.1", 15<<16 | 6<<8 | 1, true},
+		{"26.0", 26 << 16, true},
+		{"", 0, false},
+		{"15.x", 0, false},
+	}
+	for _, item := range cases {
+		got, ok := parseSystemVersion(item.raw)
+		if ok != item.ok || got != item.want {
+			t.Fatalf("parseSystemVersion(%q) = %#x, %v; want %#x, %v", item.raw, got, ok, item.want, item.ok)
+		}
+	}
+}
+
+func TestVersionCompatible(t *testing.T) {
+	sys15 := uint32(15<<16 | 6<<8 | 1)
+	min26 := uint32(26 << 16)
+	min13 := uint32(13 << 16)
+	if versionCompatible(min26, sys15) {
+		t.Fatalf("macOS 26 helper must not be compatible with 15.6.1")
+	}
+	if !versionCompatible(min26, min26) {
+		t.Fatalf("same min OS must be compatible")
+	}
+	if !versionCompatible(min13, sys15) {
+		t.Fatalf("macOS 13 helper must be compatible with 15.6.1")
+	}
+	if !versionCompatible(0, sys15) || !versionCompatible(min26, 0) {
+		t.Fatalf("unknown versions must default to compatible")
+	}
+}
+
+func TestHelperMinOSReadsCurrentExecutable(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	minOS, ok := helperMinOS(exe)
+	if !ok || minOS == 0 {
+		t.Fatalf("helperMinOS(%s) = %#x, %v; want a Mach-O minimum OS", exe, minOS, ok)
 	}
 }

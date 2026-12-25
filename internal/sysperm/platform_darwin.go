@@ -4,14 +4,17 @@ package sysperm
 
 import (
 	"context"
+	"debug/macho"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -340,6 +343,77 @@ func helperVersionPath(app string) string {
 	return filepath.Join(app, "Contents", "Resources", "helper-version")
 }
 
+// helperMinOS returns the minimum macOS version encoded in a thin Mach-O binary.
+func helperMinOS(path string) (uint32, bool) {
+	file, err := macho.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer file.Close()
+	for _, load := range file.Loads {
+		raw := load.Raw()
+		if len(raw) < 16 {
+			continue
+		}
+		switch file.ByteOrder.Uint32(raw[0:4]) {
+		case 0x32: // LC_BUILD_VERSION
+			if file.ByteOrder.Uint32(raw[8:12]) != 1 { // PLATFORM_MACOS
+				continue
+			}
+			return file.ByteOrder.Uint32(raw[12:16]), true
+		case 0x24: // LC_VERSION_MIN_MACOSX
+			return file.ByteOrder.Uint32(raw[8:12]), true
+		}
+	}
+	return 0, false
+}
+
+func parseSystemVersion(raw string) (uint32, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), ".")
+	if len(parts) == 0 || parts[0] == "" {
+		return 0, false
+	}
+	var nums [3]uint64
+	for index := 0; index < len(parts) && index < len(nums); index++ {
+		value, err := strconv.ParseUint(parts[index], 10, 16)
+		if err != nil {
+			return 0, false
+		}
+		nums[index] = value
+	}
+	return uint32(nums[0]<<16 | nums[1]<<8 | nums[2]), true
+}
+
+func currentSystemVersion() (uint32, bool) {
+	raw, err := syscall.Sysctl("kern.osproductversion")
+	if err != nil {
+		return 0, false
+	}
+	return parseSystemVersion(raw)
+}
+
+func versionCompatible(minOS, system uint32) bool {
+	if minOS == 0 || system == 0 {
+		return true
+	}
+	return minOS <= system
+}
+
+// helperCompatibleWithSystem reports whether an existing Helper bundle can be
+// launched by LaunchServices on this macOS version. Helpers linked for a newer
+// minimum OS fail `open -n` with kLSIncompatibleSystemVersionErr (-10825).
+func helperCompatibleWithSystem(path string) bool {
+	minOS, ok := helperMinOS(path)
+	if !ok {
+		return true
+	}
+	system, ok := currentSystemVersion()
+	if !ok {
+		return true
+	}
+	return versionCompatible(minOS, system)
+}
+
 var helperEnsureMu sync.Mutex
 
 func ensureHelperApp() (string, error) {
@@ -350,8 +424,11 @@ func ensureHelperApp() (string, error) {
 	if marker, err := os.ReadFile(helperVersionPath(app)); err == nil &&
 		strings.TrimSpace(string(marker)) == helperProtocolVersion {
 		if st, err := os.Stat(helperBinaryPath(app)); err == nil && !st.IsDir() {
-			clearQuarantine(app)
-			return app, nil
+			if helperCompatibleWithSystem(helperBinaryPath(app)) {
+				clearQuarantine(app)
+				return app, nil
+			}
+			log.Log("permission helper minimum macOS version is newer than current system; rebuilding")
 		}
 	}
 
