@@ -1247,6 +1247,10 @@ const MessageThread = memo(function MessageThread({
   // 挂着「等待」的引导消息不算已发送：舞台与直播态要按最后一条真正发出去的消息判断。
   const settledLast = lastSettled(messages);
   const awaitingStage = shouldShowAwaitingStage(isRunning, settledLast);
+  // 对话进行中不给当前轮用户消息提供「恢复检查点」，避免运行中误触中断当前轮。
+  const currentTurnUserId = isRunning
+    ? [...messages].reverse().find((message) => message.role === "user" && !message.pending)?.id
+    : undefined;
   return (
     <>
       {messages.map((message, index) => {
@@ -1259,7 +1263,11 @@ const MessageThread = memo(function MessageThread({
             className={`group/user-turn flex min-w-0 max-w-full flex-col items-end ${gap}`}
           >
             {!message.pending && editingId !== message.id ? (
-              <div className="mb-2 flex w-full items-center gap-1.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/user-turn:opacity-100">
+              <div
+                className={`mb-2 flex w-full items-center gap-1.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/user-turn:opacity-100 ${
+                  message.id === currentTurnUserId ? "invisible" : ""
+                }`}
+              >
                 <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-transparent to-[var(--line)]" />
                 <RippleButton
                   onClick={() => onRestoreCheckpoint(message)}
