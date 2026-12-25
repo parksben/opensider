@@ -1223,3 +1223,5 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 | ACP 不广告模型列表 | 用该 CLI 的 list 命令（Cursor `agent models`、OpenCode `opencode models`）解析账号模型；有 `configOptions` 时合并并用于 set |
 | `session/set_model` 被拒 | 先 `session/set_config_option`；initialize 声明 `parameterizedModelPicker` |
 | ACP 拒绝 `auto` | Auto 只表示不指定；不调用 set_model / set_config_option |
+
+- 顶部标题栏：居中标题只渲染文案，不再渲染标题左侧的 tab 图标（`MessageSquare` / `Bot` / `Settings`）；`Header` 不再引入 `COMPOSER_ICON_PX`。

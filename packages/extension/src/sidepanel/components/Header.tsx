@@ -1,9 +1,8 @@
 import type { AgentProgress, HostStatusState } from "@shared";
-import { Bot, MessageSquare, RotateCw, Settings, Unplug } from "lucide-react";
+import { RotateCw, Unplug } from "lucide-react";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { isPlaceholderTitle, type MainTab } from "../persist";
-import { COMPOSER_ICON_PX } from "../layout";
 import { IconButton } from "./IconButton";
 import { RippleButton } from "./RippleButton";
 
@@ -57,7 +56,6 @@ export function Header({
       : tab === "agent"
         ? label("navAgent")
         : label("drawerTabSettings");
-  const TitleIcon = tab === "sessions" ? MessageSquare : tab === "agent" ? Bot : Settings;
   // Agent 切换钮在输入框里；顶栏保留最小的连接状态提示与重试。
   const showStatus = status !== "ready";
 
@@ -117,18 +115,11 @@ export function Header({
       >
         {hasDrawerToggle ? <div className="flex items-center justify-start">{drawerButton}</div> : null}
         <div className="relative flex min-w-0 items-center justify-center px-5">
-          <div className="relative flex min-w-0 max-w-full items-center justify-center">
-            <TitleIcon
-              size={COMPOSER_ICON_PX}
-              aria-hidden
-              className="absolute right-full mr-1.5 shrink-0 text-[var(--muted)] opacity-80"
-            />
-            <div
-              title={title}
-              className="min-w-0 truncate whitespace-nowrap text-center text-[14px] font-medium tracking-tight text-[var(--text)]"
-            >
-              {title}
-            </div>
+          <div
+            title={title}
+            className="min-w-0 max-w-full truncate whitespace-nowrap text-center text-[14px] font-medium tracking-tight text-[var(--text)]"
+          >
+            {title}
           </div>
         </div>
         <div className="flex min-w-0 shrink-0 items-center justify-end gap-1.5">
