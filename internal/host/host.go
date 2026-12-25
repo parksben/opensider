@@ -156,6 +156,7 @@ func (h *Host) main() {
 	go h.scanAndIdle()
 	go h.checkRelease(false, false, false)
 	go h.pollRelease()
+	go h.initAutomation()
 	if err := watch.WatchCommands(func(command protocol.BrowserCommand) {
 		h.handleWorkspaceCommand(command)
 	}); err != nil {
@@ -291,6 +292,7 @@ func (h *Host) sendModels() {
 		models = []protocol.AgentModel{}
 	}
 	h.send(map[string]any{"type": "models", "models": models, "currentId": current})
+	h.persistAutomationSelection()
 }
 
 func (h *Host) setHostState(state, errText string) {
@@ -1373,6 +1375,33 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		// 标题总结走一次性隐藏 ACP 会话，同样自己回报，不进聊天上下文。
 		h.handleTitleGenerate(msg)
 		return nil
+	case "automation.list":
+		h.handleAutomationList(msg)
+		return nil
+	case "automation.cron.save":
+		h.handleAutomationCronSave(msg)
+		return nil
+	case "automation.cron.delete":
+		h.handleAutomationCronDelete(msg)
+		return nil
+	case "automation.cron.setEnabled":
+		h.handleAutomationCronSetEnabled(msg)
+		return nil
+	case "automation.cron.run":
+		h.handleAutomationCronRun(msg)
+		return nil
+	case "automation.run.get":
+		h.handleAutomationRunGet(msg)
+		return nil
+	case "automation.quick.save":
+		h.handleAutomationQuickSave(msg)
+		return nil
+	case "automation.quick.delete":
+		h.handleAutomationQuickDelete(msg)
+		return nil
+	case "automation.quick.setEnabled":
+		h.handleAutomationQuickSetEnabled(msg)
+		return nil
 	case "selection.cancel":
 		h.cancelSelection(str(msg["requestId"]))
 		return nil
@@ -1630,7 +1659,7 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	if skillPrefix != "" {
 		skillPrefix += "\n\n"
 	}
-	stop, err := runtime.client.Prompt(skillPrefix + prefix + str(msg["text"]))
+	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + prefix + str(msg["text"]))
 	interrupted, done := h.endPrompt(runtime)
 	if done != nil {
 		close(done)

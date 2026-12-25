@@ -586,6 +586,15 @@ export type ExtToHost =
    * 旧 Host 会回 `host.unsupported`，扩展静默按失败处理。
    */
   | { type: "title.generate"; requestId: string; prompt: string }
+  | { type: "automation.list"; requestId?: string }
+  | { type: "automation.cron.save"; requestId?: string; job: AutomationCronJobInput }
+  | { type: "automation.cron.delete"; requestId?: string; id: string }
+  | { type: "automation.cron.setEnabled"; requestId?: string; id: string; enabled: boolean }
+  | { type: "automation.cron.run"; requestId?: string; id: string }
+  | { type: "automation.run.get"; requestId: string; jobId: string; runId: string }
+  | { type: "automation.quick.save"; requestId?: string; item: AutomationQuickInput }
+  | { type: "automation.quick.delete"; requestId?: string; id: string }
+  | { type: "automation.quick.setEnabled"; requestId?: string; id: string; enabled: boolean }
   | { type: "permissions.status"; requestId: string; locale?: string }
   | {
       type: "permissions.open";
@@ -631,6 +640,106 @@ export type SystemPermissionsReport = {
   note?: string;
   opened?: boolean;
   error?: string;
+};
+
+export type AutomationScheduleKind = "cron" | "once";
+
+export type AutomationRunSummary = {
+  id: string;
+  at: number;
+  startedAt?: number;
+  finishedAt?: number;
+  trigger?: string;
+  running?: boolean;
+  ok?: boolean;
+  skipped?: boolean;
+  error?: string;
+  durationMs?: number;
+  finalText?: string;
+};
+
+export type AutomationCronJob = {
+  id: string;
+  name: string;
+  prompt: string;
+  scheduleKind: AutomationScheduleKind;
+  cron?: string;
+  runAt?: number;
+  enabled: boolean;
+  providerId: string;
+  modelId?: string;
+  workspace?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  runCount?: number;
+  lastRunAt?: number;
+  lastRunStatus?: string;
+  lastError?: string;
+  nextRunAt?: number;
+  runs?: AutomationRunSummary[];
+};
+
+export type AutomationCronJobInput = {
+  id?: string;
+  name: string;
+  prompt: string;
+  scheduleKind: AutomationScheduleKind;
+  cron?: string;
+  runAt?: number;
+  enabled: boolean;
+  providerId: string;
+  modelId?: string;
+  workspace?: string;
+};
+
+export type AutomationQuickCommand = {
+  id: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+};
+
+export type AutomationQuickInput = {
+  id?: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+};
+
+export type AutomationState = {
+  crons: AutomationCronJob[];
+  quicks: AutomationQuickCommand[];
+};
+
+export type AutomationRunEvent = {
+  kind: "text" | "tool" | "status" | "error" | string;
+  at?: number;
+  text?: string;
+  title?: string;
+  status?: string;
+  toolCallId?: string;
+  toolName?: string;
+  detail?: string;
+};
+
+export type AutomationRunRecord = {
+  id: string;
+  jobId: string;
+  jobName?: string;
+  prompt?: string;
+  trigger?: string;
+  at: number;
+  startedAt?: number;
+  finishedAt?: number;
+  running?: boolean;
+  ok?: boolean;
+  skipped?: boolean;
+  error?: string;
+  durationMs?: number;
+  finalText?: string;
+  events: AutomationRunEvent[];
 };
 
 export type HostStatusState = "starting" | "idle" | "connecting" | "ready" | "error" | "missing";
@@ -734,6 +843,27 @@ export type HostToExt =
   /** SW → 侧栏：用户点了「引用」，把这段网页文字插进输入框（不走 Host）。 */
   | { type: "selection.quote"; text: string; title?: string; url?: string; tabId?: number }
   | { type: "skills"; items: SkillItem[] }
+  | {
+      type: "automation.state";
+      requestId?: string;
+      crons: AutomationCronJob[];
+      quicks: AutomationQuickCommand[];
+      agents?: AgentInfo[];
+      models?: AgentModel[];
+      currentProviderId?: string;
+      defaults?: { providerId?: string; modelId?: string };
+      workspace?: string;
+      error?: string;
+      savedId?: string;
+    }
+  | {
+      type: "automation.run";
+      requestId: string;
+      jobId: string;
+      runId: string;
+      run?: AutomationRunRecord;
+      error?: string;
+    }
   | { type: "title.generated"; requestId: string; title?: string; error?: string }
   | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }
   | { type: "fs.revealed"; path: string; missing?: boolean; error?: string }
