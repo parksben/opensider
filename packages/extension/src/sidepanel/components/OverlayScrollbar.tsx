@@ -238,7 +238,7 @@ export function OverlayScrollArea({
   const localRef = useRef<HTMLDivElement>(null);
   const ref = scrollerRef ?? localRef;
   return (
-    <div className={`relative flex min-h-0 flex-col ${wrapperClassName}`}>
+    <div className={`relative flex min-h-0 min-w-0 flex-col ${wrapperClassName}`}>
       <div
         ref={ref}
         className={`cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto ${scrollerClassName}`}
