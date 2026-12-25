@@ -21,6 +21,7 @@ jobs:
       - name: Build darwin binaries
         env:
           CGO_ENABLED: "1"
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
         run: |
           set -euo pipefail
           ldflags="-X github.com/parksben/opensider/internal/version.Version=${GITHUB_REF_NAME}"

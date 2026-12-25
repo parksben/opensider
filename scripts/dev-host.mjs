@@ -36,7 +36,12 @@ console.log(`Building ${bin} (version ${tag || "dev"})`);
 execFileSync("go", ["build", ...(ldflags ? ["-ldflags", ldflags] : []), "-o", bin, "./cmd/opensider"], {
   cwd: root,
   stdio: "inherit",
-  env: { ...process.env, ...(process.platform === "darwin" ? { CGO_ENABLED: "1" } : {}) },
+  env: {
+    ...process.env,
+    ...(process.platform === "darwin"
+      ? { CGO_ENABLED: "1", MACOSX_DEPLOYMENT_TARGET: "13.0" }
+      : {}),
+  },
 });
 
 // 扩展目录由二进制决定（`opensider extension-dir`：用户在安装时选的，没选过就是
