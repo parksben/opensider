@@ -109,3 +109,27 @@ func TestHelperMinOSReadsCurrentExecutable(t *testing.T) {
 		t.Fatalf("helperMinOS(%s) = %#x, %v; want a Mach-O minimum OS", exe, minOS, ok)
 	}
 }
+
+func TestHelperUILockIsExclusive(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	release, ok := tryLockHelperUI()
+	if !ok {
+		t.Fatal("first helper UI lock failed")
+	}
+	if release2, ok2 := tryLockHelperUI(); ok2 {
+		release2()
+		t.Fatal("second helper UI lock should be blocked while held")
+	}
+	if !helperUIActive() {
+		t.Fatal("helperUIActive should report true while lock is held")
+	}
+	release()
+	if helperUIActive() {
+		t.Fatal("helperUIActive should report false after lock release")
+	}
+	release2, ok := tryLockHelperUI()
+	if !ok {
+		t.Fatal("helper UI lock failed after release")
+	}
+	release2()
+}

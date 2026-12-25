@@ -211,7 +211,7 @@ static void opensider_perm_show_ui(const char *jsonC, const char *bundlePathC) {
         styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable)
         backing:NSBackingStoreBuffered defer:NO];
     window.title = spec[@"title"] ?: @"OpenSider permissions";
-    window.level = NSFloatingWindowLevel;
+    window.level = NSNormalWindowLevel;
     window.releasedWhenClosed = NO;
     NSView *root = [window contentView];
     CGFloat top = height - 26;
@@ -285,6 +285,7 @@ const (
 	helperProtocolVersion = "2"
 	helperExecutableName  = "opensider-permission-helper"
 	helperAppName         = "OpenSider Permission Helper.app"
+	helperUILockName      = "permission-helper-ui.lock"
 )
 
 type helperStatusRow struct {
@@ -341,6 +342,40 @@ func helperBinaryPath(app string) string {
 
 func helperVersionPath(app string) string {
 	return filepath.Join(app, "Contents", "Resources", "helper-version")
+}
+
+func helperUILockPath() string {
+	return filepath.Join(filepath.Dir(helperAppPath()), helperUILockName)
+}
+
+// tryLockHelperUI takes a non-blocking exclusive flock that keeps a single
+// permission guide window alive across helper instances and host processes.
+func tryLockHelperUI() (func(), bool) {
+	path := helperUILockPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return func() {}, true
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return func() {}, true
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = file.Close()
+		return nil, false
+	}
+	return func() {
+		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		_ = file.Close()
+	}, true
+}
+
+func helperUIActive() bool {
+	release, ok := tryLockHelperUI()
+	if !ok {
+		return true
+	}
+	release()
+	return false
 }
 
 // helperMinOS returns the minimum macOS version encoded in a thin Mach-O binary.
@@ -495,6 +530,10 @@ func ensureHelperApp() (string, error) {
 	// responsible app; without clearing it LaunchServices translocates the bundle into
 	// AppTranslocation and Gatekeeper stalls the helper before dyld reaches Go main.
 	clearQuarantine(app)
+	// LaunchServices cannot resolve a freshly replaced bundle for tccutil until it has
+	// been launched once. Warm it with a status query so the reset below actually clears
+	// stale old-cdhash records instead of silently hitting "No such bundle identifier".
+	warmHelperRegistration(app)
 	// Replacing the ad-hoc signed helper changes its cdhash-based TCC identity. Clear
 	// any old records for this bundle so System Settings cannot keep showing a stale
 	// enabled row that no longer matches the current helper.
@@ -505,6 +544,29 @@ func ensureHelperApp() (string, error) {
 	}
 	log.Log("permission helper prepared: " + app)
 	return app, nil
+}
+
+// warmHelperRegistration launches a freshly built Helper once so LaunchServices
+// registers its bundle ID before tccutil reset resolves it.
+func warmHelperRegistration(app string) {
+	tmp, err := os.CreateTemp("", "opensider-perm-register-*.json")
+	if err != nil {
+		return
+	}
+	statusPath := tmp.Name()
+	_ = tmp.Close()
+	_ = os.Remove(statusPath)
+	defer os.Remove(statusPath)
+	if out, err := exec.Command("open", "-n", app, "--args", "--permission-helper", "--status-file", statusPath).CombinedOutput(); err != nil {
+		log.Log("permission helper registration launch failed: " + err.Error() + " " + strings.TrimSpace(string(out)))
+		return
+	}
+	for attempt := 0; attempt < 60; attempt += 1 {
+		if info, err := os.Stat(statusPath); err == nil && info.Size() > 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func clearQuarantine(app string) {
@@ -605,7 +667,7 @@ func statusCodeToStatus(code int) Status {
 }
 
 const (
-	helperTCCResetVersion = "1"
+	helperTCCResetVersion = "2"
 	helperTCCResetFile    = "helper-tcc-reset"
 )
 
@@ -660,10 +722,10 @@ func resetHelperTCC(services []string) error {
 		out, err := exec.Command("tccutil", "reset", service, helperBundleID).CombinedOutput()
 		if err != nil {
 			text := strings.TrimSpace(string(out))
-			// No registered bundle means there is no stale record to clear.
-			if strings.Contains(text, "No such bundle identifier") {
-				continue
-			}
+			// A missing LaunchServices registration does not mean there is no stale
+			// record: tccutil cannot resolve the bundle ID until it has been launched
+			// once. Report it so the caller retries instead of silently keeping an
+			// old-cdhash TCC entry (Accessibility especially) forever.
 			log.Log("permission helper tcc reset " + service + " failed: " + err.Error() + " " + text)
 			if firstErr == nil {
 				firstErr = fmt.Errorf("reset %s: %w: %s", service, err, text)
@@ -939,6 +1001,11 @@ func platformOpen(capabilities []Capability, locale string) (Report, error) {
 	for _, row := range report.Rows {
 		statuses[row.Capability] = row.Status
 	}
+	if helperUIActive() {
+		log.Log("permission helper UI already open; skipping duplicate window")
+		report.Opened = true
+		return report, nil
+	}
 	spec := buildUISpec(statuses, capabilities, locale, app, true)
 	raw, err := json.Marshal(spec)
 	if err != nil {
@@ -985,6 +1052,15 @@ func helperUIFromArgs(args []string) error {
 			}
 		}
 	}
+	release, ok := tryLockHelperUI()
+	if !ok {
+		if specPath != "" {
+			_ = os.Remove(specPath)
+		}
+		log.Log("permission helper UI already open; ignoring duplicate launch")
+		return nil
+	}
+	defer release()
 	var spec helperUISpec
 	if specPath != "" {
 		raw, err := os.ReadFile(specPath)
