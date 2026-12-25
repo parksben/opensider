@@ -273,6 +273,23 @@ export function SessionDrawer({
     if (rootRef.current && !rootRef.current.matches(":hover")) onHoverLeave?.();
   }, [interactionHold, variant, onHoverLeave]);
 
+  const pointerInsideRef = useRef(true);
+  useEffect(() => {
+    if (variant !== "overlay" || !open) return;
+    pointerInsideRef.current = true;
+    const onMove = (event: globalThis.PointerEvent) => {
+      const root = rootRef.current;
+      if (!root) return;
+      const inside = event.target instanceof Node && root.contains(event.target);
+      if (inside === pointerInsideRef.current) return;
+      pointerInsideRef.current = inside;
+      if (inside) onHoverEnter?.();
+      else if (!interactionHold) onHoverLeave?.();
+    };
+    window.addEventListener("pointermove", onMove);
+    return () => window.removeEventListener("pointermove", onMove);
+  }, [interactionHold, onHoverEnter, onHoverLeave, open, variant]);
+
   return (
     <aside
       ref={rootRef}
@@ -289,10 +306,14 @@ export function SessionDrawer({
       }}
       className={`flex h-full min-h-0 flex-col border-r border-[var(--line)] bg-[var(--panel)] ${
         variant === "overlay"
-          ? `absolute inset-y-0 left-0 z-30 max-w-[calc(100%-16px)] shadow-2xl transition-[transform,opacity] duration-200 ease-out ${
+          ? `absolute inset-y-0 left-0 z-30 max-w-[calc(100%-16px)] shadow-2xl [transition:translate_300ms_cubic-bezier(0.34,1.56,0.64,1),opacity_300ms_ease-out] ${
               open ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none -translate-x-full opacity-0"
             }`
-          : `relative shrink-0 ${dragging ? "" : "transition-[width] duration-150 ease-out"}`
+          : `relative shrink-0 translate-x-0 ${
+              dragging
+                ? "[transition:translate_300ms_cubic-bezier(0.34,1.56,0.64,1)]"
+                : "[transition:translate_300ms_cubic-bezier(0.34,1.56,0.64,1),width_150ms_ease-out]"
+            }`
       }`}
     >
       <div

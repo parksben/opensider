@@ -117,6 +117,8 @@ const HOST_FILE_TIMEOUT_MS = 20_000;
 const CHECK_FEEDBACK_MS = 1500;
 /** 手点检查后等 Host 回话的上限；超了就当没检查成（离线 / 桥接没起来）。 */
 const CHECK_WATCHDOG_MS = 8000;
+/** 光标离开自动收起抽屉后的收起延迟：留一点缓冲，快速移回可继续展示。 */
+const DRAWER_CLOSE_DELAY_MS = 300;
 /**
  * 状态持久化的合并窗口。一次流式回复里 `sessions` 会被改几十次，每次都序列化整份状态
  * （含所有会话正文）并写出去会持续占满主线程；等这一小段时间只写最后一次，内容不变、
@@ -336,6 +338,7 @@ export function App() {
   const permissionsHostReadyRef = useRef(false);
   const permissionsWatchdogRef = useRef(0);
   const drawerCloseTimerRef = useRef(0);
+  const drawerPinnedRef = useRef(false);
   const titleJobsRef = useRef(new Map<string, TitleJob>());
   const titleRequestsRef = useRef(new Map<string, TitleRequest>());
   const titleTimersRef = useRef(new Map<string, number>());
@@ -371,6 +374,7 @@ export function App() {
   agentsRef.current = agents;
   agentModeByProviderRef.current = agentModeByProvider;
   agentOptionByModelRef.current = agentOptionByModel;
+  drawerPinnedRef.current = drawerPinned;
   selectedProviderRef.current = selectedProviderId;
   onboardingRef.current = onboardingCompleted;
 
@@ -889,7 +893,7 @@ export function App() {
     drawerCloseTimerRef.current = window.setTimeout(() => {
       drawerCloseTimerRef.current = 0;
       setDrawerOverlayOpen(false);
-    }, 140);
+    }, DRAWER_CLOSE_DELAY_MS);
   }, []);
 
   const closeSessionDrawer = useCallback(() => {
@@ -2319,7 +2323,6 @@ export function App() {
     if (!hydrated || status !== "ready") return;
     for (const session of sessions) {
       const decision = titleRequestDecision(session, session.messages, {
-        running: runningIdsRef.current.has(session.id),
         job: titleJobsRef.current.get(session.id),
         formatText: formatTitleText,
       });
@@ -2343,7 +2346,7 @@ export function App() {
       );
       sendRef.current({ type: "title.generate", requestId, prompt: buildTitlePrompt(seed) });
     }
-  }, [hydrated, status, sessions, runningIds, titleRevision]);
+  }, [hydrated, status, sessions, titleRevision]);
 
   // 切会话（含删除后自动切换、新建、Fork、镜像灌回）：模型选择跟着这条会话走——粒度是
   // 「会话 × Agent」，切回 A 会话时回到 A 当时选的模型，不再沿用最后一次选中的那个。
@@ -3031,6 +3034,7 @@ export function App() {
   const switchSession = (id: string) => {
     if (id === selectedIdRef.current) return;
     setSelectedId(id);
+    if (!drawerPinnedRef.current) closeSessionDrawer();
     const session = sessionsRef.current.find((item) => item.id === id);
     if (!session) return;
     if (runningIdsRef.current.has(id)) return;
@@ -3376,9 +3380,10 @@ export function App() {
           onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          {activeTab === "sessions" && drawerPinned ? (
+          {activeTab === "sessions" ? (
             <SessionDrawer
-              variant="sidebar"
+              variant={drawerPinned ? "sidebar" : "overlay"}
+              open={drawerPinned || drawerOverlayOpen}
               locale={locale}
               width={drawerWidth}
               sessions={sessions}
@@ -3391,6 +3396,9 @@ export function App() {
               onPin={pinSession}
               onRestore={restoreArchivedSession}
               onNewSession={newSession}
+              onClose={drawerPinned ? undefined : closeSessionDrawer}
+              onHoverEnter={drawerPinned ? undefined : openSessionDrawer}
+              onHoverLeave={drawerPinned ? undefined : closeSessionDrawerSoon}
             />
           ) : null}
           <div
@@ -3651,46 +3659,17 @@ export function App() {
               onOpenPermissions={openSystemPermissions}
             />
           ) : null}
-          {activeTab === "sessions" && !drawerPinned ? (
-            <>
-              {!drawerOverlayOpen ? (
-                <button
-                  type="button"
-                  aria-label={t(locale, "expandSessions")}
-                  title={t(locale, "expandSessions")}
-                  onPointerEnter={openSessionDrawer}
-                  onFocus={openSessionDrawer}
-                  onClick={openSessionDrawer}
-                  className="group absolute inset-y-0 left-0 z-20 flex w-5 items-center justify-start focus:outline-none"
-                >
-                  <span
-                    aria-hidden
-                    className="flex h-16 w-4 items-center justify-center rounded-r-md border border-l-0 border-[var(--line)] bg-[var(--panel)] text-[var(--muted)] shadow-sm transition-colors group-hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] group-hover:text-[var(--brass)] group-focus-visible:border-[var(--brass)] group-focus-visible:text-[var(--brass)]"
-                  >
-                    <ChevronRight size={12} />
-                  </span>
-                </button>
-              ) : null}
-              <SessionDrawer
-                variant="overlay"
-                open={drawerOverlayOpen}
-                locale={locale}
-                width={drawerWidth}
-                sessions={sessions}
-                selectedId={selected.id}
-                runningIds={runningIds}
-                onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
-                onSelect={switchSession}
-                onRename={renameSession}
-                onDelete={deleteSession}
-                onPin={pinSession}
-                onRestore={restoreArchivedSession}
-                onNewSession={newSession}
-                onClose={closeSessionDrawer}
-                onHoverEnter={openSessionDrawer}
-                onHoverLeave={closeSessionDrawerSoon}
-              />
-            </>
+          {activeTab === "sessions" && !drawerPinned && !drawerOverlayOpen ? (
+            <button
+              type="button"
+              aria-label={t(locale, "expandSessions")}
+              title={t(locale, "expandSessions")}
+              onPointerEnter={openSessionDrawer}
+              onFocus={openSessionDrawer}
+              className="group absolute left-0 top-1/2 z-20 flex h-16 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-[var(--line)] bg-[var(--panel)] text-[var(--muted)] shadow-sm transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:text-[var(--brass)] focus:outline-none focus-visible:border-[var(--brass)] focus-visible:text-[var(--brass)]"
+            >
+              <ChevronRight size={12} />
+            </button>
           ) : null}
         </div>
       </div>

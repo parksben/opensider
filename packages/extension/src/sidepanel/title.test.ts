@@ -20,8 +20,12 @@ function assistant(id: string, text: string): ChatMessage {
 }
 
 describe("titleSeed", () => {
-  it("waits for an assistant reply and ignores pending user messages", () => {
-    assert.equal(titleSeed([user("u1", "fix the build")]), undefined);
+  it("seeds from the first user message without waiting for a reply and ignores pending messages", () => {
+    const firstTurn = titleSeed([user("u1", "fix the build")]);
+    assert.ok(firstTurn);
+    assert.equal(firstTurn.userText, "fix the build");
+    assert.equal(firstTurn.assistantText, "");
+
     assert.equal(
       titleSeed([
         user("u-pending", "not sent yet", { pending: true }),
@@ -36,6 +40,7 @@ describe("titleSeed", () => {
       assistant("a1", "I fixed the release script."),
     ]);
     assert.ok(seed);
+    assert.equal(seed.contentKey, firstTurn.contentKey);
     assert.equal(seed.userText, "fix the build");
     assert.equal(seed.assistantText, "I fixed the release script.");
   });
@@ -69,6 +74,16 @@ describe("titleSeed", () => {
     assert.ok(later);
     assert.equal(later.contentKey, first.contentKey);
     assert.notEqual(later.attemptKey, first.attemptKey);
+
+    const streaming = titleSeed([
+      user("u1", "open Dashboard"),
+      assistant("a1", "Here is the result."),
+    ]);
+    assert.ok(streaming);
+    assert.equal(streaming.attemptKey, first.attemptKey);
+    const edited = titleSeed([user("u1", "open Settings")]);
+    assert.ok(edited);
+    assert.notEqual(edited.contentKey, first.contentKey);
   });
 });
 
@@ -130,14 +145,15 @@ describe("titleRequestDecision", () => {
     assert.equal(retry.request, true);
   });
 
-  it("stays idle while running, manual, archived, titled, or before a reply", () => {
-    assert.equal(titleRequestDecision({ title: "My title" }, messages, { running: false }).request, false);
-    assert.equal(titleRequestDecision({ title: "", titleManual: true }, messages, { running: false }).request, false);
-    assert.equal(titleRequestDecision({ title: "", archivedAt: "2026-01-01" }, messages, { running: false }).request, false);
-    assert.equal(titleRequestDecision({ title: "" }, messages, { running: true }).request, false);
-    assert.equal(titleRequestDecision({ title: "" }, [user("u1", "fix login")], { running: false }).request, false);
+  it("stays idle when manual, archived, titled, or without a user message", () => {
+    assert.equal(titleRequestDecision({ title: "My title" }, messages, {}).request, false);
+    assert.equal(titleRequestDecision({ title: "", titleManual: true }, messages, {}).request, false);
+    assert.equal(titleRequestDecision({ title: "", archivedAt: "2026-01-01" }, messages, {}).request, false);
+    assert.equal(titleRequestDecision({ title: "" }, [], {}).request, false);
+    // 首条用户消息发出后即可开始总结，不再等 assistant 回复或首轮结束。
+    assert.equal(titleRequestDecision({ title: "" }, [user("u1", "fix login")], {}).request, true);
     assert.equal(
-      titleRequestDecision({ title: "New Chat" }, messages, { running: false }).request,
+      titleRequestDecision({ title: "New Chat" }, messages, {}).request,
       true,
     );
     assert.equal(isPlaceholderTitle("新会话"), true);

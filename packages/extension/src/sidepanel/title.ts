@@ -32,12 +32,12 @@ export function titleRequestDecision(
   session: { title: string; titleManual?: boolean; archivedAt?: string },
   messages: ChatMessage[],
   options: {
-    running: boolean;
     job?: TitleJob;
     formatText?: (text: string) => string;
   },
 ): { request: boolean; seed?: TitleSeed } {
-  if (options.running || session.archivedAt || session.titleManual || !isPlaceholderTitle(session.title)) {
+  // 排任务前先确认用户没有改过标题；归档、手改或已有非占位标题都不再总结。
+  if (session.archivedAt || session.titleManual || !isPlaceholderTitle(session.title)) {
     return { request: false };
   }
   const seed = titleSeed(messages, options.formatText);
@@ -101,12 +101,19 @@ export function titleSeed(
 ): TitleSeed | undefined {
   let firstUser: ChatMessage | undefined;
   let firstAssistant: ChatMessage | undefined;
+  let lastUser: ChatMessage | undefined;
+  let userCount = 0;
   for (const message of messages) {
-    if (!firstUser && message.role === "user" && !message.pending) firstUser = message;
-    else if (!firstAssistant && message.role === "assistant") firstAssistant = message;
-    if (firstUser && firstAssistant) break;
+    if (message.role === "user") {
+      if (message.pending) continue;
+      if (!firstUser) firstUser = message;
+      lastUser = message;
+      userCount += 1;
+      continue;
+    }
+    if (message.role === "assistant" && !firstAssistant) firstAssistant = message;
   }
-  if (!firstUser || !firstAssistant) return undefined;
+  if (!firstUser) return undefined;
 
   const rawUser = formatText(contentText(firstUser.content)).trim();
   const attachmentNames = (firstUser.attachments ?? [])
@@ -117,10 +124,14 @@ export function titleSeed(
   if (!userSource) return undefined;
 
   const userText = clipText(userSource, PROMPT_USER_CHARS);
-  const assistantText = clipText(formatText(contentText(firstAssistant.content)).trim(), PROMPT_ASSISTANT_CHARS);
-  const contentKey = `${firstUser.id}:${firstAssistant.id}:${hashText(userText)}:${hashText(assistantText)}`;
-  const lastMessage = messages[messages.length - 1];
-  const attemptKey = `${contentKey}:${messages.length}:${lastMessage?.id ?? ""}`;
+  const assistantText = firstAssistant
+    ? clipText(formatText(contentText(firstAssistant.content)).trim(), PROMPT_ASSISTANT_CHARS)
+    : "";
+  // contentKey 只由首条用户消息决定：首轮进行中就能发总结，assistant 回复稍后到达
+  // 不会让在飞的结果被误判过期；attemptKey 按用户消息计数/末尾用户消息变化，流式更新
+  // 不会触发重试，后续用户消息（下一轮）才会换 key 重试失败任务。
+  const contentKey = `${firstUser.id}:${hashText(userText)}`;
+  const attemptKey = `${contentKey}:${userCount}:${lastUser?.id ?? ""}`;
   return { contentKey, attemptKey, userText, assistantText };
 }
 
