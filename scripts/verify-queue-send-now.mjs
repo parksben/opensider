@@ -176,7 +176,10 @@ try {
   // 6. The agent's own view: three prompts, an interrupt between the first and second,
   // and the third prompt dispatched only after the second turn.
   const events = trace(tracePath);
-  const prompts = events.filter((event) => event.event === "prompt");
+  // 新会话首轮会并行发起一个标题总结请求（独立 ACP 进程），只统计真实的聊天 prompt。
+  const prompts = events.filter(
+    (event) => event.event === "prompt" && !String(event.text ?? "").startsWith("Write a concise title for this chat"),
+  );
   ok("the agent received exactly three prompts", prompts.length === 3, `saw ${prompts.length}`);
   ok(
     "the second prompt carried the queued message",
