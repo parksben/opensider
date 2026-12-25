@@ -1,7 +1,6 @@
 package automation
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -19,10 +18,8 @@ import (
 )
 
 const (
-	runTimeoutDefault   = 15 * time.Minute
-	historyBudgetChars  = 80000
-	eventDetailMaxBytes = 12 * 1024
-	runFileMaxBytes     = 2 * 1024 * 1024
+	runTimeoutDefault  = 15 * time.Minute
+	historyBudgetChars = 80000
 )
 
 func runTimeout() time.Duration {
@@ -54,45 +51,14 @@ func tryRunLock(jobID string) (func(), bool) {
 }
 
 type runRecorder struct {
-	mu         sync.Mutex
-	rec        RunRecord
-	client     *acp.Client
-	lastFlush  time.Time
-	lastClient time.Time
-	tailText   strings.Builder
-	bytes      int
-	truncated  bool
+	mu        sync.Mutex
+	rec       RunRecord
+	tailText  strings.Builder
+	seenTools map[string]bool
 }
 
-func newRunRecorder(rec RunRecord, client *acp.Client) *runRecorder {
-	return &runRecorder{rec: rec, client: client, lastFlush: time.Now()}
-}
-
-func (r *runRecorder) flush(force bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !force && time.Since(r.lastFlush) < 700*time.Millisecond {
-		return
-	}
-	r.lastFlush = time.Now()
-	_ = SaveRunProgress(r.rec)
-}
-
-func (r *runRecorder) addEvent(event RunEvent) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.truncated {
-		return
-	}
-	if event.At == 0 {
-		event.At = time.Now().UnixMilli()
-	}
-	r.rec.Events = append(r.rec.Events, event)
-	r.bytes += len(event.Text) + len(event.Detail) + len(event.Title) + 128
-	if r.bytes > runFileMaxBytes {
-		r.truncated = true
-		r.rec.Events = append(r.rec.Events, RunEvent{Kind: "status", At: time.Now().UnixMilli(), Text: "execution log truncated (size limit reached)"})
-	}
+func newRunRecorder(rec RunRecord) *runRecorder {
+	return &runRecorder{rec: rec, seenTools: map[string]bool{}}
 }
 
 func (r *runRecorder) appendText(text string) {
@@ -102,73 +68,36 @@ func (r *runRecorder) appendText(text string) {
 	r.mu.Lock()
 	r.tailText.WriteString(text)
 	r.mu.Unlock()
-	r.addEvent(RunEvent{Kind: "text", Text: text})
-	r.flush(false)
 }
 
+// A tool call starts a new assistant phase: only text emitted after the last
+// tool call belongs to the final result. Later tool_call_update messages for
+// the same tool must not wipe text that has already arrived.
 func (r *runRecorder) addToolUpdate(update map[string]any) {
 	toolID := strValue(update["toolCallId"])
-	title := strValue(update["title"])
-	status := strValue(update["status"])
-	kind := strValue(update["kind"])
-	raw, _ := json.Marshal(update)
-	detail := string(raw)
-	if len(detail) > eventDetailMaxBytes {
-		detail = detail[:eventDetailMaxBytes] + "…"
-	}
 	r.mu.Lock()
-	for i := len(r.rec.Events) - 1; i >= 0; i-- {
-		ev := &r.rec.Events[i]
-		if ev.Kind == "tool" && toolID != "" && ev.ToolCallID == toolID {
-			if title != "" {
-				ev.Title = title
-			}
-			if status != "" {
-				ev.Status = status
-			}
-			if detail != "" {
-				ev.Detail = detail
-			}
-			r.mu.Unlock()
-			r.flush(false)
-			return
-		}
+	defer r.mu.Unlock()
+	if toolID != "" && r.seenTools[toolID] {
+		return
 	}
 	r.tailText.Reset()
-	r.mu.Unlock()
-	r.addEvent(RunEvent{
-		Kind:       "tool",
-		Title:      title,
-		Status:     status,
-		ToolCallID: toolID,
-		ToolName:   kind,
-		Detail:     detail,
-	})
-	r.flush(false)
+	if toolID != "" {
+		r.seenTools[toolID] = true
+	}
 }
 
 func (r *runRecorder) snapshot() RunRecord {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec := r.rec
-	rec.Events = append([]RunEvent{}, r.rec.Events...)
+	rec.Events = []RunEvent{}
 	return rec
 }
 
 func (r *runRecorder) finalText() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	text := strings.TrimSpace(r.tailText.String())
-	if text != "" {
-		return text
-	}
-	var b strings.Builder
-	for _, ev := range r.rec.Events {
-		if ev.Kind == "text" {
-			b.WriteString(ev.Text)
-		}
-	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(r.tailText.String())
 }
 
 func strValue(value any) string {
@@ -563,7 +492,7 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	}
 	var recorderRef *runRecorder
 	client := makeACPClient(agent, cwd, &recorderRef)
-	recorder := newRunRecorder(rec, client)
+	recorder := newRunRecorder(rec)
 	recorderRef = recorder
 	if err := client.Start(); err != nil {
 		rec.Running = false
@@ -588,7 +517,7 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	if job.SessionID != "" && job.SessionAgent == job.ProviderID {
 		opened, err := client.UseSession(job.SessionID)
 		if err != nil {
-			recorder.addEvent(RunEvent{Kind: "status", Text: "session load failed: " + err.Error()})
+			log.Log("automation session load failed: " + err.Error())
 		}
 		sessionID = opened.SessionID
 		if sessionID == "" {
@@ -615,7 +544,7 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	}
 	if job.ModelID != "" {
 		if _, err := client.SetModel(job.ModelID, "model"); err != nil {
-			recorder.addEvent(RunEvent{Kind: "status", Text: "model " + job.ModelID + " not applied: " + err.Error()})
+			log.Log("automation model not applied: " + err.Error())
 		}
 	}
 	handoff := ""
@@ -623,7 +552,6 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 		handoff = buildHandoff(*job)
 	}
 	prompt := buildRunPrompt(*job, handoff)
-	recorder.addEvent(RunEvent{Kind: "status", Text: fmt.Sprintf("开始执行（Agent: %s）", agent.Profile.Name)})
 
 	timedOut := false
 	var timerMu sync.Mutex
@@ -631,7 +559,6 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 		timerMu.Lock()
 		timedOut = true
 		timerMu.Unlock()
-		recorder.addEvent(RunEvent{Kind: "error", Text: "execution timed out"})
 		client.Cancel()
 		time.AfterFunc(3*time.Second, func() { client.Stop() })
 	})
@@ -658,9 +585,6 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	}
 	snapshot.SessionID = sessionID
 	snapshot.SessionProvider = job.ProviderID
-	if strings.TrimSpace(snapshot.FinalText) != "" {
-		recorder.addEvent(RunEvent{Kind: "status", Text: "执行完成"})
-	}
 	historyChars := job.HistoryChars + int64(len(prompt)+len(snapshot.FinalText))
 	if historyChars > historyBudgetChars {
 		job.Runs = append([]RunSummary{summaryOf(snapshot)}, job.Runs...)

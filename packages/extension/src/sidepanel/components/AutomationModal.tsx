@@ -5,7 +5,6 @@ import type {
   AutomationCronJobInput,
   AutomationQuickCommand,
   AutomationQuickInput,
-  AutomationRunEvent,
   AutomationRunRecord,
   AutomationState,
   HostToExt,
@@ -25,7 +24,6 @@ import {
   Save,
   Trash2,
   TriangleAlert,
-  Wrench,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -188,57 +186,6 @@ function MissingModal({ locale, kind, onClose }: { locale: Locale; kind: "cron" 
   );
 }
 
-function ProcessEvents({ locale, events }: { locale: Locale; events: AutomationRunEvent[] }) {
-  const text = automationText(locale);
-  return (
-    <div className="flex flex-col gap-1.5">
-      {events.map((event, index) => {
-        if (event.kind === "text") {
-          return (
-            <div
-              key={index}
-              className="whitespace-pre-wrap break-words rounded-md border border-[var(--line)] bg-[var(--panel)] px-2 py-1.5 text-[11.5px] leading-relaxed text-[var(--text)]"
-            >
-              {event.text}
-            </div>
-          );
-        }
-        if (event.kind === "tool") {
-          return (
-            <div key={index} className="flex flex-col gap-1 rounded-md border border-[var(--line)] bg-[var(--panel)] px-2 py-1.5">
-              <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
-                <Wrench size={11} className="shrink-0 text-[var(--brass)]" />
-                <span className="min-w-0 truncate font-medium">{event.title || event.toolName || text.toolCall}</span>
-                {event.status ? <span className="ml-auto shrink-0 text-[10px] text-[var(--muted)]">{event.status}</span> : null}
-              </div>
-              {event.detail ? (
-                <details className="text-[10.5px] text-[var(--muted)]">
-                  <summary className="cursor-pointer">{text.toolCall}</summary>
-                  <pre className="m-0 mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--code)] p-1.5 font-mono text-[10px]">
-                    {event.detail}
-                  </pre>
-                </details>
-              ) : null}
-            </div>
-          );
-        }
-        if (event.kind === "error") {
-          return (
-            <p key={index} className="m-0 rounded-md border border-[color-mix(in_oklab,var(--bad)_35%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2 py-1.5 text-[11.5px] text-[var(--bad)]">
-              {event.text}
-            </p>
-          );
-        }
-        return (
-          <p key={index} className="m-0 px-1 text-[10.5px] text-[var(--muted)]">
-            {event.text}
-          </p>
-        );
-      })}
-    </div>
-  );
-}
-
 function RunDrilldown({
   locale,
   job,
@@ -300,7 +247,6 @@ function RunDrilldown({
   const statusRun = record ?? summary;
   const meta = runStatusMeta(statusRun ?? {}, text);
   const StatusIcon = meta.icon;
-  const events = record?.events ?? [];
   const startedAt = record?.startedAt || summary?.startedAt || record?.at || summary?.at;
   const durationMs = record?.durationMs || summary?.durationMs;
 
@@ -344,19 +290,6 @@ function RunDrilldown({
       ) : null}
       {!active && record && !record.error && !record.finalText ? (
         <p className="m-0 text-[11.5px] text-[var(--muted)]">{text.noResult}</p>
-      ) : null}
-      {events.length > 0 ? (
-        <details className="group rounded-lg border border-[var(--line)] bg-[var(--panel-2)]">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-2 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)]">
-            <span>
-              {text.runProcess} ({events.length})
-            </span>
-            <ChevronDown size={13} className="shrink-0 transition-transform group-open:rotate-180" />
-          </summary>
-          <div className="border-t border-[var(--line)] px-2 py-2">
-            <ProcessEvents locale={locale} events={events} />
-          </div>
-        </details>
       ) : null}
     </OverlayScrollArea>
   );
