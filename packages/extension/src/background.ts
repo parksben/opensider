@@ -82,8 +82,6 @@ import {
 
 let nativePort: chrome.runtime.Port | null = null;
 const sidebars = new Set<chrome.runtime.Port>();
-/** Detail pages for scheduled tasks / quick commands; they share automation.* broadcasts. */
-const detailPages = new Set<chrome.runtime.Port>();
 /** Artifact preview tabs ask for one file each; replies are routed back by request id. */
 const previewRequests = new Map<string, chrome.runtime.Port>();
 let lastStatus: HostToExt = { type: "status", state: "starting" };
@@ -96,8 +94,6 @@ let lastUiState: HostToExt | undefined;
 let lastRelease: HostToExt | undefined;
 let lastTurnsRunning: HostToExt | undefined;
 let lastAutomationState: HostToExt | undefined;
-let detailTabId: number | undefined;
-const DETAIL_PAGE_PATH = "src/detail/index.html";
 /** 面板重开时要补发的接手卡 / 待填表单（否则卡片一刷新就没了，Agent 却还在等）。 */
 let lastTakeover: HostToExt | undefined;
 let lastFormRequest: HostToExt | undefined;
@@ -354,15 +350,6 @@ function broadcast(msg: HostToExt): void {
       postSidebar(port, msg);
     } catch {
       sidebars.delete(port);
-    }
-  }
-  if (msg.type === "automation.state" || msg.type === "automation.run") {
-    for (const port of detailPages) {
-      try {
-        port.postMessage(msg);
-      } catch {
-        detailPages.delete(port);
-      }
     }
   }
 }
@@ -2830,65 +2817,7 @@ function handleControlMessage(msg: ExtToHost): boolean {
   return false;
 }
 
-async function openAutomationDetail(kind: string, id?: string, mode?: string): Promise<void> {
-  const params = new URLSearchParams();
-  if (kind === "quick") params.set("kind", "quick");
-  else params.set("kind", "cron");
-  if (mode === "new") params.set("mode", "new");
-  else if (id) params.set("id", id);
-  const url = chrome.runtime.getURL(`${DETAIL_PAGE_PATH}?${params.toString()}`);
-
-  let tab: chrome.tabs.Tab | undefined;
-  if (detailTabId != null) {
-    try {
-      tab = await chrome.tabs.get(detailTabId);
-    } catch {
-      detailTabId = undefined;
-    }
-  }
-  if (!tab) {
-    // After a service-worker restart the remembered id is gone: find the open detail tab by URL.
-    // Use prefix matching because the old params sit on that tab's query string.
-    const base = chrome.runtime.getURL(DETAIL_PAGE_PATH);
-    const tabs = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
-    tab = tabs.find((candidate) => typeof candidate.url === "string" && candidate.url.startsWith(base));
-    if (tab?.id != null) detailTabId = tab.id;
-  }
-  if (tab?.id != null) {
-    try {
-      const updated = await chrome.tabs.update(tab.id, { url, active: true });
-      detailTabId = tab.id;
-      const windowId = updated?.windowId ?? tab.windowId;
-      if (windowId != null) await chrome.windows.update(windowId, { focused: true });
-    } catch {
-      detailTabId = undefined;
-    }
-    return;
-  }
-  const created = await chrome.tabs.create({ url, active: true });
-  if (created.id != null) detailTabId = created.id;
-}
-
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name === "detail") {
-    detailPages.add(port);
-    connectNative();
-    if (lastAutomationState) {
-      try {
-        port.postMessage(lastAutomationState);
-      } catch {
-        detailPages.delete(port);
-      }
-    }
-    port.onMessage.addListener((msg: ExtToHost) => {
-      if (!msg || typeof msg.type !== "string" || !msg.type.startsWith("automation.")) return;
-      sendNative(msg);
-    });
-    port.onDisconnect.addListener(() => {
-      detailPages.delete(port);
-    });
-    return;
-  }
   if (port.name === "preview") {
     connectNative();
     port.onMessage.addListener((msg: ExtToHost) => {
@@ -2949,15 +2878,6 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === "automation.openDetail") {
-    void openAutomationDetail(
-      typeof msg.kind === "string" ? msg.kind : "cron",
-      typeof msg.id === "string" ? msg.id : undefined,
-      typeof msg.mode === "string" ? msg.mode : undefined,
-    );
-    sendResponse({ ok: true });
-    return true;
-  }
   if (msg?.type === "page.picked") {
     const tabId = pickTabId;
     pickTabId = undefined;

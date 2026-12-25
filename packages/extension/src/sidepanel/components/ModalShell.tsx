@@ -16,11 +16,14 @@ export function ModalShell({
   locale,
   title,
   onClose,
+  leading,
   children,
 }: {
   locale: Locale;
   title: string;
   onClose: () => void;
+  /** Optional control before the title (for example a drill-down back button). */
+  leading?: ReactNode;
   children: ReactNode;
 }) {
   useEffect(() => {
@@ -47,7 +50,10 @@ export function ModalShell({
         className="flex max-h-full w-full max-w-[22rem] flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-xl"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2.5">
-          <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{title}</span>
+          <div className="flex min-w-0 items-center gap-1">
+            {leading}
+            <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{title}</span>
+          </div>
           <IconButton
             label={t(locale, "previewClose")}
             onClick={onClose}

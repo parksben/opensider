@@ -3,44 +3,9 @@ import { CalendarClock, Clock, Plus, Repeat, Zap } from "lucide-react";
 import { useRef } from "react";
 import { automationText, describeCron, formatAutomationTime } from "../automation-copy";
 import type { Locale } from "../i18n";
-import { openAutomationDetail } from "../open-link";
+import { AutomationSwitch } from "./AutomationSwitch";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
-
-function ToggleSwitch({
-  enabled,
-  label,
-  onChange,
-}: {
-  enabled: boolean;
-  label: string;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={enabled}
-      aria-label={label}
-      title={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onChange(!enabled);
-      }}
-      className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
-        enabled
-          ? "border-[color-mix(in_oklab,var(--brass)_55%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_35%,var(--panel))]"
-          : "border-[var(--line)] bg-[var(--panel-2)]"
-      }`}
-    >
-      <span
-        className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-[var(--text)] transition-transform ${
-          enabled ? "translate-x-[1.1rem]" : "translate-x-0.5"
-        }`}
-      />
-    </button>
-  );
-}
 
 function ListToolbar({
   title,
@@ -60,8 +25,9 @@ function ListToolbar({
         <span className="rounded-full bg-[var(--hover)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]">{count}</span>
       </div>
       <RippleButton
+        hoverBg={false}
         onClick={onNew}
-        className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--panel)] px-2.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--hover)]"
+        className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--panel)] px-2.5 text-[11.5px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
       >
         <Plus size={12} />
         {newLabel}
@@ -88,28 +54,30 @@ function hostStatusHint(locale: Locale, hostReady: boolean) {
   );
 }
 
+const cardClass =
+  "flex cursor-pointer flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:border-[color-mix(in_oklab,var(--brass)_35%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_5%,var(--panel))] focus:outline-none focus-visible:border-[var(--brass)]";
+
 export function CronListPage({
   locale,
   crons,
   hostReady,
   onToggle,
+  onNew,
+  onOpen,
 }: {
   locale: Locale;
   crons: AutomationCronJob[];
   hostReady: boolean;
   onToggle: (id: string, enabled: boolean) => void;
+  onNew: () => void;
+  onOpen: (id: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const text = automationText(locale);
   return (
     <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
       <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
-        <ListToolbar
-          title={text.cronsTitle}
-          count={crons.length}
-          newLabel={text.newTask}
-          onNew={() => openAutomationDetail("cron", undefined, "new")}
-        />
+        <ListToolbar title={text.cronsTitle} count={crons.length} newLabel={text.newTask} onNew={onNew} />
         {hostStatusHint(locale, hostReady)}
         {!hostReady && crons.length === 0 ? null : crons.length === 0 ? (
           <EmptyState title={text.emptyCrons} hint={text.emptyCronsHint} />
@@ -123,21 +91,21 @@ export function CronListPage({
                 key={job.id}
                 role="button"
                 tabIndex={0}
-                onClick={() => openAutomationDetail("cron", job.id)}
+                onClick={() => onOpen(job.id)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    openAutomationDetail("cron", job.id);
+                    onOpen(job.id);
                   }
                 }}
-                className="flex cursor-pointer flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:bg-[var(--hover)] focus:outline-none focus-visible:border-[var(--brass)]"
+                className={cardClass}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <Icon size={15} className="shrink-0 text-[var(--brass)]" />
                     <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{job.name}</span>
                   </div>
-                  <ToggleSwitch
+                  <AutomationSwitch
                     enabled={job.enabled}
                     label={job.enabled ? text.enabled : text.disabled}
                     onChange={(next) => onToggle(job.id, next)}
@@ -188,23 +156,22 @@ export function QuickListPage({
   quicks,
   hostReady,
   onToggle,
+  onNew,
+  onOpen,
 }: {
   locale: Locale;
   quicks: AutomationQuickCommand[];
   hostReady: boolean;
   onToggle: (id: string, enabled: boolean) => void;
+  onNew: () => void;
+  onOpen: (id: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const text = automationText(locale);
   return (
     <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
       <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
-        <ListToolbar
-          title={text.quicksTitle}
-          count={quicks.length}
-          newLabel={text.newTask}
-          onNew={() => openAutomationDetail("quick", undefined, "new")}
-        />
+        <ListToolbar title={text.quicksTitle} count={quicks.length} newLabel={text.newTask} onNew={onNew} />
         {hostStatusHint(locale, hostReady)}
         {!hostReady && quicks.length === 0 ? null : quicks.length === 0 ? (
           <EmptyState title={text.emptyQuicks} hint={text.emptyQuicksHint} />
@@ -214,21 +181,21 @@ export function QuickListPage({
               key={item.id}
               role="button"
               tabIndex={0}
-              onClick={() => openAutomationDetail("quick", item.id)}
+              onClick={() => onOpen(item.id)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  openAutomationDetail("quick", item.id);
+                  onOpen(item.id);
                 }
               }}
-              className="flex cursor-pointer flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:bg-[var(--hover)] focus:outline-none focus-visible:border-[var(--brass)]"
+              className={cardClass}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <Zap size={14} className="shrink-0 text-[var(--brass)]" />
                   <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">#{item.name}</span>
                 </div>
-                <ToggleSwitch
+                <AutomationSwitch
                   enabled={item.enabled}
                   label={item.enabled ? text.enabled : text.disabled}
                   onChange={(next) => onToggle(item.id, next)}

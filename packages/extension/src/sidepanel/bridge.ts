@@ -195,7 +195,7 @@ export function connectSidebar(onMessage: Listener, name = "sidebar"): {
     send: (msg) => {
       // Only the preview page sends immediately after connectSidebar(). Keep the
       // sidebar's existing retry/oversize handling untouched.
-      if (!shared.port && shared.attaching && (portName === "preview" || portName === "detail")) {
+      if (!shared.port && shared.attaching && portName === "preview") {
         shared.pending.push(msg);
         return;
       }

@@ -28,7 +28,15 @@ export function RippleButton({
   hoverBg?: boolean;
 }) {
   const { ripples, spawn, done } = useRipple();
-  const tone = variant === "primary" ? PRIMARY_HOVER : hoverBg ? "hover:bg-[var(--hover)]" : "";
+  const hasCustomHover = /(?:^|\s)hover:bg-\S/.test(className);
+  const tone =
+    variant === "primary"
+      ? hasCustomHover
+        ? ""
+        : PRIMARY_HOVER
+      : hoverBg && !hasCustomHover
+        ? "hover:bg-[var(--hover)]"
+        : "";
   return (
     <button
       type="button"
