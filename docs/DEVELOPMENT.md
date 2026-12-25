@@ -60,8 +60,12 @@ pnpm pack-extension                        # dist-release/extension.zip
 # 3. 六个平台二进制（版本号用 ldflags 注进去，手编不带就是 dev）
 tag=v0.4.0
 ldflags="-X github.com/parksben/opensider/internal/version.Version=$tag"
-CGO_ENABLED=1 go build -ldflags "$ldflags" -o dist-release/opensider-darwin-arm64 ./cmd/opensider
-CGO_ENABLED=1 GOARCH=amd64 CC="clang -arch x86_64" \
+# darwin 经 cgo 由系统 clang 链接；固定部署目标为 13.0（与 Helper Info.plist 的
+# LSMinimumSystemVersion 一致），否则在较新 macOS 上构建会继承构建机 SDK 的 minos，
+# 导致较老 macOS 的 LaunchServices 以 -10825 拒绝启动 Helper。
+CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0 \
+  go build -ldflags "$ldflags" -o dist-release/opensider-darwin-arm64 ./cmd/opensider
+CGO_ENABLED=1 GOARCH=amd64 CC="clang -arch x86_64" MACOSX_DEPLOYMENT_TARGET=13.0 \
   go build -ldflags "$ldflags" -o dist-release/opensider-darwin-amd64 ./cmd/opensider
 for target in linux/amd64 linux/arm64; do
   GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 \
@@ -72,6 +76,11 @@ for arch in amd64 arm64; do
     go build -ldflags "$ldflags" -o "dist-release/opensider-windows-$arch.exe" ./cmd/opensider
 done
 chmod +x dist-release/opensider-darwin-* dist-release/opensider-linux-*
+# 发版前检查 darwin 二进制的最低系统版本（必须 <= 13.0；若见 "built for newer 'macOS' version"
+# 的链接警告，先 `go clean -cache` 再重编）
+for bin in dist-release/opensider-darwin-*; do
+  otool -l "$bin" | grep -A3 LC_BUILD_VERSION
+done
 
 # 4. 校验和（顺序照抄上一次，skill 按名字取）
 cd dist-release && shasum -a 256 opensider-darwin-* opensider-linux-* opensider-windows-* extension.zip > SHA256SUMS
@@ -94,7 +103,7 @@ gh workflow enable release.yml         # 恢复仓库状态
 
 发完自查：`dist-release/opensider-darwin-arm64 version` 应是 `0.4.0`（`internal/version.Display()` 剥掉 `v`）；`node -p "require('./packages/extension/dist/manifest.json').version"` 要和 tag 一致；`gh release view $tag --json assets` 应当正好 8 个（六个二进制 + `extension.zip` + `SHA256SUMS`）；`gh release view $tag --json body` 应当是人写的 2–3 行摘要，不是一串 commit；`https://api.github.com/repos/parksben/opensider/releases/latest` 刷新到新 tag（侧栏的更新提示就看它，缓存 TTL 一小时）。
 
-踩过的坑：资产已经存在时上传会被拒，补传用 `gh release upload $tag <file> --clobber`；正文写废了用 `gh release edit $tag --notes-file dist-release/NOTES.md` 覆盖，不用重建 Release；`dist-release/` 不入库（只提交 manifest 版本号和文档）；darwin 开 cgo 是为了 `internal/pick` 的 AppKit，x86_64 那条靠 `CC="clang -arch x86_64"`，SDK 不支持时宁可少了 amd64 也不能发个不能跑的；本地开发想要同样的版本号，`pnpm install-host` 会自动取最近一个 `v*` tag 注进二进制（没有 tag 就是 `dev`）。
+踩过的坑：资产已经存在时上传会被拒，补传用 `gh release upload $tag <file> --clobber`；正文写废了用 `gh release edit $tag --notes-file dist-release/NOTES.md` 覆盖，不用重建 Release；`dist-release/` 不入库（只提交 manifest 版本号和文档）；darwin 开 cgo 是为了 `internal/pick` 的 AppKit 与 `internal/sysperm` 权限 Helper，x86_64 那条靠 `CC="clang -arch x86_64"`，SDK 不支持时宁可少了 amd64 也不能发个不能跑的；cgo 构建必须显式设置 `MACOSX_DEPLOYMENT_TARGET=13.0`，否则会继承构建机 SDK 的默认 minos（例如 macOS 26 机器会把二进制打成 minos 26.0，较老 macOS 上 LaunchServices 启动 Helper 报 -10825，权限页全部显示不可用）；本地开发想要同样的版本号，`pnpm install-host` 会自动取最近一个 `v*` tag 注进二进制（没有 tag 就是 `dev`）。
 
 Release 资产名必须和 skill 一致，见 TECH_DESIGN「发布与 skill 安装」。
 
