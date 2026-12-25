@@ -28,6 +28,8 @@
 
 `buildForkContext` 改为从最新消息往前装填，总预算 20,000 字符；单条消息正文 + 工具标记裁到 4,000 字符（保留首尾），工具调用只取最后 8 条、每条标题裁到 120 字符。保持 `User:` / `Assistant:` 转录格式和 `pendingForkContext` / `wrapForkContext` 不变，`repairCollapsedMessages` 的解析不受影响。重新生成、改历史、fork、切换 Agent 或 `session/load` 失败回退时都带当前任务的最近状态。
 
+**输入框 Agent 菜单定位冲突（2026-12-26）**：`AgentSelect` 的弹出菜单通过 `createPortal` 挂到 `document.body`，className 同时写了 `fixed` 与 `relative`（统一遮罩滚动条时加 `relative` 引入）。Tailwind v4 产物里 `.relative` 排在 `.fixed` 之后，计算后的 `position` 变成 `relative`，`top` / `left` 于是按 body 文档流偏移，菜单落到视口外（860px 高视口实测 `top≈1471px`），点击 Agent 胶囊看不到任何菜单。移除菜单上的 `relative`，只保留 `fixed` 与 `z-[70]`；`verify-agent-switch.mjs` 增加弹出层计算定位与视口可见性断言，避免回归。
+
 **Helper TCC 清理时机与存量修复（2026-12-26）**：`tccutil reset` 依赖 LaunchServices 解析 bundle ID；新建/替换后的 Helper 在首次被 `open -n` 启动前，`tccutil` 会返回 OSStatus -10814（`No such bundle identifier`）。原逻辑把该错误当作「没有旧记录」静默跳过并写入迁移标记，导致旧 cdhash 的 `kTCCServiceAccessibility` 记录残留，`tccd` 日志持续 `Failed to match existing code requirement`，用户在系统设置里反复开关也无法匹配新 Helper。修复：`ensureHelperApp` 替换 Helper 后先以状态查询模式启动一次完成 LaunchServices 注册，再执行 `tccutil reset`；`resetHelperTCC` 不再把 `No such bundle identifier` 当成功跳过而是返回错误（未成功不写标记，后续可重试）；将 `helperTCCResetVersion` 升为 `2`，让已有安装在下一次状态查询后对当前 `needs_action` 能力做一次清理（`granted` 不动）。
 
 **权限引导窗口层级与单实例**：Helper 引导窗口的 `NSWindow.level` 使用 `NSNormalWindowLevel`（移除 `NSFloatingWindowLevel` 常驻置顶），普通聚焦窗口可以遮挡它。`helperUIFromArgs` 显示窗口前对 `~/.opensider/runtime/permission-helper-ui.lock` 做非阻塞 `flock`，已有引导窗口时重复启动直接退出；`platformOpen` 也先探测同一把锁，已打开则跳过再次 `open -n`。这样自动 `Ensure`、CLI 多次调用或用户重复点击都只保留一个引导窗口，避免多个窗口和系统授权提示叠加。
