@@ -902,6 +902,10 @@ export function App() {
     setDrawerOverlayOpen(false);
   }, []);
 
+  const resizeSessionDrawer = useCallback((nextWidth: number) => {
+    setDrawerWidth(clampSessionDrawerWidth(nextWidth));
+  }, []);
+
   useEffect(() => {
     if (activeTab !== "sessions" || drawerPinned) closeSessionDrawer();
   }, [activeTab, drawerPinned, closeSessionDrawer]);
@@ -3389,7 +3393,7 @@ export function App() {
               sessions={sessions}
               selectedId={selected.id}
               runningIds={runningIds}
-              onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
+              onWidth={resizeSessionDrawer}
               onSelect={switchSession}
               onRename={renameSession}
               onDelete={deleteSession}

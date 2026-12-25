@@ -17,6 +17,15 @@ const GROUP_KEYS = {
   archived: "sessionGroupArchived",
 } as const satisfies Record<SessionGroupId, MessageKey>;
 
+type ResizeDrag = {
+  pointerId: number;
+  startX: number;
+  startWidth: number;
+  latestWidth: number;
+  frame: number;
+  handle: HTMLDivElement | null;
+};
+
 /** Undo the body-level styles the resize drag sets, so they cannot outlive it. */
 function clearResizeBodyStyles(): void {
   document.body.style.removeProperty("cursor");
@@ -100,7 +109,9 @@ export function SessionDrawer({
   const listRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLElement>(null);
   const confirmIgnoreRef = useRef<HTMLElement | null>(null);
-  const dragRef = useRef<{ startX: number; startWidth: number } | undefined>(undefined);
+  const dragRef = useRef<ResizeDrag | undefined>(undefined);
+  const onWidthRef = useRef(onWidth);
+  onWidthRef.current = onWidth;
 
   const deleteAnchor = (id?: string) =>
     (id ? listRef.current?.querySelector<HTMLElement>(`[data-delete-anchor="${CSS.escape(id)}"]`) : null) ?? null;
@@ -206,33 +217,53 @@ export function SessionDrawer({
   }, [highlightId]);
 
   useEffect(() => {
-    const onResize = () => onWidth(clampSessionDrawerWidth(width));
+    const onResize = () => onWidthRef.current(clampSessionDrawerWidth(dragRef.current?.latestWidth ?? width));
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [onWidth, width]);
+  }, [width]);
 
   useEffect(() => clearResizeBodyStyles, []);
 
   useEffect(() => {
+    const applyWidth = (drag: ResizeDrag) => {
+      if (rootRef.current) rootRef.current.style.width = `${drag.latestWidth}px`;
+      drag.handle?.setAttribute("aria-valuenow", String(drag.latestWidth));
+    };
+    const commit = (drag: ResizeDrag) => {
+      if (drag.frame) {
+        window.cancelAnimationFrame(drag.frame);
+        drag.frame = 0;
+      }
+      applyWidth(drag);
+      onWidthRef.current(clampSessionDrawerWidth(drag.latestWidth));
+      setDragging(false);
+      dragRef.current = undefined;
+      clearResizeBodyStyles();
+    };
     const move = (event: globalThis.PointerEvent) => {
       const drag = dragRef.current;
-      if (!drag) return;
-      onWidth(clampSessionDrawerWidth(drag.startWidth + (event.clientX - drag.startX)));
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const nextWidth = clampSessionDrawerWidth(drag.startWidth + (event.clientX - drag.startX));
+      if (nextWidth === drag.latestWidth) return;
+      drag.latestWidth = nextWidth;
+      if (drag.frame) return;
+      drag.frame = window.requestAnimationFrame(() => {
+        drag.frame = 0;
+        if (dragRef.current !== drag) return;
+        applyWidth(drag);
+      });
     };
-    const stop = () => {
-      if (!dragRef.current) return;
-      dragRef.current = undefined;
-      setDragging(false);
-      clearResizeBodyStyles();
+    const stop = (event: globalThis.PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      commit(drag);
     };
     // 拖拽期间 body 上的 `user-select: none` 必须能收回来。指针移出 iframe（拖进编辑器/窗口外）
     // 时本帧收不到 pointerup，样式就永久留在 body 上，之后整个面板都划不了词。pointer capture
-    // 会把后续事件重定向回分隔条，blur 兜住窗口失焦，卸载时由上面那个 effect 清一次。
+    // 会把后续事件重定向回分隔条，blur 兜住窗口失焦，卸载时由下面 cleanup 清一次。
     const onBlur = () => {
-      if (!dragRef.current) return;
-      dragRef.current = undefined;
-      setDragging(false);
-      clearResizeBodyStyles();
+      const drag = dragRef.current;
+      if (drag) commit(drag);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
@@ -243,12 +274,26 @@ export function SessionDrawer({
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
       window.removeEventListener("blur", onBlur);
+      const drag = dragRef.current;
+      if (drag) {
+        if (drag.frame) window.cancelAnimationFrame(drag.frame);
+        dragRef.current = undefined;
+      }
+      clearResizeBodyStyles();
     };
-  }, [onWidth]);
+  }, []);
 
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || dragRef.current) return;
     event.preventDefault();
-    dragRef.current = { startX: event.clientX, startWidth: width };
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: width,
+      latestWidth: width,
+      frame: 0,
+      handle: event.currentTarget,
+    };
     setDragging(true);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
@@ -284,11 +329,13 @@ export function SessionDrawer({
       if (inside === pointerInsideRef.current) return;
       pointerInsideRef.current = inside;
       if (inside) onHoverEnter?.();
-      else if (!interactionHold) onHoverLeave?.();
+      else if (!interactionHold && !dragRef.current) onHoverLeave?.();
     };
     window.addEventListener("pointermove", onMove);
     return () => window.removeEventListener("pointermove", onMove);
   }, [interactionHold, onHoverEnter, onHoverLeave, open, variant]);
+
+  const displayedWidth = dragRef.current?.latestWidth ?? width;
 
   return (
     <aside
@@ -297,12 +344,12 @@ export function SessionDrawer({
       aria-label={label("drawerTabSessions")}
       aria-hidden={variant === "overlay" && !open ? true : undefined}
       inert={variant === "overlay" && !open ? true : undefined}
-      style={{ width }}
+      style={{ width: displayedWidth }}
       onPointerEnter={() => {
         if (variant === "overlay") onHoverEnter?.();
       }}
       onPointerLeave={() => {
-        if (variant === "overlay" && !interactionHold) onHoverLeave?.();
+        if (variant === "overlay" && !interactionHold && !dragRef.current) onHoverLeave?.();
       }}
       className={`flex h-full min-h-0 flex-col border-r border-[var(--line)] bg-[var(--panel)] ${
         variant === "overlay"
@@ -320,7 +367,7 @@ export function SessionDrawer({
         role="separator"
         aria-orientation="vertical"
         aria-label={label("resizeSessionSidebar")}
-        aria-valuenow={width}
+        aria-valuenow={displayedWidth}
         aria-valuemin={SESSION_DRAWER_MIN}
         aria-valuemax={SESSION_DRAWER_MAX}
         tabIndex={0}
