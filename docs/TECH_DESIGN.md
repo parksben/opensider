@@ -40,6 +40,20 @@
 
 macOS 发布二进制经 cgo 由系统 clang 链接，未设置部署目标时会继承构建机 SDK 的默认值：macOS 26.1 SDK 构建机产出 `LC_BUILD_VERSION minos 26.0`，与 Helper Info.plist 声明的 `LSMinimumSystemVersion 13.0` 冲突，LaunchServices 在 macOS 15 上以 `kLSIncompatibleSystemVersionErr`（-10825）拒绝 `open -n` 启动 Helper。所有 darwin 构建（发版命令、`scripts/dev-host.mjs`、备用 workflow）必须设置 `MACOSX_DEPLOYMENT_TARGET=13.0`，发版前用 `otool -l` 校验 `minos <= 13.0`。Helper 可执行文件是 Host 二进制的拷贝，因此存量 v0.9.8 用户磁盘上已有 minos 26.0 的 Helper：`ensureHelperApp` 复用前读取 Helper 的 Mach-O `LC_BUILD_VERSION`/`LC_VERSION_MIN_MACOSX` 与 `kern.osproductversion` 比较，仅在 Helper 最低系统版本高于当前系统时重建（走原有签名与 TCC 清理流程）；兼容的 Helper 继续复用，`helperProtocolVersion` 不变，保证 macOS 26 用户已有 TCC 授权不受影响。
 
+## 定时任务与快捷指令（2026-12-26）
+
+**存储与协议**：`internal/automation` 统一管理 `<home>/automation/{crons.json,quicks.json,runs/<jobId>/<runId>.json,last-selection.json,locks/}`，原子写 + 目录锁串行；浏览器使用 `~/.opensider` 与全局 workspace，VS Code 使用 `~/.opensider-vscode` 并在任务中快照保存时的工作区。新增 `automation.*` 消息（list/save/delete/setEnabled/run/run.get + state 广播），Host 定时对比文件签名并广播跨进程（OS CLI / Agent CLI）修改。
+
+**OS 级调度**：保存/启用时由 `internal/automation` 按平台注册：macOS 写 `~/Library/LaunchAgents/com.opensider.automation.<id>.plist` 并 `launchctl bootstrap/bootout`（cron 展开为 `StartCalendarInterval` 数组）；Windows 写 Task Scheduler XML 并 `schtasks /Create /XML`；Linux 写 systemd user service/timer（`OnCalendar`）并 `systemctl --user`，无 systemd 时用 crontab 托管块。调度器只调用稳定二进制（浏览器 `~/.opensider/runtime/opensider`；VS Code 激活时复制到 `~/.opensider-vscode/runtime/bin/opensider-vscode-host`），参数 `automation run <jobId>`，不依赖浏览器/VS Code 进程。复杂/不可映射表达式保存时拒绝；一次性任务完成后自动禁用并注销 OS 项。
+
+**无头执行与上下文**：`automation run` 与宿主「立即运行」共用 `RunJob`：per-job 锁避免重入；`detect.ResolveProfile` 启动独立一次性 ACP 客户端（不加入聊天 runtime），固定 `PolicyUnattended`，自动回答权限/交互卡。任务保存 `sessionId`/`sessionProvider`/`memory`/`historyChars` 与执行记录；优先 `session/load` 续接同一 ACP 会话，失败或换 Agent 时用 memory + 最近记录重建上下文；历史字符超过阈值时自动调用 Agent 摘要压缩为 memory 并滚动重建会话。过程事件（文本段、工具调用/状态、错误）与最终结果写入 run 文件，运行中节流落盘，详情页轮询/广播实时刷新。删除任务时删除 runs 目录与 memory/session 映射并尽力清理 Agent 侧会话。任务会话不出现在普通会话列表。
+
+**快捷指令**：`#` 查询逻辑同 `/`（行首/空白后触发、空白关闭），`QuickMenu` 复用 SlashMenu 交互；选择后插入 `QuickMention` 芯片（序列化保存名称与内容快照）。发送时把消息整理为「快捷指令正文块 + 用户输入整段入参块」并附简短格式提示；Host 在每次 prompt 前注入精简的自动能力说明（两插件通用），浏览器同时写入 workspace `AGENTS.md`。工具栏 `/` 后加 `Hash` 按钮；窄宽度 `+` 弹出层加第五项；空列表显示空态。
+
+**UI 与标签复用**：`MainTab` 增加 `crons`/`quicks`，NavRail 按会话 → 定时任务 → 快捷指令 → Agent → 设置排列。浏览器后台管理唯一详情标签页（`tabs.get` + URL 前缀查找，`tabs.update` 替换 URL 并聚焦窗口）；VS Code 用 singleton `WebviewPanel` 做同样的事。详情页是独立扩展页（浏览器 `src/detail/index.html`；VS Code `dist/detail`），表单与运行记录均使用统一主题组件；运行记录展示为任务执行视图（步骤/工具调用/结果），不使用聊天气泡。
+
+**Agent CLI**：`opensider automation cron|quick ...`（VS Code 为稳定 host 的同命令）供 Agent 通过 shell 做 CRUD、启停、立即运行、sync/cleanup；默认 Agent/模型取 `last-selection.json`（Host 在连接/切模型时写入）。浏览器能力说明来自生成的 `workspace/AGENTS.md`，VS Code 不修改用户项目文件，而是在 ACP prompt 前注入同样的精简说明。
+
 ## 总览
 
 ```

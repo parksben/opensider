@@ -232,9 +232,18 @@ First read https://raw.githubusercontent.com/parksben/opensider/main/skills/open
 7. Helper 由 Host 从当前二进制生成并 ad-hoc 签名；没有 Developer ID 时，ad-hoc 签名的 designated requirement 是 cdhash，重建/替换 Helper 后旧 TCC 授权会因 code requirement 不再匹配而失效——即使系统设置里旧条目仍显示已开启，状态也必须如实显示需要授权。Helper 被替换时必须清理 `com.opensider.permission-helper` 的旧 TCC 条目（Microphone / ScreenCapture / Accessibility / AppleEvents），避免残留的失效条目让用户反复勾选也无效；对已经存在失效条目的旧安装做一次性迁移清理（只清理当前报告 `needs_action` 的能力，不动仍有效的授权）。权限状态必须通过 LaunchServices 启动 Helper 进程查询（`open -n` + 等待状态文件），不能执行 Helper.app 内部二进制（会被归因到 Host / 浏览器 / VS Code 的 responsible process，返回错误状态），也不能依赖 `open -W`（Helper 快速退出时在新版 macOS 上会失败）。后续纯 Host 更新应继续复用同一 Helper 二进制，不无谓改变 cdhash；只有 Helper 代码或协议变化才重建并清理 TCC。有 Developer ID 时同一 Helper bundle ID 可直接复用稳定签名身份。macOS 发布二进制（含由 Host 复制生成的 Helper）必须使用与 Info.plist 声明一致的最低系统版本（当前为 macOS 13.0），不得随构建机 SDK 抬高 Mach-O 的 `LC_BUILD_VERSION minos`，否则 LaunchServices 会在较低版本 macOS 上以 `kLSIncompatibleSystemVersionErr`（-10825）拒绝启动 Helper，导致所有权限显示不可用。若磁盘上已有 Helper 的最低系统版本高于当前系统，Host 必须自动从当前二进制重建 Helper（沿用上述 TCC 清理流程），让存量用户升级后无需手工删除；对当前系统兼容的已有 Helper 仍必须复用，不得改变其 cdhash 或清掉已有效授权。替换 Helper 后的 TCC 清理必须在 LaunchServices 已注册新 bundle 之后执行（新建包先以状态查询模式启动一次再 `tccutil reset`）；`tccutil reset` 返回 `No such bundle identifier` 不能当作没有旧记录而跳过，否则旧 cdhash 的 Accessibility 记录会残留，表现为系统设置里反复授权仍显示未授权。旧安装的一次性清理标记需要可升级，以便再次清理当前 `needs_action` 条目且不触碰已授权项。权限引导窗口使用普通窗口层级（不是 floating/始终置顶），可被其它聚焦窗口遮挡；同一时间只保留一个权限引导窗口，重复的自动/手动打开请求应合并或忽略，避免多个引导窗口及对应系统授权提示叠加。
 8. 内置 Agent 指引必须按当前操作系统生成，而不是把三平台规则混在一起：浏览器工作区 `AGENTS.md` / `CLAUDE.md` 的平台化「System permissions」段落说明该平台的授权归属、`permissions status|ensure|open|run` 用法、需要用户操作时如何提示并等待重试，且不误导用户拖拽裸 Host 或浏览器；Windows / Linux 使用各自诊断与引导，不套用 macOS 拖拽 Helper 机制。安装 / 体检 skill 的 `references/platforms.md` 同步记录三平台权限模型，供安装 / 体检 Agent 解释。
 
+### 定时任务与快捷指令
+
+1. 右侧导航栏在「会话」下方提供「定时任务」「快捷指令」入口；点击后在侧栏主区域展示卡片列表。卡片只展示基本信息（定时任务：名称、启用/运行状态、调度摘要、下次执行、最近结果；快捷指令：`#名称`、内容预览），并提供启用/禁用开关与「新建」按钮；卡片点击打开详情。
+2. 详情页：浏览器扩展复用同一个浏览器标签页（不因切换条目新开标签），VS Code 复用同一个 WebviewPanel；切换条目时复用已有页面并聚焦。定时任务详情配置名称、启用状态、周期预设/自定义 5 段 cron/一次性时间、任务提示词、执行 Agent 与模型（默认沿用最近会话选择）、工作区（浏览器固定全局 workspace；VS Code 快照创建时的工作区）；快捷指令详情配置名称、内容、启用状态。
+3. 定时任务保存后自动注册为操作系统级定时任务：macOS LaunchAgent、Windows Task Scheduler、Linux systemd user timer（无 systemd 时 crontab 兜底）。新增/修改/暂停/删除同步注册或注销，宿主启动/升级时对账，卸载时清理。当前平台无法映射的 cron 表达式在保存时拦截并提示；浏览器/VS Code 关闭时 OS 调度器仍能拉起 headless host 执行。
+4. 定时任务执行无人值守，权限固定为允许一切操作；每次执行都有独立的系统内部会话上下文（不出现在普通会话列表），保存 ACP 会话映射、任务记忆与完整执行记录；优先续接同一 ACP 会话，Agent 不支持或上下文超限时自动摘要压缩并重建上下文。详情页按任务执行界面展示每次运行的时间、状态、耗时、过程步骤、工具调用与最终结果，可展开查看；删除任务时彻底清除该任务的全部运行记录、过程结果、上下文摘要与会话映射。
+5. 快捷指令使用 `#` 触发：输入 `#` 弹出与 Skill 同交互的悬浮菜单，继续输入实时筛选，出现空白即关闭；选择后成为输入框芯片，芯片后输入的所有文本作为入参，发送时把快捷指令正文与整段入参一起交给 Agent。工具栏 `/` 后增加快捷指令入口；窄宽度下加入 `+` 弹出层作为菜单项。
+6. 内置 Skill / Agent 上下文注入定时任务与快捷指令的 CRUD 能力（host CLI）：浏览器写入生成的 workspace `AGENTS.md`，VS Code 自动注入 ACP 会话上下文，不修改用户项目 `AGENTS.md`；Agent 可列出、创建、修改、删除、启用/禁用、立即运行定时任务，以及管理快捷指令。
+
 ### 界面导航与布局
 
-1. 右侧固定一列窄 icon 导航栏，提供「会话」「Agent」「设置」三个入口；图标按钮使用 lucide，带 tooltip 和键盘焦点态；tooltip 固定从按钮左侧弹出并垂直居中（视口空间不足时才翻边/夹紧），避免从底部弹出遮挡下方导航按钮；active 态不画边框装饰线，只将 icon 改成主题强调色（brass）并带灰色圆角矩形背景；切换时主内容区域随之切换，并记住上次所在 tab（首次默认「会话」）。
+1. 右侧固定一列窄 icon 导航栏，提供「会话」「定时任务」「快捷指令」「Agent」「设置」五个入口（定时任务、快捷指令紧跟会话下方）；图标按钮使用 lucide，带 tooltip 和键盘焦点态；tooltip 固定从按钮左侧弹出并垂直居中（视口空间不足时才翻边/夹紧），避免从底部弹出遮挡下方导航按钮；active 态不画边框装饰线，只将 icon 改成主题强调色（brass）并带灰色圆角矩形背景；切换时主内容区域随之切换，并记住上次所在 tab（首次默认「会话」）。
 2. 版本更新提示从顶栏按钮移到右侧导航栏的「设置」图标上：有更新时在图标右上角展示提示气泡，鼠标 hover 通过 tooltip 显示「发现新版本」，点击设置图标进入设置页；顶栏不再渲染更新图标按钮，自动/手动检查更新与更新提示词弹窗流程保持不变。
 3. 顶部 header 保留连接状态、错误重试与当前页面标题（会话tab 显示当前会话标题，Agent / 设置 tab 显示页面标题），标题文案在 header 中居中显示。会话 tab 的「常驻 / 自动收起」状态切换按钮放在顶部左侧（标题左边；中文 tooltip：未常驻时为「列表常驻」，已常驻时为「自动收起」），与居中标题保持安全间距（标题区域左右留白，长标题省略），连接状态与重试仍在右侧；图标使用 VS Code 风格的侧栏开关并水平镜像（填充侧栏在左，与左停靠抽屉一致）：常驻态显示填充侧栏，自动收起态显示两侧均为空心的双栏；按钮本身是类似输入框底部功能按钮的无边框纯 icon 圆钮（h-7 / w-7、rounded-full、hover 浅底，常驻态用主题强调色）。
 4. 「会话」tab 展示聊天区域；会话列表改为左侧抽屉：
