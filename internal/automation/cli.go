@@ -7,6 +7,27 @@ import (
 	"strings"
 )
 
+const automationUsage = `OpenSider automation CLI
+
+Usage:
+  automation cron list
+  automation cron get <id>
+  automation cron create --name <name> --prompt <prompt> (--cron "<5 fields>" | --at "YYYY-MM-DD HH:mm") [--agent <id>] [--model <id>] [--workspace <dir>] [--disabled]
+  automation cron update <id> [--name <name>] [--prompt <prompt>] [--cron "<5 fields>" | --at "YYYY-MM-DD HH:mm"] [--agent <id>] [--model <id>] [--workspace <dir>] [--enable|--disable]
+  automation cron delete <id>
+  automation cron enable|disable <id>
+  automation cron run <id>
+  automation cron sync|cleanup
+  automation quick list
+  automation quick get <id|name>
+  automation quick create --name <name> --content <content> [--disabled]
+  automation quick update <id|name> [--name <name>] [--content <content>] [--enable|--disable]
+  automation quick delete <id|name>
+  automation quick enable|disable <id|name>
+
+--cron accepts a 5-field cron expression. --at accepts local time YYYY-MM-DD HH:mm or RFC3339.
+When --agent is omitted, cron create uses the most recent session selection.`
+
 type cliFlags struct {
 	values map[string]string
 	bools  map[string]bool
@@ -63,8 +84,8 @@ func failCLI(err error) int {
 
 // RunCLI handles `opensider automation ...` (also the OS scheduler entry `automation run <id>`).
 func RunCLI(args []string) int {
-	if len(args) == 0 {
-		fmt.Println("usage: automation <run <id> | cron <list|get|create|update|delete|enable|disable|run|sync|cleanup> | quick <list|get|create|update|delete|enable|disable>>")
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
+		fmt.Println(automationUsage)
 		return 0
 	}
 	binary, _ := os.Executable()
