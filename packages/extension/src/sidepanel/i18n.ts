@@ -374,7 +374,7 @@ const copy = {
     drawerTabSessions: "会话",
     drawerTabSettings: "设置",
     navAgent: "Agent",
-    pinSessions: "常驻",
+    pinSessions: "列表常驻",
     autoHideSessions: "自动收起",
     agentActive: "当前使用",
     agentPageHint: "点击以切换系统默认 Agent",
