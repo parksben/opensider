@@ -1,5 +1,5 @@
-import type { AgentInfo, AgentModeOption, AgentModel, AgentOption, AgentProgress, AttachmentItem, ContextUsage as ContextUsageValue, CurrentPage, FsPickMode, SkillItem } from "@shared";
-import { ArrowDown, AtSign, Bot, Check, ChevronDown, ChevronRight, Copy, Cpu, Clock3, File, FileDown, Folder, FolderPen, GitFork, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, RotateCcw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
+import type { AgentInfo, AgentModeOption, AgentModel, AgentOption, AgentProgress, AttachmentItem, AutomationQuickCommand, ContextUsage as ContextUsageValue, CurrentPage, FsPickMode, SkillItem } from "@shared";
+import { ArrowDown, AtSign, Bot, Check, ChevronDown, ChevronRight, Copy, Cpu, Clock3, File, FileDown, Folder, FolderPen, GitFork, Hash, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, RotateCcw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
 import logoUrl from "../../../assets/icon.svg?url";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -41,7 +41,9 @@ import { AgentModeSelect } from "./AgentModeSelect";
 import { AgentSelect } from "./AgentSelect";
 import { SendModeSelect } from "./SendModeSelect";
 import { AtMenu } from "./AtMenu";
+import { automationText } from "../automation-copy";
 import { ComposerActionsMenu, type ComposerAction } from "./ComposerActionsMenu";
+import { QuickMenu } from "./QuickMenu";
 import { SlashMenu } from "./SlashMenu";
 import { ComposerEditor, type ComposerHandle } from "./ComposerEditor";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -107,6 +109,7 @@ export function ChatPane({
   flatActions,
   skills,
   onRefreshSkills,
+  quickCommands,
   agentOptions,
   onAgentOption,
   insertQuote,
@@ -208,6 +211,7 @@ export function ChatPane({
   skills?: SkillItem[];
   /** 打开探测菜单前要一份最新列表（Host 侧有缓存，不会每次都真扫）。 */
   onRefreshSkills?: () => void;
+  quickCommands?: AutomationQuickCommand[];
   /** ≤396px：模型下拉的最大宽度收到常值的 1/3（推理档位钮不设上限，见 AgentOptionSelect）。 */
   narrowModel?: boolean;
   /** 引擎广告的其它会话配置项（推理档位、模型开关…），没广告就是这家不支持。 */
@@ -248,6 +252,9 @@ export function ChatPane({
   const atButtonRef = useRef<HTMLSpanElement>(null);
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState("");
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState("");
+  const quickButtonRef = useRef<HTMLSpanElement>(null);
   const [sendMode, setSendMode] = useState<"steer" | "queue">("steer");
   const slashButtonRef = useRef<HTMLSpanElement>(null);
   /** 工具栏的 `/` 钮打开菜单时不往输入框塞 `/`（塞了会把光标拽到最前），查询为 null 也不能关掉菜单。 */
@@ -377,6 +384,41 @@ export function ChatPane({
     setSlashQuery(query);
   };
 
+  const openQuickMenu = () => {
+    openAtMenuLock();
+    setQuickOpen(true);
+  };
+
+  const closeQuickMenu = () => {
+    closeAtMenuLock();
+    setQuickOpen(false);
+    setQuickQuery("");
+  };
+
+  const handleQuickQueryChange = (query: string | null) => {
+    if (query === null) {
+      closeQuickMenu();
+      return;
+    }
+    setQuickQuery(query);
+  };
+
+  const startQuickMenu = () => {
+    if (quickOpen) {
+      closeQuickMenu();
+      return;
+    }
+    if (atOpen) closeAtMenu();
+    if (slashOpen) closeSlashMenu();
+    openQuickMenu();
+  };
+
+  const onQuickTyped = () => {
+    if (atOpen) closeAtMenu();
+    if (slashOpen) closeSlashMenu();
+    openQuickMenu();
+  };
+
   /**
    * 两个菜单互斥：同一个位置不能同时挂两个弹层，而 `@` 与 `/` 又是在同一个输入框里打字。
    */
@@ -386,6 +428,7 @@ export function ChatPane({
       return;
     }
     if (slashOpen) closeSlashMenu();
+    if (quickOpen) closeQuickMenu();
     composerRef.current?.insertAtStart("@");
     openAtMenu();
   };
@@ -396,6 +439,7 @@ export function ChatPane({
       return;
     }
     if (atOpen) closeAtMenu();
+    if (quickOpen) closeQuickMenu();
     onRefreshSkills?.();
     composerRef.current?.insertSlash();
     openSlashMenu();
@@ -404,11 +448,13 @@ export function ChatPane({
   /** 直接在输入框里敲 `@` / `/` 的路径：只负责打开，不做「再敲一下关掉」。 */
   const onAtTyped = () => {
     if (slashOpen) closeSlashMenu();
+    if (quickOpen) closeQuickMenu();
     openAtMenu();
   };
 
   const onSlashTyped = () => {
     if (atOpen) closeAtMenu();
+    if (quickOpen) closeQuickMenu();
     onRefreshSkills?.();
     openSlashMenu();
   };
@@ -570,6 +616,7 @@ export function ChatPane({
     setAttachOpen(false);
     setPlusOpen(false);
     closeSlashMenu();
+    closeQuickMenu();
     requestAnimationFrame(() => stickToBottom());
   }, [sessionId]);
 
@@ -627,12 +674,14 @@ export function ChatPane({
           { id: "pick", label: label("pickElement"), icon: MousePointer2 },
           { id: "mention", label: label("mention"), icon: AtSign },
           { id: "slash", label: label("slash"), icon: Slash },
+          { id: "quick", label: automationText(locale).quickCommands, icon: Hash },
         ]
       : [
           { id: "attach", label: label("attach"), icon: Paperclip },
           { id: "pick", label: label("pickElement"), icon: MousePointer2 },
           { id: "mention", label: label("mention"), icon: AtSign },
           { id: "slash", label: label("slash"), icon: Slash },
+          { id: "quick", label: automationText(locale).quickCommands, icon: Hash },
         ];
 
   const runAction = (id: string) => {
@@ -654,6 +703,7 @@ export function ChatPane({
       return;
     }
     if (id === "slash") startSlashMenu();
+    if (id === "quick") startQuickMenu();
   };
 
   const addPastedImages = async (files: File[]) => {
@@ -912,6 +962,7 @@ export function ChatPane({
             placeholder={label("placeholder")}
             menuOpen={atOpen}
             slashMenuOpen={slashOpen}
+            quickMenuOpen={quickOpen}
             onChange={setDraft}
             onSubmit={() => submit(true)}
             onPasteImages={(files) => void addPastedImages(files)}
@@ -921,6 +972,8 @@ export function ChatPane({
             onAtQueryChange={handleAtQueryChange}
             onSlashTyped={onSlashTyped}
             onSlashQueryChange={handleSlashQueryChange}
+            onQuickTyped={onQuickTyped}
+            onQuickQueryChange={handleQuickQueryChange}
           />
           <div className="flex min-w-0 items-center gap-2">
             <div className="relative flex min-w-0 flex-1 items-center gap-1">
@@ -1007,6 +1060,20 @@ export function ChatPane({
                         <Slash size={COMPOSER_ICON_PX} />
                       </IconButton>
                     </span>
+                    <span ref={quickButtonRef}>
+                      <IconButton
+                        side="top"
+                        label={automationText(locale).quickCommands}
+                        tooltip={quickOpen ? false : undefined}
+                        onClick={startQuickMenu}
+                        disabled={locking}
+                        className={`flex h-7 w-7 items-center justify-center rounded-full hover:bg-[var(--hover)] disabled:opacity-30 disabled:hover:bg-transparent ${
+                          quickOpen ? "bg-[var(--hover)] text-[var(--brass)]" : "text-[var(--text)]"
+                        }`}
+                      >
+                        <Hash size={COMPOSER_ICON_PX} />
+                      </IconButton>
+                    </span>
                   </>
                 )}
                 <ComposerActionsMenu
@@ -1085,6 +1152,21 @@ export function ChatPane({
                 getAnchorRect={() => composerRef.current?.getCaretRect()}
                 onSelect={(skill) => composerRef.current?.insertSkill({ kind: "skill", name: skill.name })}
                 onClose={closeSlashMenu}
+              />
+              <QuickMenu
+                open={quickOpen}
+                locale={locale}
+                query={quickQuery}
+                commands={quickCommands ?? []}
+                ignoreRef={quickButtonRef}
+                getAnchorRect={() =>
+                  (quickButtonRef.current ?? plusButtonRef.current)?.getBoundingClientRect() ??
+                  composerRef.current?.getCaretRect()
+                }
+                onSelect={(command) =>
+                  composerRef.current?.insertQuick({ kind: "quick", name: command.name, content: command.content })
+                }
+                onClose={closeQuickMenu}
               />
             </div>
             <div className="flex shrink-0 items-center justify-end gap-1.5">

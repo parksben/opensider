@@ -53,9 +53,13 @@ export function Header({
       ? unnamed
         ? label("untitled")
         : sessionTitle.trim()
-      : tab === "agent"
-        ? label("navAgent")
-        : label("drawerTabSettings");
+      : tab === "crons"
+        ? label("navCrons")
+        : tab === "quicks"
+          ? label("navQuicks")
+          : tab === "agent"
+            ? label("navAgent")
+            : label("drawerTabSettings");
   // Agent 切换钮在输入框里；顶栏保留最小的连接状态提示与重试。
   const showStatus = status !== "ready";
 

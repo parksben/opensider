@@ -5,6 +5,7 @@ import type {
   AgentOption,
   AgentProgress,
   AttachmentItem,
+  AutomationState,
   BrowserCommand,
   BrowserResult,
   ContextUsage,
@@ -41,6 +42,7 @@ import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoIt
 import { AgentSetup } from "./components/AgentSetup";
 import { BridgeSetup } from "./components/BridgeSetup";
 import { ChatPane } from "./components/ChatPane";
+import { CronListPage, QuickListPage } from "./components/AutomationPages";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ControlBanner, type BorrowRequest } from "./components/ControlBanner";
 import {
@@ -193,6 +195,7 @@ export function App() {
   const [sawAgents, setSawAgents] = useState(false);
   const [progress, setProgress] = useState<AgentProgress>();
   const [activeTab, setActiveTab] = useState<MainTab>("sessions");
+  const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
   const [drawerPinned, setDrawerPinned] = useState(false);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
   const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
@@ -875,6 +878,12 @@ export function App() {
     requestPermissions("open", capabilities);
 
   useEffect(() => {
+    if (status === "ready" || status === "idle") {
+      sendRef.current({ type: "automation.list" });
+    }
+  }, [status]);
+
+  useEffect(() => {
     const hostReady = status === "ready" || status === "idle";
     if (activeTab === "settings" && hostReady && !permissionsHostReadyRef.current) {
       refreshSystemPermissions();
@@ -1261,6 +1270,10 @@ export function App() {
     }
     if (msg.type === "skills") {
       setSkills(msg.items);
+      return;
+    }
+    if (msg.type === "automation.state") {
+      setAutomation({ crons: msg.crons ?? [], quicks: msg.quicks ?? [] });
       return;
     }
     if (msg.type === "agents") {
@@ -3475,6 +3488,7 @@ export function App() {
               flatActions={actionFlat}
               skills={skills}
               onRefreshSkills={() => sendRef.current({ type: "skills.refresh" })}
+              quickCommands={automation.quicks}
               statePath={statePath}
               onAgentMode={(mode) => {
                 setAgentMode(mode);
@@ -3639,6 +3653,26 @@ export function App() {
                 onRetry={retryAgents}
               />
             )
+          ) : null}
+          {activeTab === "crons" ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <CronListPage
+                locale={locale}
+                crons={automation.crons}
+                hostReady={status === "ready" || status === "idle"}
+                onToggle={(id, enabled) => sendRef.current({ type: "automation.cron.setEnabled", id, enabled })}
+              />
+            </div>
+          ) : null}
+          {activeTab === "quicks" ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <QuickListPage
+                locale={locale}
+                quicks={automation.quicks}
+                hostReady={status === "ready" || status === "idle"}
+                onToggle={(id, enabled) => sendRef.current({ type: "automation.quick.setEnabled", id, enabled })}
+              />
+            </div>
           ) : null}
           {activeTab === "settings" ? (
             <SettingsPage

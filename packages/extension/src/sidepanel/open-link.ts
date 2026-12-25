@@ -29,6 +29,10 @@ export function resolveHttpUrl(href: string, pageUrl?: string): string | undefin
   }
 }
 
+export function openAutomationDetail(kind: "cron" | "quick", id?: string, mode?: "new"): void {
+  void chrome.runtime.sendMessage({ type: "automation.openDetail", kind, id, mode }).catch(() => undefined);
+}
+
 export async function openAgentLink(href: string, page?: LinkPage, forceNewTab = false): Promise<void> {
   const target = resolveHttpUrl(href, page?.url);
   if (!target) return;

@@ -33,11 +33,18 @@ export type QuoteMention = {
   text: string;
 };
 
-export type MentionChip = TabMention | AttachmentMention | SkillMention | QuoteMention;
+/** A saved quick command inserted as a # chip; content is snapshotted when picked. */
+export type QuickMention = {
+  kind: "quick";
+  name: string;
+  content: string;
+};
+
+export type MentionChip = TabMention | AttachmentMention | SkillMention | QuoteMention | QuickMention;
 
 export type MentionSegment = { type: "text"; text: string } | { type: "mention"; mention: MentionChip };
 
-const TOKEN_RE = /«@(tab|att|quote):[^»]+»|«\/skill:[^»]+»/g;
+const TOKEN_RE = /«@(tab|att|quote):[^»]+»|«\/skill:[^»]+»|«#quick:[^»]+»/g;
 
 function encodePayload(data: unknown): string {
   return encodeURIComponent(JSON.stringify(data));
@@ -49,18 +56,20 @@ function decodePayload(raw: string): unknown {
 
 export function mentionLabel(mention: MentionChip): string {
   if (mention.kind === "skill") return `/${mention.name}`;
+  if (mention.kind === "quick") return `#${mention.name}`;
   if (mention.kind === "quote") return mention.text;
   return mention.kind === "tab" ? mention.title || mention.url : mention.name || mention.path;
 }
 
 /** Chips render skill names with a leading slash; everything else keeps the `@` marker. */
 function mentionMarker(mention: MentionChip): string {
-  // skill 用 `/` 开头、引用直接就是正文，只有标签页 / 附件带 `@`。
-  return mention.kind === "skill" || mention.kind === "quote" ? "" : "@";
+  // skill 用 `/` 开头、引用直接就是正文，快捷指令用 `#`，只有标签页 / 附件带 `@`。
+  return mention.kind === "skill" || mention.kind === "quote" || mention.kind === "quick" ? "" : "@";
 }
 
 export function mentionTitle(mention: MentionChip): string {
   if (mention.kind === "skill") return `/${mention.name}`;
+  if (mention.kind === "quick") return `#${mention.name}\n${mention.content}`;
   if (mention.kind === "quote") return mention.text;
   if (mention.kind === "tab") {
     return mention.url && mention.url !== mention.title ? `${mention.title}\n${mention.url}` : mention.title || mention.url;
@@ -71,6 +80,9 @@ export function mentionTitle(mention: MentionChip): string {
 export function serializeMention(mention: MentionChip): string {
   if (mention.kind === "skill") {
     return `«/skill:${encodeURIComponent(mention.name)}»`;
+  }
+  if (mention.kind === "quick") {
+    return `«#quick:${encodePayload({ name: mention.name, content: mention.content })}»`;
   }
   if (mention.kind === "quote") {
     return `«@quote:${encodePayload({ text: mention.text })}»`;
@@ -100,6 +112,17 @@ export function parseMentionToken(token: string): MentionChip | undefined {
       return undefined;
     }
     return name ? { kind: "skill", name } : undefined;
+  }
+  const quick = /^«#quick:([^»]+)»$/.exec(token);
+  if (quick) {
+    try {
+      const data = decodePayload(quick[1]) as Record<string, unknown>;
+      const name = String(data.name ?? "").trim();
+      const content = String(data.content ?? "").trim();
+      return name && content ? { kind: "quick", name, content } : undefined;
+    } catch {
+      return undefined;
+    }
   }
   const match = /^«@(tab|att|quote):([^»]+)»$/.exec(token);
   if (!match) return undefined;
@@ -260,7 +283,31 @@ export function wrapUserMentions(text: string, skills: SkillItem[] = []): { disp
   const mentions = mentionsOf(text);
   // 这里用 promptMentionText（不是 displayMentionText）：引用芯片发给 Agent 时要展开成
   // markdown 引用块，而不是把那段原文直接混进正文里显得像是用户自己写的。
-  const display = promptMentionText(text).replace(/\u200b/g, "").trim();
+  const quickCommands = mentions.filter((item): item is QuickMention => item.kind === "quick");
+  let display: string;
+  if (quickCommands.length > 0) {
+    const args = parseMentionSegments(text)
+      .map((segment) => {
+        if (segment.type === "text") return segment.text;
+        if (segment.mention.kind === "quick") return "";
+        if (segment.mention.kind === "quote") {
+          return segment.mention.text
+            .split("\n")
+            .map((line) => `> ${line}`.trimEnd())
+            .join("\n");
+        }
+        return `${mentionMarker(segment.mention)}${mentionLabel(segment.mention)}`;
+      })
+      .join("")
+      .replace(/\u200b/g, "")
+      .trim();
+    const blocks = quickCommands
+      .map((item) => `[快捷指令：${item.name}]\n[指令内容]\n${item.content}`)
+      .join("\n\n");
+    display = `${blocks}\n\n[用户输入]\n${args || "（未提供）"}`;
+  } else {
+    display = promptMentionText(text).replace(/\u200b/g, "").trim();
+  }
   const appendix = [
     wrapMentionedTabs(mentions),
     wrapMentionedAttachments(mentions),

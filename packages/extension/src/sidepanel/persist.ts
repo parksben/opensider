@@ -117,10 +117,16 @@ export function autoQuestionAnswers(
   });
 }
 
-export type MainTab = "sessions" | "agent" | "settings";
+export type MainTab = "sessions" | "crons" | "quicks" | "agent" | "settings";
 
 export function isMainTab(value: unknown): value is MainTab {
-  return value === "sessions" || value === "agent" || value === "settings";
+  return (
+    value === "sessions" ||
+    value === "crons" ||
+    value === "quicks" ||
+    value === "agent" ||
+    value === "settings"
+  );
 }
 
 export type PersistedState = {

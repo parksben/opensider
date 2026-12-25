@@ -37,6 +37,8 @@ export default defineConfig({
         // 产物预览页由侧栏用 chrome.tabs.create 打开，不在 manifest 里登记；
         // 和结果层页面一样需要显式登记，否则构建产物里不会生成打包后的 HTML。
         "artifact-preview": path.resolve(__dirname, "src/preview/index.html"),
+        // 定时任务 / 快捷指令详情页（浏览器中复用同一个标签页）。
+        "automation-detail": path.resolve(__dirname, "src/detail/index.html"),
       },
     },
   },
