@@ -1,4 +1,4 @@
-import { Bot, Clock, MessageSquare, Settings, Zap, type LucideIcon } from "lucide-react";
+import { Bot, Clock, MessageSquare, PanelRight, PictureInPicture2, Settings, Zap, type LucideIcon } from "lucide-react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import type { MainTab } from "../persist";
@@ -18,21 +18,40 @@ export function NavRail({
   updateAvailable,
   cronsUnseen,
   sessionsUnseen,
+  detached,
   onSelect,
+  onToggleDetached,
 }: {
   locale: Locale;
   activeTab: MainTab;
   updateAvailable?: boolean;
   cronsUnseen?: boolean;
   sessionsUnseen?: boolean;
+  detached?: boolean;
   onSelect: (tab: MainTab) => void;
+  onToggleDetached?: () => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
   return (
     <nav
       aria-label="OpenSider"
-      className="flex h-full w-11 shrink-0 flex-col items-center justify-center gap-1 bg-[var(--surface)] py-2.5"
+      className="relative flex h-full w-11 shrink-0 flex-col items-center justify-center gap-1 bg-[var(--surface)] py-2.5"
     >
+      {onToggleDetached ? (
+        <div className="absolute inset-x-0 top-0 flex h-12 items-center justify-center">
+          <IconButton
+            label={detached ? label("dockToSidebar") : label("openInWindow")}
+            side="left"
+            aria-pressed={detached === true}
+            onClick={() => onToggleDetached()}
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full hover:bg-[var(--hover)] ${
+              detached ? "bg-[var(--hover)] text-[var(--brass)]" : "text-[var(--text)]"
+            }`}
+          >
+            {detached ? <PanelRight size={14} /> : <PictureInPicture2 size={14} />}
+          </IconButton>
+        </div>
+      ) : null}
       {ITEMS.map((item) => {
         const Icon = item.icon;
         const active = activeTab === item.id;

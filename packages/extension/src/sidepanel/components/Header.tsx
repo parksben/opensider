@@ -113,7 +113,7 @@ export function Header({
   return (
     <header className="relative z-40 bg-[var(--surface)] px-3 py-2.5">
       <div
-        className={`grid min-w-0 items-center gap-2 ${
+        className={`grid min-h-7 min-w-0 items-center gap-2 ${
           hasDrawerToggle
             ? "grid-cols-[1.75rem_minmax(0,1fr)_minmax(1.75rem,auto)]"
             : "grid-cols-[minmax(0,1fr)_auto]"

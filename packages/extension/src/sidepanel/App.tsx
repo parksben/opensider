@@ -56,6 +56,7 @@ import {
 import { AgentPage } from "./components/AgentPage";
 import { Header } from "./components/Header";
 import { NavRail } from "./components/NavRail";
+import { dockPanelToSidebar, isPanelWindow, openPanelWindow } from "./panel-host";
 import { COMPOSER_ACTION_FLAT_PX, ICON_ONLY_MAIN_PX, MODEL_NARROW_MAIN_PX } from "./layout";
 import { PermissionBar } from "./components/PermissionBar";
 import { SessionDrawer } from "./components/SessionDrawer";
@@ -205,6 +206,12 @@ export function App() {
   const [sawAgents, setSawAgents] = useState(false);
   const [progress, setProgress] = useState<AgentProgress>();
   const [activeTab, setActiveTab] = useState<MainTab>("sessions");
+  const panelDetached = isPanelWindow();
+  const togglePanelWindow = useCallback(() => {
+    void (panelDetached ? dockPanelToSidebar() : openPanelWindow()).catch((err: unknown) => {
+      console.warn("opensider: panel window toggle failed", err);
+    });
+  }, [panelDetached]);
   const [sessionsUnseen, setSessionsUnseen] = useState(false);
   const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
   const [automationMeta, setAutomationMeta] = useState<AutomationMeta>({});
@@ -3969,6 +3976,8 @@ export function App() {
         updateAvailable={updateAvailable}
         cronsUnseen={automation.hasUnseenRuns}
         sessionsUnseen={sessionsUnseen}
+        detached={panelDetached}
+        onToggleDetached={togglePanelWindow}
         onSelect={(next) => {
           if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
           if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
