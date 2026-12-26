@@ -1,11 +1,11 @@
 import type { AutomationCronJob, AutomationQuickCommand } from "@shared";
 import { CalendarClock, Clock, History, LoaderCircle, Pencil, Play, Plus, Repeat, Search, Trash2, Zap } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { automationText, describeCron, formatAutomationTime, isOnceExpired, localizeAutomationError } from "../automation-copy";
 import type { Locale } from "../i18n";
 import type { AutomationRequester } from "./AutomationModal";
 import { AutomationSwitch } from "./AutomationSwitch";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ConfirmPopover } from "./ConfirmPopover";
 import { IconButton } from "./IconButton";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
@@ -131,7 +131,7 @@ function CardActionIconButton({
 }: {
   label: string;
   icon: ReactNode;
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   busy?: boolean;
   danger?: boolean;
@@ -139,11 +139,11 @@ function CardActionIconButton({
   return (
     <IconButton
       label={label}
-      ripple={false}
+      ripple
       disabled={disabled}
       onClick={(event) => {
         event.stopPropagation();
-        onClick();
+        onClick(event);
       }}
       className={`${iconActionClass} ${danger ? iconActionDangerClass : iconActionNeutralClass}`}
     >
@@ -173,6 +173,8 @@ export function CronListPage({
   const text = automationText(locale);
   const { pending, errors, run } = useCardActions(request, locale);
   const [deleteTarget, setDeleteTarget] = useState<AutomationCronJob>();
+  const [runTarget, setRunTarget] = useState<AutomationCronJob>();
+  const actionAnchorRef = useRef<HTMLElement | null>(null);
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
   const visibleCrons = [...crons]
@@ -181,8 +183,8 @@ export function CronListPage({
 
   return (
     <>
-      <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
+      <div className="shrink-0 px-3.5 pb-2.5 pt-4">
+        <div className="mx-auto w-full max-w-[38rem]">
           <ListToolbar
             filter={filter}
             filterLabel={text.filterByName}
@@ -190,6 +192,10 @@ export function CronListPage({
             newLabel={text.newTask}
             onNew={onNew}
           />
+        </div>
+      </div>
+      <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
+        <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 pb-4">
           {hostStatusHint(locale, hostReady)}
           {!hostReady && crons.length === 0 ? null : crons.length === 0 ? (
             <EmptyState title={text.emptyCrons} hint={text.emptyCronsHint} />
@@ -204,22 +210,21 @@ export function CronListPage({
               const Icon = job.scheduleKind === "once" ? CalendarClock : Repeat;
               const action = pending[job.id];
               const actionError = errors[job.id];
-              const statusTag = running
-                ? {
-                    label: text.runRunning,
-                    cls: "border-[color-mix(in_oklab,var(--warn)_40%,var(--line))] bg-[color-mix(in_oklab,var(--warn)_12%,var(--panel))] text-[var(--warn)]",
-                  }
+              const lastRunAt = lastRunTime(job);
+              const runResult = running
+                ? text.runRunning
                 : status === "ok"
-                  ? {
-                      label: text.runSuccess,
-                      cls: "border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_12%,var(--panel))] text-[var(--brass)]",
-                    }
+                  ? text.runSuccess
                   : status === "failed"
-                    ? {
-                        label: text.runFailed,
-                        cls: "border-[color-mix(in_oklab,var(--bad)_40%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_12%,var(--panel))] text-[var(--bad)]",
-                      }
-                    : null;
+                    ? text.runFailed
+                    : "";
+              const runResultClass = running
+                ? "text-[var(--warn)]"
+                : status === "ok"
+                  ? "text-[var(--brass)]"
+                  : status === "failed"
+                    ? "text-[var(--bad)]"
+                    : "";
               return (
                 <div
                   key={job.id}
@@ -235,52 +240,22 @@ export function CronListPage({
                   }}
                   className={cardClass}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       <Icon size={15} className="shrink-0 text-[var(--brass)]" />
                       <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{job.name}</span>
-                      {statusTag ? (
-                        <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${statusTag.cls}`}>
-                          {statusTag.label}
-                        </span>
-                      ) : null}
                     </div>
                     <div
-                      className="flex shrink-0 items-center gap-1"
+                      className="flex shrink-0 items-center"
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      <CardActionIconButton
-                        label={text.runHistory}
-                        icon={<History size={13} />}
-                        onClick={() => onOpen(job.id)}
-                      />
-                      <CardActionIconButton
-                        label={text.runNow}
-                        icon={<Play size={13} />}
-                        busy={action === "run" || running}
-                        disabled={!hostReady || Boolean(action) || running}
-                        onClick={() => void run(job.id, "run", { type: "automation.cron.run", id: job.id })}
-                      />
-                      <CardActionIconButton
-                        label={text.edit}
-                        icon={<Pencil size={13} />}
-                        disabled={!hostReady || Boolean(action)}
-                        onClick={() => onEdit(job.id)}
-                      />
-                      <CardActionIconButton
-                        label={text.delete}
-                        danger
-                        icon={<Trash2 size={13} />}
-                        disabled={!hostReady || Boolean(action)}
-                        onClick={() => setDeleteTarget(job)}
-                      />
                       {job.scheduleKind === "once" && !onceFuture ? (
                         expired ? (
-                          <span className="ml-1 px-0.5 text-[10.5px] text-[var(--muted)]">{text.expired}</span>
+                          <span className="px-0.5 text-[10.5px] text-[var(--muted)]">{text.expired}</span>
                         ) : null
                       ) : (
-                        <div className={`ml-1 ${!hostReady || action ? "pointer-events-none opacity-60" : ""}`}>
+                        <div className={!hostReady || action ? "pointer-events-none opacity-60" : ""}>
                           <AutomationSwitch
                             enabled={job.enabled}
                             label={job.enabled ? text.enabled : text.disabled}
@@ -313,6 +288,58 @@ export function CronListPage({
                       </>
                     )}
                   </div>
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-[11px] text-[var(--muted)]">
+                      {lastRunAt ? (
+                        <>
+                          {text.lastRun}: {formatAutomationTime(lastRunAt, locale)}
+                          {runResult ? (
+                            <>
+                              {" · "}
+                              <span className={runResultClass}>{runResult}</span>
+                            </>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </span>
+                    <div
+                      className="flex shrink-0 items-center gap-0"
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <CardActionIconButton
+                        label={text.runHistory}
+                        icon={<History size={13} />}
+                        onClick={() => onOpen(job.id)}
+                      />
+                      <CardActionIconButton
+                        label={text.runNow}
+                        icon={<Play size={13} />}
+                        busy={action === "run" || running}
+                        disabled={!hostReady || Boolean(action) || running}
+                        onClick={(event) => {
+                          actionAnchorRef.current = event.currentTarget;
+                          setRunTarget(job);
+                        }}
+                      />
+                      <CardActionIconButton
+                        label={text.edit}
+                        icon={<Pencil size={13} />}
+                        disabled={!hostReady || Boolean(action)}
+                        onClick={() => onEdit(job.id)}
+                      />
+                      <CardActionIconButton
+                        label={text.delete}
+                        danger
+                        icon={<Trash2 size={13} />}
+                        disabled={!hostReady || Boolean(action)}
+                        onClick={(event) => {
+                          actionAnchorRef.current = event.currentTarget;
+                          setDeleteTarget(job);
+                        }}
+                      />
+                    </div>
+                  </div>
                   {actionError ? (
                     <p className="m-0 truncate text-[11px] text-[var(--bad)]" title={actionError}>
                       {actionError}
@@ -331,21 +358,36 @@ export function CronListPage({
           )}
         </div>
       </OverlayScrollArea>
-      {deleteTarget ? (
-        <ConfirmDialog
-          locale={locale}
-          title={`${text.delete} · ${deleteTarget.name}`}
-          message={text.deleteCronMessage}
-          cancelLabel={text.cancel}
-          confirmLabel={text.confirmDelete}
-          onCancel={() => setDeleteTarget(undefined)}
-          onConfirm={() => {
-            const target = deleteTarget;
-            setDeleteTarget(undefined);
-            void run(target.id, "delete", { type: "automation.cron.delete", id: target.id });
-          }}
-        />
-      ) : null}
+      <ConfirmPopover
+        open={Boolean(runTarget)}
+        title={text.runNowConfirmTitle}
+        description={runTarget ? text.runNowConfirmDetail.replace("{name}", runTarget.name) : undefined}
+        confirmLabel={text.runNow}
+        cancelLabel={text.cancel}
+        ignoreRef={actionAnchorRef}
+        getAnchorRect={() => actionAnchorRef.current?.getBoundingClientRect()}
+        onCancel={() => setRunTarget(undefined)}
+        onConfirm={() => {
+          const target = runTarget;
+          setRunTarget(undefined);
+          if (target) void run(target.id, "run", { type: "automation.cron.run", id: target.id });
+        }}
+      />
+      <ConfirmPopover
+        open={Boolean(deleteTarget)}
+        title={deleteTarget ? `${text.delete} · ${deleteTarget.name}` : text.delete}
+        description={deleteTarget ? text.deleteCronMessage : undefined}
+        confirmLabel={text.confirmDelete}
+        cancelLabel={text.cancel}
+        ignoreRef={actionAnchorRef}
+        getAnchorRect={() => actionAnchorRef.current?.getBoundingClientRect()}
+        onCancel={() => setDeleteTarget(undefined)}
+        onConfirm={() => {
+          const target = deleteTarget;
+          setDeleteTarget(undefined);
+          if (target) void run(target.id, "delete", { type: "automation.cron.delete", id: target.id });
+        }}
+      />
     </>
   );
 }
@@ -369,6 +411,7 @@ export function QuickListPage({
   const text = automationText(locale);
   const { pending, errors, run } = useCardActions(request, locale);
   const [deleteTarget, setDeleteTarget] = useState<AutomationQuickCommand>();
+  const actionAnchorRef = useRef<HTMLElement | null>(null);
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase().replace(/^#/, "");
   const visibleQuicks = [...quicks]
@@ -382,8 +425,8 @@ export function QuickListPage({
 
   return (
     <>
-      <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
+      <div className="shrink-0 px-3.5 pb-2.5 pt-4">
+        <div className="mx-auto w-full max-w-[38rem]">
           <ListToolbar
             filter={filter}
             filterLabel={text.filterByName}
@@ -391,6 +434,10 @@ export function QuickListPage({
             newLabel={text.newTask}
             onNew={onNew}
           />
+        </div>
+      </div>
+      <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
+        <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 pb-4">
           {hostStatusHint(locale, hostReady)}
           {!hostReady && quicks.length === 0 ? null : quicks.length === 0 ? (
             <EmptyState title={text.emptyQuicks} hint={text.emptyQuicksHint} />
@@ -415,43 +462,50 @@ export function QuickListPage({
                   }}
                   className={cardClass}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <Zap size={14} className="shrink-0 text-[var(--brass)]" />
                       <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">#{item.name}</span>
                     </div>
                     <div
-                      className="flex shrink-0 items-center gap-1"
+                      className={`shrink-0 ${!hostReady || action ? "pointer-events-none opacity-60" : ""}`}
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      <CardActionIconButton
-                        label={text.edit}
-                        icon={<Pencil size={13} />}
-                        disabled={!hostReady || Boolean(action)}
-                        onClick={() => onOpen(item.id)}
+                      <AutomationSwitch
+                        enabled={item.enabled}
+                        label={item.enabled ? text.enabled : text.disabled}
+                        onChange={(next) =>
+                          void run(item.id, "toggle", {
+                            type: "automation.quick.setEnabled",
+                            id: item.id,
+                            enabled: next,
+                          })
+                        }
                       />
-                      <CardActionIconButton
-                        label={text.delete}
-                        danger
-                        icon={<Trash2 size={13} />}
-                        disabled={!hostReady || Boolean(action)}
-                        onClick={() => setDeleteTarget(item)}
-                      />
-                      <div className={`ml-1 ${!hostReady || action ? "pointer-events-none opacity-60" : ""}`}>
-                        <AutomationSwitch
-                          enabled={item.enabled}
-                          label={item.enabled ? text.enabled : text.disabled}
-                          onChange={(next) =>
-                            void run(item.id, "toggle", {
-                              type: "automation.quick.setEnabled",
-                              id: item.id,
-                              enabled: next,
-                            })
-                          }
-                        />
-                      </div>
                     </div>
+                  </div>
+                  <div
+                    className="flex items-center justify-end gap-0"
+                    onClick={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
+                    <CardActionIconButton
+                      label={text.edit}
+                      icon={<Pencil size={13} />}
+                      disabled={!hostReady || Boolean(action)}
+                      onClick={() => onOpen(item.id)}
+                    />
+                    <CardActionIconButton
+                      label={text.delete}
+                      danger
+                      icon={<Trash2 size={13} />}
+                      disabled={!hostReady || Boolean(action)}
+                      onClick={(event) => {
+                        actionAnchorRef.current = event.currentTarget;
+                        setDeleteTarget(item);
+                      }}
+                    />
                   </div>
                   {actionError ? (
                     <p className="m-0 truncate text-[11px] text-[var(--bad)]" title={actionError}>
@@ -464,21 +518,21 @@ export function QuickListPage({
           )}
         </div>
       </OverlayScrollArea>
-      {deleteTarget ? (
-        <ConfirmDialog
-          locale={locale}
-          title={`${text.delete} · #${deleteTarget.name}`}
-          message={text.deleteQuickMessage}
-          cancelLabel={text.cancel}
-          confirmLabel={text.confirmDelete}
-          onCancel={() => setDeleteTarget(undefined)}
-          onConfirm={() => {
-            const target = deleteTarget;
-            setDeleteTarget(undefined);
-            void run(target.id, "delete", { type: "automation.quick.delete", id: target.id });
-          }}
-        />
-      ) : null}
+      <ConfirmPopover
+        open={Boolean(deleteTarget)}
+        title={deleteTarget ? `${text.delete} · #${deleteTarget.name}` : text.delete}
+        description={deleteTarget ? text.deleteQuickMessage : undefined}
+        confirmLabel={text.confirmDelete}
+        cancelLabel={text.cancel}
+        ignoreRef={actionAnchorRef}
+        getAnchorRect={() => actionAnchorRef.current?.getBoundingClientRect()}
+        onCancel={() => setDeleteTarget(undefined)}
+        onConfirm={() => {
+          const target = deleteTarget;
+          setDeleteTarget(undefined);
+          if (target) void run(target.id, "delete", { type: "automation.quick.delete", id: target.id });
+        }}
+      />
     </>
   );
 }
