@@ -325,9 +325,7 @@ export function CronListPage({
                     >
                       {localizeAutomationError(job.lastError, locale)}
                     </p>
-                  ) : (
-                    <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{job.prompt}</p>
-                  )}
+                  ) : null}
                 </div>
               );
             })
@@ -460,9 +458,7 @@ export function QuickListPage({
                     <p className="m-0 truncate text-[11px] text-[var(--bad)]" title={actionError}>
                       {actionError}
                     </p>
-                  ) : (
-                    <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{item.content}</p>
-                  )}
+                  ) : null}
                 </div>
               );
             })
