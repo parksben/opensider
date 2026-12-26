@@ -894,22 +894,22 @@ func detailText(zh bool, capability Capability, status Status) string {
 		switch capability {
 		case Microphone:
 			if status == StatusGranted {
-				return "OpenSider Permission Helper 已获麦克风权限。"
+				return "已获麦克风权限。"
 			}
 			return "请允许 OpenSider Permission Helper 使用麦克风。"
 		case Screen:
 			if status == StatusGranted {
-				return "OpenSider Permission Helper 已获屏幕录制权限。"
+				return "已获屏幕录制权限。"
 			}
 			return "请把图标拖进或允许屏幕录制；授权后可能需要重新打开 Helper。"
 		case Accessibility:
 			if status == StatusGranted {
-				return "OpenSider Permission Helper 已获辅助功能权限。"
+				return "已获辅助功能权限。"
 			}
 			return "请把图标拖进或勾选辅助功能，以便控制 System Events / 键盘鼠标。"
 		case Automation:
 			if status == StatusGranted {
-				return "OpenSider Permission Helper 已获 System Events 自动化权限。"
+				return "已获 System Events 自动化权限。"
 			}
 			return "首次控制其它 App 时系统会单独询问；也可在自动化设置里允许。"
 		}
@@ -917,22 +917,22 @@ func detailText(zh bool, capability Capability, status Status) string {
 	switch capability {
 	case Microphone:
 		if status == StatusGranted {
-			return "OpenSider Permission Helper is allowed to use the microphone."
+			return "Allowed to use the microphone."
 		}
 		return "Allow OpenSider Permission Helper to use the microphone."
 	case Screen:
 		if status == StatusGranted {
-			return "OpenSider Permission Helper is allowed to record the screen."
+			return "Allowed to record the screen."
 		}
 		return "Drag the icon into or enable Screen Recording; reopening the Helper may be required."
 	case Accessibility:
 		if status == StatusGranted {
-			return "OpenSider Permission Helper is allowed to use Accessibility."
+			return "Allowed to use Accessibility."
 		}
 		return "Drag the icon into or enable Accessibility for System Events / keyboard and mouse control."
 	case Automation:
 		if status == StatusGranted {
-			return "OpenSider Permission Helper can automate System Events."
+			return "Allowed to automate System Events."
 		}
 		return "macOS asks per target App on first control; allow it in Automation settings if needed."
 	}
