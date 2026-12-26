@@ -31,7 +31,45 @@ body,
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
-  gap: 24px;
+  gap: 20px;
+}
+
+.editor-title-block {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.editor-title-field {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  margin-left: -5px;
+  padding: 1px 4px;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.editor-title-field:focus-within {
+  border-color: color-mix(in oklab, var(--brass) 45%, var(--line));
+  background: var(--panel-2);
+}
+
+.editor-title-field--invalid {
+  border-color: color-mix(in oklab, var(--bad) 55%, var(--line));
+}
+
+.editor-title-prefix {
+  flex: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .editor-title {
@@ -42,6 +80,30 @@ body,
   white-space: nowrap;
   font-size: 12.5px;
   font-weight: 500;
+}
+
+.editor-title-input {
+  width: clamp(140px, 30vw, 360px);
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.editor-title-input::placeholder {
+  color: var(--muted);
+}
+
+.editor-title-error {
+  color: var(--bad);
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .editor-meta {
@@ -63,12 +125,6 @@ body,
   width: 6px;
   height: 6px;
   border-radius: 999px;
-}
-
-.editor-last-saved {
-  color: var(--muted);
-  font-size: 10.5px;
-  white-space: nowrap;
 }
 
 .editor-actions {

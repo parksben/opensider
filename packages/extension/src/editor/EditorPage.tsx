@@ -5,17 +5,23 @@ import CodeMirror from "@uiw/react-codemirror";
 import { Redo2, Save, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { automationText } from "../sidepanel/automation-copy";
+import { automationText, validateEditorTitle } from "../sidepanel/automation-copy";
 import { Markdown } from "../sidepanel/components/Markdown";
 import { RippleButton } from "../sidepanel/components/RippleButton";
 import {
-  formatSavedClock,
   readEditorSession,
   writeEditorSession,
   type EditorSession,
+  type EditorTitleMode,
 } from "../sidepanel/editor-session";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform ?? "");
+
+function editorDocumentTitle(mode: EditorTitleMode, title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return "OpenSider";
+  return `${mode === "quick" ? `#${trimmed}` : trimmed} · OpenSider`;
+}
 
 function EditorActionButton({
   label,
@@ -104,11 +110,15 @@ export function EditorPage() {
   const [session, setSession] = useState<EditorSession | null | undefined>(undefined);
   const [doc, setDoc] = useState("");
   const [baseline, setBaseline] = useState("");
+  const [title, setTitle] = useState("");
+  const [titleBaseline, setTitleBaseline] = useState("");
   const [savedAt, setSavedAt] = useState(0);
 
   const sessionRef = useRef<EditorSession | null>(null);
   const docRef = useRef("");
   const baselineRef = useRef("");
+  const titleRef = useRef("");
+  const titleBaselineRef = useRef("");
   const savedAtRef = useRef(0);
   const persistTimerRef = useRef(0);
   const viewRef = useRef<EditorView | null>(null);
@@ -126,12 +136,16 @@ export function EditorPage() {
       sessionRef.current = stored;
       docRef.current = stored.draft;
       baselineRef.current = stored.baseline;
+      titleRef.current = stored.title;
+      titleBaselineRef.current = stored.titleBaseline;
       savedAtRef.current = stored.savedAt;
       setSession(stored);
       setDoc(stored.draft);
       setBaseline(stored.baseline);
+      setTitle(stored.title);
+      setTitleBaseline(stored.titleBaseline);
       setSavedAt(stored.savedAt);
-      document.title = `${stored.title} · OpenSider`;
+      document.title = editorDocumentTitle(stored.titleMode, stored.title);
     });
     return () => {
       cancelled = true;
@@ -139,42 +153,79 @@ export function EditorPage() {
     };
   }, []);
 
-  const persist = useCallback((nextDoc: string, nextBaseline: string, nextSavedAt: number) => {
+  const persist = useCallback((patch: Partial<Pick<EditorSession, "title" | "titleBaseline" | "draft" | "baseline" | "savedAt">> = {}) => {
     const current = sessionRef.current;
     if (!current) return;
     const next: EditorSession = {
       ...current,
-      draft: nextDoc,
-      baseline: nextBaseline,
-      savedAt: nextSavedAt,
+      title: patch.title ?? titleRef.current,
+      titleBaseline: patch.titleBaseline ?? titleBaselineRef.current,
+      draft: patch.draft ?? docRef.current,
+      baseline: patch.baseline ?? baselineRef.current,
+      savedAt: patch.savedAt ?? savedAtRef.current,
       updatedAt: Date.now(),
     };
     sessionRef.current = next;
     void writeEditorSession(next);
   }, []);
 
+  const schedulePersist = useCallback(() => {
+    window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => persist(), 120);
+  }, [persist]);
+
   const handleChange = useCallback(
     (value: string) => {
       docRef.current = value;
       setDoc(value);
-      window.clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = window.setTimeout(() => {
-        persist(value, baselineRef.current, savedAtRef.current);
-      }, 120);
+      schedulePersist();
     },
-    [persist],
+    [schedulePersist],
   );
 
+  const handleTitleChange = useCallback(
+    (value: string) => {
+      const current = sessionRef.current;
+      if (!current || current.titleMode === "static") return;
+      titleRef.current = value;
+      setTitle(value);
+      document.title = editorDocumentTitle(current.titleMode, value);
+      schedulePersist();
+    },
+    [schedulePersist],
+  );
+
+  const titleError = session
+    ? validateEditorTitle(session.titleMode, title, session.locale)
+    : undefined;
+
   const save = useCallback(() => {
-    if (docRef.current === baselineRef.current) return;
+    const current = sessionRef.current;
+    if (!current) return;
+    if (validateEditorTitle(current.titleMode, titleRef.current, current.locale)) return;
+    const nextTitle = current.titleMode === "static" ? titleRef.current : titleRef.current.trim();
+    const bodyDirty = docRef.current !== baselineRef.current;
+    const titleDirty = current.titleMode !== "static" && nextTitle !== titleBaselineRef.current;
+    if (!bodyDirty && !titleDirty) return;
     const now = Date.now();
     const nextBaseline = docRef.current;
     window.clearTimeout(persistTimerRef.current);
+    titleRef.current = nextTitle;
+    titleBaselineRef.current = nextTitle;
     baselineRef.current = nextBaseline;
     savedAtRef.current = now;
+    setTitle(nextTitle);
+    setTitleBaseline(nextTitle);
     setBaseline(nextBaseline);
     setSavedAt(now);
-    persist(nextBaseline, nextBaseline, now);
+    document.title = editorDocumentTitle(current.titleMode, nextTitle);
+    persist({
+      title: nextTitle,
+      titleBaseline: nextTitle,
+      draft: nextBaseline,
+      baseline: nextBaseline,
+      savedAt: now,
+    });
   }, [persist]);
 
   const doUndo = useCallback(() => {
@@ -221,7 +272,10 @@ export function EditorPage() {
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (docRef.current === baselineRef.current) return;
+      const current = sessionRef.current;
+      const titleDirty =
+        current?.titleMode !== "static" && titleRef.current !== titleBaselineRef.current;
+      if (docRef.current === baselineRef.current && !titleDirty) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -233,12 +287,11 @@ export function EditorPage() {
   if (!session) return null;
 
   const text = automationText(session.locale);
-  const dirty = doc !== baseline;
+  const bodyDirty = doc !== baseline;
+  const titleDirty = session.titleMode !== "static" && title !== titleBaseline;
+  const dirty = bodyDirty || titleDirty;
   const statusLabel = dirty ? text.editorUnsaved : savedAt ? text.editorSaved : text.editorNoChanges;
   const statusColor = dirty ? "var(--warn)" : savedAt ? "var(--ok)" : "var(--muted)";
-  const lastSavedLabel = savedAt
-    ? text.editorLastSaved.replace("{time}", formatSavedClock(savedAt))
-    : text.editorNotSavedYet;
   const undoShortcut = isMac ? "⌘Z" : "Ctrl+Z";
   const redoShortcut = isMac ? "⇧⌘Z" : "Ctrl+Shift+Z";
   const saveShortcut = isMac ? "⌘S" : "Ctrl+S";
@@ -247,15 +300,36 @@ export function EditorPage() {
     <div className="editor-shell">
       <header className="editor-topbar">
         <div className="editor-summary">
-          <span className="editor-title" title={session.title}>
-            {session.title}
-          </span>
+          <div className="editor-title-block">
+            <div className={`editor-title-field ${titleError ? "editor-title-field--invalid" : ""}`}>
+              {session.titleMode === "quick" ? (
+                <span className="editor-title-prefix" aria-hidden>
+                  #
+                </span>
+              ) : null}
+              {session.titleMode === "static" ? (
+                <span className="editor-title" title={session.title}>
+                  {session.title}
+                </span>
+              ) : (
+                <input
+                  className="editor-title-input"
+                  value={title}
+                  onChange={(event) => handleTitleChange(event.target.value)}
+                  placeholder={text.name}
+                  aria-label={text.name}
+                  aria-invalid={Boolean(titleError)}
+                  spellCheck={false}
+                />
+              )}
+            </div>
+            {titleError ? <span className="editor-title-error">{titleError}</span> : null}
+          </div>
           <div className="editor-meta">
             <span className="editor-status" style={{ color: statusColor }}>
               <span className="editor-status-dot" style={{ background: statusColor }} aria-hidden />
               {statusLabel}
             </span>
-            <span className="editor-last-saved">{lastSavedLabel}</span>
           </div>
         </div>
         <div className="editor-actions">
@@ -271,7 +345,7 @@ export function EditorPage() {
             label={text.save}
             shortcut={saveShortcut}
             onClick={save}
-            disabled={!dirty}
+            disabled={!dirty || Boolean(titleError)}
             className="editor-action--save"
           >
             <Save size={12} aria-hidden />

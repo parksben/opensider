@@ -1,13 +1,15 @@
 import { Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { automationText } from "../automation-copy";
+import { automationText, validateEditorTitle } from "../automation-copy";
 import {
   clearEditorSession,
   createEditorSession,
+  isEditorSessionDirty,
   onEditorSessionChange,
   writeEditorSession,
   type EditorSession,
+  type EditorTitleMode,
 } from "../editor-session";
 import type { Locale } from "../i18n";
 import { RippleButton } from "./RippleButton";
@@ -82,16 +84,20 @@ function UnsavedExitDialog({
 export function FullscreenTextarea({
   locale,
   title,
+  titleMode = "static",
   value,
   onChange,
+  onTitleChange,
   placeholder,
   minHeightClass = "min-h-[96px]",
   fullscreenHint = "page",
 }: {
   locale: Locale;
   title: string;
+  titleMode?: EditorTitleMode;
   value: string;
   onChange: (value: string) => void;
+  onTitleChange?: (title: string) => void;
   placeholder?: string;
   minHeightClass?: string;
   fullscreenHint?: "page" | "editor";
@@ -103,7 +109,9 @@ export function FullscreenTextarea({
   const tabIdRef = useRef<number | null>(null);
   const sessionRef = useRef<EditorSession | null>(null);
   const onChangeRef = useRef(onChange);
+  const onTitleChangeRef = useRef(onTitleChange);
   onChangeRef.current = onChange;
+  onTitleChangeRef.current = onTitleChange;
 
   useEffect(() => {
     const off = onEditorSessionChange((next) => {
@@ -121,6 +129,9 @@ export function FullscreenTextarea({
       setSession(next);
       if (previous && next.baseline !== previous.baseline) {
         onChangeRef.current(next.baseline);
+      }
+      if (previous && next.titleMode !== "static" && next.titleBaseline !== previous.titleBaseline) {
+        onTitleChangeRef.current?.(next.titleBaseline);
       }
     });
     return off;
@@ -158,7 +169,7 @@ export function FullscreenTextarea({
   const start = useCallback(async () => {
     if (activeIdRef.current) return;
     const id = crypto.randomUUID();
-    const next = createEditorSession({ id, title, locale, value });
+    const next = createEditorSession({ id, title, titleMode, locale, value });
     activeIdRef.current = id;
     sessionRef.current = next;
     setSession(next);
@@ -176,17 +187,24 @@ export function FullscreenTextarea({
       setSession(null);
       await clearEditorSession();
     }
-  }, [locale, title, value]);
+  }, [locale, title, titleMode, value]);
 
   const closeEditor = useCallback(async (commit: boolean) => {
     const current = sessionRef.current;
     const tabId = tabIdRef.current;
+    if (commit && current && validateEditorTitle(current.titleMode, current.title, locale)) {
+      setConfirmOpen(false);
+      return;
+    }
     activeIdRef.current = null;
     tabIdRef.current = null;
     sessionRef.current = null;
     setConfirmOpen(false);
     setSession(null);
-    if (commit && current) onChangeRef.current(current.draft);
+    if (commit && current) {
+      onChangeRef.current(current.draft);
+      if (current.titleMode !== "static") onTitleChangeRef.current?.(current.title.trim());
+    }
     await clearEditorSession();
     if (tabId != null) {
       try {
@@ -195,12 +213,12 @@ export function FullscreenTextarea({
         // tab already closed
       }
     }
-  }, []);
+  }, [locale]);
 
   const onExit = useCallback(() => {
     const current = sessionRef.current;
     if (!current) return;
-    if (current.draft !== current.baseline) {
+    if (isEditorSessionDirty(current)) {
       setConfirmOpen(true);
       return;
     }
