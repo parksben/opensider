@@ -1,9 +1,11 @@
 import type { AutomationCronJob, AutomationQuickCommand } from "@shared";
-import { CalendarClock, Clock, Plus, Repeat, Zap } from "lucide-react";
-import { useRef } from "react";
+import { CalendarClock, Clock, LoaderCircle, Pencil, Play, Plus, Repeat, Trash2, Zap } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 import { automationText, describeCron, formatAutomationTime, isOnceExpired, localizeAutomationError } from "../automation-copy";
 import type { Locale } from "../i18n";
+import type { AutomationRequester } from "./AutomationModal";
 import { AutomationSwitch } from "./AutomationSwitch";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
@@ -57,109 +59,270 @@ function hostStatusHint(locale: Locale, hostReady: boolean) {
 const cardClass =
   "flex cursor-pointer flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:border-[color-mix(in_oklab,var(--brass)_35%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_5%,var(--panel))] focus:outline-none focus-visible:border-[var(--brass)]";
 
+const actionButtonClass =
+  "inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors disabled:opacity-50";
+const actionNeutralClass =
+  "border-[var(--line)] bg-[var(--panel-2)] text-[var(--text)] hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]";
+const actionDangerClass =
+  "border-[color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] text-[var(--bad)] hover:border-[color-mix(in_oklab,var(--bad)_65%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_18%,var(--panel))]";
+
+type CardAction = "toggle" | "run" | "delete";
+
+function useCardActions(request: AutomationRequester, locale: Locale) {
+  const [pending, setPending] = useState<Record<string, CardAction>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const run = async (
+    id: string,
+    action: CardAction,
+    msg: { type: string; [key: string]: unknown },
+  ) => {
+    setPending((prev) => ({ ...prev, [id]: action }));
+    setErrors((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    try {
+      const reply = await request(msg);
+      if (reply.type === "automation.state" && reply.error) {
+        setErrors((prev) => ({
+          ...prev,
+          [id]: localizeAutomationError(reply.error, locale) ?? reply.error ?? "",
+        }));
+      }
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      setErrors((prev) => ({ ...prev, [id]: localizeAutomationError(raw, locale) ?? raw }));
+    } finally {
+      setPending((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
+  };
+  return { pending, errors, run };
+}
+
+function CardActionButton({
+  icon,
+  children,
+  onClick,
+  disabled,
+  busy,
+  danger,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  busy?: boolean;
+  danger?: boolean;
+}) {
+  return (
+    <RippleButton
+      hoverBg={false}
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
+      className={`${actionButtonClass} ${danger ? actionDangerClass : actionNeutralClass}`}
+    >
+      {busy ? <LoaderCircle size={11} className="animate-spin" /> : icon}
+      {children}
+    </RippleButton>
+  );
+}
+
 export function CronListPage({
   locale,
   crons,
   hostReady,
-  onToggle,
+  request,
   onNew,
+  onEdit,
   onOpen,
 }: {
   locale: Locale;
   crons: AutomationCronJob[];
   hostReady: boolean;
-  onToggle: (id: string, enabled: boolean) => void;
+  request: AutomationRequester;
   onNew: () => void;
+  onEdit: (id: string) => void;
   onOpen: (id: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const text = automationText(locale);
+  const { pending, errors, run } = useCardActions(request, locale);
+  const [deleteTarget, setDeleteTarget] = useState<AutomationCronJob>();
+
   return (
-    <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
-      <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
-        <ListToolbar title={text.cronsTitle} count={crons.length} newLabel={text.newTask} onNew={onNew} />
-        {hostStatusHint(locale, hostReady)}
-        {!hostReady && crons.length === 0 ? null : crons.length === 0 ? (
-          <EmptyState title={text.emptyCrons} hint={text.emptyCronsHint} />
-        ) : (
-          crons.map((job) => {
-            const status = job.lastRunStatus;
-            const running = status === "running" || job.runs?.some((run) => run.running);
-            const expired = isOnceExpired(job);
-            const Icon = job.scheduleKind === "once" ? CalendarClock : Repeat;
-            return (
-              <div
-                key={job.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => onOpen(job.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    onOpen(job.id);
+    <>
+      <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
+        <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
+          <ListToolbar title={text.cronsTitle} count={crons.length} newLabel={text.newTask} onNew={onNew} />
+          {hostStatusHint(locale, hostReady)}
+          {!hostReady && crons.length === 0 ? null : crons.length === 0 ? (
+            <EmptyState title={text.emptyCrons} hint={text.emptyCronsHint} />
+          ) : (
+            crons.map((job) => {
+              const status = job.lastRunStatus;
+              const running = status === "running" || job.runs?.some((item) => item.running);
+              const expired = isOnceExpired(job);
+              const Icon = job.scheduleKind === "once" ? CalendarClock : Repeat;
+              const action = pending[job.id];
+              const actionError = errors[job.id];
+              const statusTag = running
+                ? {
+                    label: text.runRunning,
+                    cls: "border-[color-mix(in_oklab,var(--warn)_40%,var(--line))] bg-[color-mix(in_oklab,var(--warn)_12%,var(--panel))] text-[var(--warn)]",
                   }
-                }}
-                className={cardClass}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Icon size={15} className="shrink-0 text-[var(--brass)]" />
-                    <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{job.name}</span>
+                : status === "ok"
+                  ? {
+                      label: text.runSuccess,
+                      cls: "border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_12%,var(--panel))] text-[var(--brass)]",
+                    }
+                  : status === "failed"
+                    ? {
+                        label: text.runFailed,
+                        cls: "border-[color-mix(in_oklab,var(--bad)_40%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_12%,var(--panel))] text-[var(--bad)]",
+                      }
+                    : null;
+              return (
+                <div
+                  key={job.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onOpen(job.id)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onOpen(job.id);
+                    }
+                  }}
+                  className={cardClass}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <Icon size={15} className="shrink-0 text-[var(--brass)]" />
+                      <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{job.name}</span>
+                      {statusTag ? (
+                        <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${statusTag.cls}`}>
+                          {statusTag.label}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div
+                      className="flex shrink-0 items-center"
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      {job.scheduleKind === "once" ? (
+                        expired ? (
+                          <span className="px-0.5 text-[10.5px] text-[var(--muted)]">{text.expired}</span>
+                        ) : null
+                      ) : (
+                        <div className={!hostReady || action ? "pointer-events-none opacity-60" : ""}>
+                          <AutomationSwitch
+                            enabled={job.enabled}
+                            label={job.enabled ? text.enabled : text.disabled}
+                            onChange={(next) =>
+                              void run(job.id, "toggle", {
+                                type: "automation.cron.setEnabled",
+                                id: job.id,
+                                enabled: next,
+                              })
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  {job.scheduleKind === "once" ? (
-                    expired ? (
-                      <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--panel-2)] px-2 py-0.5 text-[10.5px] text-[var(--muted)]">
-                        {text.expired}
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--muted)]">
+                    {job.scheduleKind === "once" ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Clock size={11} />
+                        {formatAutomationTime(job.runAt, locale)}
                       </span>
-                    ) : null
+                    ) : (
+                      <>
+                        <span className="min-w-0 truncate">{describeCron(job.cron, locale)}</span>
+                        {job.enabled && job.nextRunAt ? (
+                          <span>
+                            {text.nextRun}: {formatAutomationTime(job.nextRunAt, locale)}
+                          </span>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                  {actionError ? (
+                    <p className="m-0 truncate text-[11px] text-[var(--bad)]" title={actionError}>
+                      {actionError}
+                    </p>
+                  ) : job.lastError ? (
+                    <p
+                      className="m-0 truncate text-[11px] text-[var(--bad)]"
+                      title={localizeAutomationError(job.lastError, locale)}
+                    >
+                      {localizeAutomationError(job.lastError, locale)}
+                    </p>
                   ) : (
-                    <AutomationSwitch
-                      enabled={job.enabled}
-                      label={job.enabled ? text.enabled : text.disabled}
-                      onChange={(next) => onToggle(job.id, next)}
-                    />
+                    <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{job.prompt}</p>
                   )}
-                </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--muted)]">
-                  {job.scheduleKind === "once" ? (
-                    <span className="inline-flex items-center gap-1">
-                      <Clock size={11} />
-                      {formatAutomationTime(job.runAt, locale)}
-                    </span>
-                  ) : (
-                    <span className="min-w-0 truncate">{describeCron(job.cron, locale)}</span>
-                  )}
-                  {expired ? null : job.enabled ? (
-                    <span>
-                      {text.nextRun}: {formatAutomationTime(job.nextRunAt, locale)}
-                    </span>
-                  ) : (
-                    <span>{text.disabled}</span>
-                  )}
-                  {running ? (
-                    <span className="text-[var(--warn)]">{text.statusRunning}</span>
-                  ) : status === "ok" ? (
-                    <span className="text-[var(--brass)]">{text.runSuccess}</span>
-                  ) : status === "failed" ? (
-                    <span className="text-[var(--bad)]">{text.runFailed}</span>
-                  ) : null}
-                </div>
-                {job.lastError ? (
-                  <p
-                    className="m-0 truncate text-[11px] text-[var(--bad)]"
-                    title={localizeAutomationError(job.lastError, locale)}
+                  <div
+                    className="flex items-center justify-end gap-1.5"
+                    onClick={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => event.stopPropagation()}
                   >
-                    {localizeAutomationError(job.lastError, locale)}
-                  </p>
-                ) : (
-                  <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{job.prompt}</p>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
-    </OverlayScrollArea>
+                    <CardActionButton
+                      icon={<Play size={11} />}
+                      busy={action === "run" || running}
+                      disabled={!hostReady || Boolean(action) || running}
+                      onClick={() => void run(job.id, "run", { type: "automation.cron.run", id: job.id })}
+                    >
+                      {action === "run" || running ? text.running : text.runNow}
+                    </CardActionButton>
+                    <CardActionButton
+                      icon={<Pencil size={11} />}
+                      disabled={!hostReady || Boolean(action)}
+                      onClick={() => onEdit(job.id)}
+                    >
+                      {text.edit}
+                    </CardActionButton>
+                    <CardActionButton
+                      danger
+                      icon={<Trash2 size={11} />}
+                      disabled={!hostReady || Boolean(action)}
+                      onClick={() => setDeleteTarget(job)}
+                    >
+                      {text.delete}
+                    </CardActionButton>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </OverlayScrollArea>
+      {deleteTarget ? (
+        <ConfirmDialog
+          locale={locale}
+          title={`${text.delete} · ${deleteTarget.name}`}
+          message={text.deleteCronMessage}
+          cancelLabel={text.cancel}
+          confirmLabel={text.confirmDelete}
+          onCancel={() => setDeleteTarget(undefined)}
+          onConfirm={() => {
+            const target = deleteTarget;
+            setDeleteTarget(undefined);
+            void run(target.id, "delete", { type: "automation.cron.delete", id: target.id });
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -167,57 +330,123 @@ export function QuickListPage({
   locale,
   quicks,
   hostReady,
-  onToggle,
+  request,
   onNew,
   onOpen,
 }: {
   locale: Locale;
   quicks: AutomationQuickCommand[];
   hostReady: boolean;
-  onToggle: (id: string, enabled: boolean) => void;
+  request: AutomationRequester;
   onNew: () => void;
   onOpen: (id: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const text = automationText(locale);
+  const { pending, errors, run } = useCardActions(request, locale);
+  const [deleteTarget, setDeleteTarget] = useState<AutomationQuickCommand>();
+
   return (
-    <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
-      <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
-        <ListToolbar title={text.quicksTitle} count={quicks.length} newLabel={text.newTask} onNew={onNew} />
-        {hostStatusHint(locale, hostReady)}
-        {!hostReady && quicks.length === 0 ? null : quicks.length === 0 ? (
-          <EmptyState title={text.emptyQuicks} hint={text.emptyQuicksHint} />
-        ) : (
-          quicks.map((item) => (
-            <div
-              key={item.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => onOpen(item.id)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onOpen(item.id);
-                }
-              }}
-              className={cardClass}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Zap size={14} className="shrink-0 text-[var(--brass)]" />
-                  <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">#{item.name}</span>
+    <>
+      <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
+        <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
+          <ListToolbar title={text.quicksTitle} count={quicks.length} newLabel={text.newTask} onNew={onNew} />
+          {hostStatusHint(locale, hostReady)}
+          {!hostReady && quicks.length === 0 ? null : quicks.length === 0 ? (
+            <EmptyState title={text.emptyQuicks} hint={text.emptyQuicksHint} />
+          ) : (
+            quicks.map((item) => {
+              const action = pending[item.id];
+              const actionError = errors[item.id];
+              return (
+                <div
+                  key={item.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onOpen(item.id)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onOpen(item.id);
+                    }
+                  }}
+                  className={cardClass}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Zap size={14} className="shrink-0 text-[var(--brass)]" />
+                      <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">#{item.name}</span>
+                    </div>
+                    <div
+                      className="flex shrink-0 items-center"
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <div className={!hostReady || action ? "pointer-events-none opacity-60" : ""}>
+                        <AutomationSwitch
+                          enabled={item.enabled}
+                          label={item.enabled ? text.enabled : text.disabled}
+                          onChange={(next) =>
+                            void run(item.id, "toggle", {
+                              type: "automation.quick.setEnabled",
+                              id: item.id,
+                              enabled: next,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  {actionError ? (
+                    <p className="m-0 truncate text-[11px] text-[var(--bad)]" title={actionError}>
+                      {actionError}
+                    </p>
+                  ) : (
+                    <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{item.content}</p>
+                  )}
+                  <div
+                    className="flex items-center justify-end gap-1.5"
+                    onClick={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
+                    <CardActionButton
+                      icon={<Pencil size={11} />}
+                      disabled={!hostReady || Boolean(action)}
+                      onClick={() => onOpen(item.id)}
+                    >
+                      {text.edit}
+                    </CardActionButton>
+                    <CardActionButton
+                      danger
+                      icon={<Trash2 size={11} />}
+                      disabled={!hostReady || Boolean(action)}
+                      onClick={() => setDeleteTarget(item)}
+                    >
+                      {text.delete}
+                    </CardActionButton>
+                  </div>
                 </div>
-                <AutomationSwitch
-                  enabled={item.enabled}
-                  label={item.enabled ? text.enabled : text.disabled}
-                  onChange={(next) => onToggle(item.id, next)}
-                />
-              </div>
-              <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{item.content}</p>
-            </div>
-          ))
-        )}
-      </div>
-    </OverlayScrollArea>
+              );
+            })
+          )}
+        </div>
+      </OverlayScrollArea>
+      {deleteTarget ? (
+        <ConfirmDialog
+          locale={locale}
+          title={`${text.delete} · #${deleteTarget.name}`}
+          message={text.deleteQuickMessage}
+          cancelLabel={text.cancel}
+          confirmLabel={text.confirmDelete}
+          onCancel={() => setDeleteTarget(undefined)}
+          onConfirm={() => {
+            const target = deleteTarget;
+            setDeleteTarget(undefined);
+            void run(target.id, "delete", { type: "automation.quick.delete", id: target.id });
+          }}
+        />
+      ) : null}
+    </>
   );
 }

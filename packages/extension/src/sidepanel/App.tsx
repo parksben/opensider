@@ -3802,8 +3802,9 @@ export function App() {
                 locale={locale}
                 crons={automation.crons}
                 hostReady={status === "ready" || status === "idle"}
-                onToggle={(id, enabled) => sendRef.current({ type: "automation.cron.setEnabled", id, enabled })}
+                request={requestAutomation}
                 onNew={() => setAutomationDialog({ kind: "cron", view: "form" })}
+                onEdit={(id) => setAutomationDialog({ kind: "cron", view: "form", id })}
                 onOpen={(id) => setAutomationDialog({ kind: "cron", view: "runs", id })}
               />
             </div>
@@ -3814,7 +3815,7 @@ export function App() {
                 locale={locale}
                 quicks={automation.quicks}
                 hostReady={status === "ready" || status === "idle"}
-                onToggle={(id, enabled) => sendRef.current({ type: "automation.quick.setEnabled", id, enabled })}
+                request={requestAutomation}
                 onNew={() => setAutomationDialog({ kind: "quick", view: "form" })}
                 onOpen={(id) => setAutomationDialog({ kind: "quick", view: "form", id })}
               />
