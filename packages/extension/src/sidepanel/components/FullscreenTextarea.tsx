@@ -234,6 +234,7 @@ export function FullscreenTextarea({
         ? createPortal(
             <>
               <div
+                data-fullscreen-editor-active=""
                 className="fixed inset-0 z-[120] flex items-center justify-center bg-[var(--overlay)] p-6 backdrop-blur-[8px]"
                 role="dialog"
                 aria-modal="true"
