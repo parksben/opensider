@@ -29,6 +29,8 @@ export function ModalShell({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // 全屏编辑器的模糊蒙层与未保存确认浮在模态框之上，由它们自己处理 Esc。
+      if (document.querySelector("[data-fullscreen-editor-active]")) return;
       // 面板里可能还有别的 Esc 处理（输入框、菜单），别让它们抢走。
       event.stopImmediatePropagation();
       onClose();
