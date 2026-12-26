@@ -44,9 +44,7 @@ export function NavRail({
             side="left"
             aria-pressed={detached === true}
             onClick={() => onToggleDetached()}
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full hover:bg-[var(--hover)] ${
-              detached ? "bg-[var(--hover)] text-[var(--brass)]" : "text-[var(--text)]"
-            }`}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--hover)]"
           >
             {detached ? <ArrowRightToLine size={14} /> : <PictureInPicture2 size={14} />}
           </IconButton>
