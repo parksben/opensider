@@ -351,7 +351,7 @@ export function SessionDrawer({
       onPointerLeave={() => {
         if (variant === "overlay" && !interactionHold && !dragRef.current) onHoverLeave?.();
       }}
-      className={`flex h-full min-h-0 flex-col border-r border-[var(--line)] bg-[var(--panel)] ${
+      className={`flex h-full min-h-0 flex-col bg-[var(--panel)] ${
         variant === "overlay"
           ? `absolute inset-y-0 left-0 z-30 max-w-[calc(100%-16px)] shadow-2xl [transition:translate_300ms_ease-out,opacity_300ms_ease-out] ${
               open ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none -translate-x-full opacity-0"
