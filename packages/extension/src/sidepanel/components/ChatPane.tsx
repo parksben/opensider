@@ -865,7 +865,7 @@ export function ChatPane({
           </>
         ) : null}
       </div>
-      <div className="sticky bottom-0 bg-gradient-to-t from-[var(--ink)] via-[var(--ink)] to-transparent px-6 pb-3">
+      <div className="sticky bottom-0 bg-gradient-to-t from-[var(--surface)] via-[var(--surface)] to-transparent px-6 pb-3">
         <div className="relative">
           {awayFromBottom ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-4 flex justify-center">

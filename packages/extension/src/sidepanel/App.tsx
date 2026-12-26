@@ -3547,7 +3547,7 @@ export function App() {
   };
 
   if (!hydrated || !selected) {
-    return <div className="h-full bg-[var(--ink)]" />;
+    return <div className="h-full bg-[var(--surface)]" />;
   }
   const selectableAgents = enabledAgents(agents);
   const setupSelectedProviderId = pickAgentCandidate(selectableAgents, [selectedProviderId]);

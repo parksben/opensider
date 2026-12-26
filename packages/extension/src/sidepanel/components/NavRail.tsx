@@ -31,7 +31,7 @@ export function NavRail({
   return (
     <nav
       aria-label="OpenSider"
-      className="flex h-full w-11 shrink-0 flex-col items-center justify-center gap-1 bg-[color-mix(in_oklab,var(--panel)_88%,transparent)] py-2.5 backdrop-blur"
+      className="flex h-full w-11 shrink-0 flex-col items-center justify-center gap-1 bg-[var(--surface)] py-2.5"
     >
       {ITEMS.map((item) => {
         const Icon = item.icon;
@@ -59,7 +59,7 @@ export function NavRail({
               <span
                 aria-hidden
                 data-nav-dot={item.id}
-                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brass)] ring-2 ring-[color-mix(in_oklab,var(--panel)_88%,var(--ink))]"
+                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brass)] ring-2 ring-[var(--surface)]"
               />
             ) : null}
           </IconButton>
