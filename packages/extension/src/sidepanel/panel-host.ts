@@ -27,22 +27,7 @@ async function closeCurrentWindow(): Promise<void> {
 
 export async function openPanelWindow(): Promise<void> {
   const originWindowId = await currentWindowId();
-  const params = new URLSearchParams({ [PANEL_QUERY]: "window" });
-  if (originWindowId !== undefined) {
-    params.set(ORIGIN_WINDOW_QUERY, String(originWindowId));
-  }
-  await chrome.windows.create({
-    url: chrome.runtime.getURL(`src/sidepanel/index.html?${params.toString()}`),
-    type: "popup",
-    width: 460,
-    height: 820,
-    focused: true,
-  });
-  if (originWindowId === undefined) return;
-  const sidePanel = chrome.sidePanel as typeof chrome.sidePanel | undefined;
-  if (sidePanel && typeof sidePanel.close === "function") {
-    await sidePanel.close({ windowId: originWindowId }).catch(() => undefined);
-  }
+  await chrome.runtime.sendMessage({ type: "panel.detach", originWindowId });
 }
 
 export async function dockPanelToSidebar(): Promise<void> {

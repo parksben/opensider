@@ -2964,6 +2964,36 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     sendResponse({ ok: true, status: lastStatus });
     return true;
   }
+  if (msg?.type === "panel.detach") {
+    const originWindowId = typeof msg.originWindowId === "number" ? msg.originWindowId : undefined;
+    const params = new URLSearchParams({ panel: "window" });
+    if (originWindowId !== undefined) params.set("originWindowId", String(originWindowId));
+    void chrome.windows
+      .create({
+        url: chrome.runtime.getURL(`src/sidepanel/index.html?${params.toString()}`),
+        type: "popup",
+        width: 460,
+        height: 820,
+        focused: true,
+      })
+      .then(async (created) => {
+        if (originWindowId !== undefined) {
+          const sidePanel = chrome.sidePanel as typeof chrome.sidePanel | undefined;
+          if (sidePanel && typeof sidePanel.close === "function") {
+            await sidePanel.close({ windowId: originWindowId }).catch(() => undefined);
+          }
+        }
+        if (created?.id !== undefined) {
+          // Closing the side panel can hand focus back to the browser window; focus the
+          // new popup once more afterwards so it is visible above (not always-on-top).
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          await chrome.windows.update(created.id, { focused: true }).catch(() => undefined);
+        }
+      })
+      .catch((error) => console.warn("opensider: panel window open failed", error));
+    sendResponse({ ok: true });
+    return true;
+  }
   return false;
 });
 
