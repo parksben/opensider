@@ -1417,7 +1417,7 @@ const MessageThread = memo(function MessageThread({
                   title={t(locale, "deletePending")}
                   aria-label={t(locale, "deletePending")}
                   onClick={() => onDeletePending(message.id)}
-                  className="rounded p-0.5 hover:text-[var(--text)]"
+                  className="rounded p-0.5 text-[var(--bad)] hover:opacity-75"
                 >
                   <Trash2 size={12} />
                 </RippleButton>

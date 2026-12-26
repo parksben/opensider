@@ -78,11 +78,9 @@ const cardClass =
   "flex cursor-pointer flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:border-[color-mix(in_oklab,var(--brass)_35%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_5%,var(--panel))] focus:outline-none focus-visible:border-[var(--brass)]";
 
 const iconActionClass =
-  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors disabled:opacity-50";
-const iconActionNeutralClass =
-  "border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)] hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] hover:text-[var(--text)]";
-const iconActionDangerClass =
-  "border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)] hover:border-[color-mix(in_oklab,var(--bad)_55%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_12%,var(--panel))] hover:text-[var(--bad)]";
+  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50";
+const iconActionNeutralClass = "text-[var(--muted)] hover:text-[var(--text)]";
+const iconActionDangerClass = "text-[var(--bad)] hover:opacity-75";
 
 type CardAction = "toggle" | "run" | "delete";
 
@@ -202,6 +200,7 @@ export function CronListPage({
               const status = job.lastRunStatus;
               const running = status === "running" || job.runs?.some((item) => item.running);
               const expired = isOnceExpired(job);
+              const onceFuture = job.scheduleKind === "once" && (job.runAt ?? 0) > Date.now();
               const Icon = job.scheduleKind === "once" ? CalendarClock : Repeat;
               const action = pending[job.id];
               const actionError = errors[job.id];
@@ -236,7 +235,7 @@ export function CronListPage({
                   }}
                   className={cardClass}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <Icon size={15} className="shrink-0 text-[var(--brass)]" />
                       <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{job.name}</span>
@@ -276,7 +275,7 @@ export function CronListPage({
                         disabled={!hostReady || Boolean(action)}
                         onClick={() => setDeleteTarget(job)}
                       />
-                      {job.scheduleKind === "once" ? (
+                      {job.scheduleKind === "once" && !onceFuture ? (
                         expired ? (
                           <span className="ml-1 px-0.5 text-[10.5px] text-[var(--muted)]">{text.expired}</span>
                         ) : null

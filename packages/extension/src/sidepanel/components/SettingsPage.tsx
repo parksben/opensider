@@ -135,7 +135,7 @@ export function SettingsPage({
               </span>
             </RippleButton>
             <RippleButton onClick={onShowUninstall} className={`${actionClass} hover:text-[var(--bad)]`}>
-              <Trash2 size={13} className="shrink-0" />
+              <Trash2 size={13} className="shrink-0 text-[var(--bad)]" />
               <span className="min-w-0 truncate">{label("uninstallAction")}</span>
             </RippleButton>
           </div>

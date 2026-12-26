@@ -546,7 +546,7 @@ export function SessionDrawer({
                                           : { id: session.id, title: displayTitle(session, locale) },
                                       );
                                     }}
-                                    className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] disabled:opacity-40"
+                                    className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--bad)] disabled:opacity-40"
                                   >
                                     <Trash2 size={12} />
                                   </IconButton>
