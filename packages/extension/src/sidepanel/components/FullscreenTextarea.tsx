@@ -217,19 +217,21 @@ export function FullscreenTextarea({
         placeholder={placeholder}
         className={`${textareaCls} ${minHeightClass}`}
       />
-      <RippleButton
-        hoverBg={false}
-        className="absolute right-1.5 top-1.5 z-10 inline-flex h-6 items-center gap-1 rounded border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_88%,transparent)] px-1.5 text-[10.5px] text-[var(--muted)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:text-[var(--text)]"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          void start();
-        }}
-      >
-        <Maximize2 size={11} aria-hidden />
-        {text.fullscreenEdit}
-      </RippleButton>
+      <div className="absolute right-1.5 top-1.5 z-10">
+        <RippleButton
+          hoverBg={false}
+          className="inline-flex h-6 items-center gap-1 rounded border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_88%,transparent)] px-1.5 text-[10.5px] text-[var(--muted)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:text-[var(--text)]"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void start();
+          }}
+        >
+          <Maximize2 size={11} aria-hidden />
+          {text.fullscreenEdit}
+        </RippleButton>
+      </div>
       {session
         ? createPortal(
             <>

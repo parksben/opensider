@@ -26,8 +26,17 @@ body,
   background: var(--panel);
 }
 
+.editor-summary {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 24px;
+}
+
 .editor-title {
   min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -64,8 +73,32 @@ body,
 
 .editor-actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 5px;
+}
+
+.editor-action-wrap {
+  display: inline-flex;
+  flex: none;
+}
+
+.editor-tooltip {
+  position: fixed;
+  z-index: 110;
+  max-width: calc(100vw - 16px);
+  white-space: pre-line;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  padding: 4px 8px;
+  text-align: left;
+  font-size: 11px;
+  color: var(--text);
+  box-shadow:
+    0 10px 15px -3px rgb(0 0 0 / 0.1),
+    0 4px 6px -4px rgb(0 0 0 / 0.1);
+  pointer-events: none;
 }
 
 .editor-action {
@@ -199,8 +232,13 @@ body,
     padding: 10px 14px;
   }
 
-  .editor-meta {
+  .editor-summary {
     width: 100%;
-    justify-content: space-between;
+    flex: none;
+  }
+
+  .editor-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }
