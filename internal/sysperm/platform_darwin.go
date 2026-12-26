@@ -701,16 +701,45 @@ func allPermissionServices() []string {
 }
 
 func staleTCCServices(statuses map[Capability]Status) []string {
+	return staleTCCServicesFor(orderedCapabilities, statuses)
+}
+
+// staleTCCServicesFor returns the TCC services to clear for the requested
+// capabilities whose live helper status is still needs_action. macOS can keep
+// showing an old ad-hoc-signed Helper record's switch as enabled even though
+// the current cdhash is no longer trusted; clearing that bundle's record
+// before opening System Settings lets the user grant against the current
+// Helper instead of facing an already-on switch that cannot be toggled on.
+func staleTCCServicesFor(capabilities []Capability, statuses map[Capability]Status) []string {
+	seen := map[string]bool{}
 	var services []string
-	for _, capability := range orderedCapabilities {
+	for _, capability := range capabilities {
 		if statuses[capability] != StatusNeedsAction {
 			continue
 		}
-		if name := permissionServiceName(capability); name != "" {
-			services = append(services, name)
+		name := permissionServiceName(capability)
+		if name == "" || seen[name] {
+			continue
 		}
+		seen[name] = true
+		services = append(services, name)
 	}
 	return services
+}
+
+// resetStaleTCCBeforeAuthorize clears stale needs_action records for the
+// capabilities the user just asked to authorize. It never touches granted or
+// unknown capabilities, so valid grants stay intact.
+func resetStaleTCCBeforeAuthorize(capabilities []Capability, statuses map[Capability]Status) {
+	services := staleTCCServicesFor(capabilities, statuses)
+	if len(services) == 0 {
+		return
+	}
+	if err := resetHelperTCC(services); err != nil {
+		log.Log("permission helper stale tcc reset before authorize failed: " + err.Error())
+		return
+	}
+	log.Log("permission helper stale tcc reset before authorize: " + strings.Join(services, ","))
 }
 
 func resetHelperTCC(services []string) error {
@@ -719,7 +748,7 @@ func resetHelperTCC(services []string) error {
 		if service == "" {
 			continue
 		}
-		out, err := exec.Command("tccutil", "reset", service, helperBundleID).CombinedOutput()
+		out, err := exec.Command("/usr/bin/tccutil", "reset", service, helperBundleID).CombinedOutput()
 		if err != nil {
 			text := strings.TrimSpace(string(out))
 			// A missing LaunchServices registration does not mean there is no stale
@@ -1006,6 +1035,11 @@ func platformOpen(capabilities []Capability, locale string) (Report, error) {
 		report.Opened = true
 		return report, nil
 	}
+	requested := capabilities
+	if len(requested) == 0 {
+		requested = AllCapabilities()
+	}
+	resetStaleTCCBeforeAuthorize(requested, statuses)
 	spec := buildUISpec(statuses, capabilities, locale, app, true)
 	raw, err := json.Marshal(spec)
 	if err != nil {

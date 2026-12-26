@@ -62,6 +62,30 @@ func TestStaleTCCServices(t *testing.T) {
 	}
 }
 
+func TestStaleTCCServicesForOnlyRequestedNeedsAction(t *testing.T) {
+	statuses := map[Capability]Status{
+		Microphone:    StatusNeedsAction,
+		Screen:        StatusNeedsAction,
+		Accessibility: StatusNeedsAction,
+		Automation:    StatusUnknown,
+	}
+	got := staleTCCServicesFor([]Capability{Accessibility}, statuses)
+	if len(got) != 1 || got[0] != "Accessibility" {
+		t.Fatalf("accessibility-only reset = %v, want [Accessibility]", got)
+	}
+	got = staleTCCServicesFor([]Capability{Accessibility, Microphone, Automation}, statuses)
+	want := []string{"Accessibility", "Microphone"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("requested stale reset = %v, want %v", got, want)
+	}
+	if got := staleTCCServicesFor([]Capability{Automation}, statuses); len(got) != 0 {
+		t.Fatalf("unknown capability must not be reset: %v", got)
+	}
+	if got := staleTCCServicesFor([]Capability{Screen}, map[Capability]Status{Screen: StatusGranted}); len(got) != 0 {
+		t.Fatalf("granted capability must not be reset: %v", got)
+	}
+}
+
 func TestParseSystemVersion(t *testing.T) {
 	cases := []struct {
 		raw  string
