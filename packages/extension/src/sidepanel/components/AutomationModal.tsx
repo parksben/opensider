@@ -749,7 +749,6 @@ function QuickFormModal({
             fullscreenHint="page"
           />
         </Field>
-        <p className="m-0 text-[10.5px] leading-relaxed text-[var(--muted)]">{text.quickTriggerHint}</p>
       </OverlayScrollArea>
       <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-[var(--line)] px-3 py-2.5">
         <RippleButton hoverBg={false} onClick={onClose} className={secondaryBtn} disabled={saving}>
