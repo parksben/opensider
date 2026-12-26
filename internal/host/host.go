@@ -313,12 +313,13 @@ func (h *Host) setHostState(state, errText string) {
 
 func (h *Host) sendAgents() {
 	h.mu.Lock()
-	agents := h.lastAgents
+	agents := append([]protocol.AgentInfo{}, h.lastAgents...)
 	var selected string
 	if h.currentAgent != nil {
 		selected = h.currentAgent.Profile.ID
 	}
 	h.mu.Unlock()
+	agents = decorateAgentInfos(agents)
 	if agents == nil {
 		agents = []protocol.AgentInfo{}
 	}
@@ -1142,6 +1143,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		return nil
 	case "agents.detect":
 		return h.scanAgents()
+	case "agent.setEnabled":
+		h.handleAgentSetEnabled(msg)
+		return nil
 	case "skills.refresh":
 		h.handleSkillsRefresh()
 		return nil

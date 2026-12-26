@@ -427,6 +427,7 @@ export type AgentInfo = {
   installed: boolean;
   hint?: string;
   caps: AgentCaps;
+  disabled?: boolean;
 };
 
 export type AgentProgress = {
@@ -466,6 +467,7 @@ export type SkillSource =
 export type ExtToHost =
   | { type: "hello" }
   | { type: "agents.detect" }
+  | { type: "agent.setEnabled"; requestId: string; id: string; enabled: boolean }
   | { type: "skills.refresh" }
   | {
       type: "agent.connect";
@@ -764,6 +766,7 @@ export type HostToExt =
   | { type: "ui.state.saved"; savedAt?: string; ok?: boolean; error?: string }
   | { type: "status"; state: HostStatusState; error?: string }
   | { type: "agents"; agents: AgentInfo[]; selectedId?: string }
+  | { type: "agent.enableResult"; requestId: string; id: string; enabled: boolean; ok: boolean; error?: string }
   | { type: "agent.progress"; progress: AgentProgress }
   | { type: "session"; sessionId: string; replay?: boolean; created?: boolean; forked?: boolean; running?: boolean; requestId?: string }
   /** 归档正文分片；error 非空时没有 data。拼法同 ui.state 的 StateChunkSink。 */

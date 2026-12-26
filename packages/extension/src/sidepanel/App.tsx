@@ -70,6 +70,7 @@ import { BindRegistry, findSessionIdByAcpId } from "./session-bind";
 import { IDLE_STEER_BOUNDARY, steerBoundaryStep, type SteerBoundaryState } from "./steer-boundary";
 import { cardBelongsToSession, sessionAcpIds } from "./session-ids";
 import { optionApplyKey, optionMemoryFor, planOptionMemory, rememberOption, type AgentOptionMemory } from "./agent-option-memory";
+import { enabledAgents, isLastEnabledAgent, pickAgentCandidate } from "./agent-selection";
 import { adoptableCurrentId, modelForSession, withSessionModel } from "./model-memory";
 import {
   canAutoPopupRelease,
@@ -210,6 +211,7 @@ export function App() {
   const [automationDialog, setAutomationDialog] = useState<AutomationDialogState | null>(null);
   const [automationHistoryId, setAutomationHistoryId] = useState<string | null>(null);
   const automationPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
+  const agentPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
   const [drawerPinned, setDrawerPinned] = useState(false);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
   const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
@@ -336,7 +338,7 @@ export function App() {
   const rollbackRef = useRef<{ providerId: string; wasReady: boolean } | null>(null);
   const skipIdleConnectRef = useRef(false);
   /** 切换 Agent 前的高危确认：跑着的任务会被 Host 停掉旧 runtime 而中断，先问一句。 */
-  const [agentSwitch, setAgentSwitch] = useState<{ providerId: string; running: number }>();
+  const [agentSwitch, setAgentSwitch] = useState<{ providerId: string; running: number; restoreAgentId?: string }>();
   // Host 是否已经扫完 Agent 列表（agents / idle 任一条到过）。自动连接的判断要等它。
   const hostScannedRef = useRef(false);
   const agentsRef = useRef<AgentInfo[]>([]);
@@ -659,7 +661,7 @@ export function App() {
   };
 
   const requestConnect = (providerId: string, via: "user" | "auto" = "user") => {
-    if (!providerId) return;
+    if (!providerId || !enabledAgents(agentsRef.current).some((agent) => agent.id === providerId)) return;
     // 用户自己发的（点 Agent、点连接）：取消标记到此为止，以后照常自动连。
     if (via === "user") skipIdleConnectRef.current = false;
     if (connectedProviderRef.current === providerId && statusRef.current === "ready") return;
@@ -722,7 +724,7 @@ export function App() {
     // Host 还没扫完 Agent 列表（只报过 starting）：这会儿连上去会和它自己的扫描撞车。
     if (!hostScannedRef.current) return "";
     if (statusRef.current !== "idle" && statusRef.current !== "starting") return "";
-    return selectedProviderRef.current || list[0]?.id || "";
+    return pickAgentCandidate(list, [selectedProviderRef.current]);
   };
 
   /**
@@ -732,7 +734,7 @@ export function App() {
    * 那是恢复、不是切换；点子已经连着的那家也不弹（requestConnect 本来就会自己 return）。
    */
   const pickAgent = (providerId: string) => {
-    if (!providerId) return;
+    if (!providerId || !enabledAgents(agentsRef.current).some((agent) => agent.id === providerId)) return;
     if (providerId === connectedProviderRef.current && statusRef.current === "ready") {
       // 已经连着这家：`requestConnect` 会直接返回，所以这里必须自己把「显示」纠正回来。
       // 显示和真正连着的不一致时（典型是旧镜像回灌过状态），用户点它就是在说「我要这家」——
@@ -766,6 +768,33 @@ export function App() {
     if (!target) return;
     finishAllTurns();
     requestConnect(target.providerId);
+  };
+
+  const setAgentEnabled = useCallback((id: string, enabled: boolean) => {
+    return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      const requestId = crypto.randomUUID();
+      const timer = window.setTimeout(() => {
+        agentPendingRef.current.delete(requestId);
+        resolve({ ok: false, error: "timeout" });
+      }, 10_000);
+      agentPendingRef.current.set(requestId, (msg) => {
+        window.clearTimeout(timer);
+        if (msg.type === "agent.enableResult") resolve({ ok: msg.ok, error: msg.error });
+        else resolve({ ok: false });
+      });
+      sendRef.current({ type: "agent.setEnabled", requestId, id, enabled });
+    });
+  }, []);
+
+  const toggleAgentEnabled = async (id: string, enabled: boolean) => {
+    if (!enabled && isLastEnabledAgent(agentsRef.current, id)) return;
+    await setAgentEnabled(id, enabled);
+  };
+
+  const cancelAgentSwitch = () => {
+    const target = agentSwitch;
+    setAgentSwitch(undefined);
+    if (target?.restoreAgentId) void setAgentEnabled(target.restoreAgentId, true);
   };
 
   const cancelConnect = () => {
@@ -1368,11 +1397,33 @@ export function App() {
       settleAutomationRequest(msg.requestId, msg);
       return;
     }
+    if (msg.type === "agent.enableResult") {
+      const settle = agentPendingRef.current.get(msg.requestId);
+      if (settle) {
+        agentPendingRef.current.delete(msg.requestId);
+        settle(msg);
+      }
+      return;
+    }
     if (msg.type === "agents") {
       setSawAgents(true);
       setAgents(msg.agents);
-      if (!selectedProviderRef.current && msg.agents[0]) {
-        setSelectedProviderId(msg.agents[0].id);
+      agentsRef.current = msg.agents;
+      const selectable = enabledAgents(msg.agents);
+      const current = selectedProviderRef.current;
+      const currentEnabled = Boolean(current) && selectable.some((agent) => agent.id === current);
+      const fallback = pickAgentCandidate(selectable, [current]);
+      if (!currentEnabled && fallback) {
+        if (current && statusRef.current === "ready" && connectedProviderRef.current === current) {
+          if (runningIdsRef.current.size > 0) {
+            setAgentSwitch({ providerId: fallback, running: runningIdsRef.current.size, restoreAgentId: current });
+          } else {
+            requestConnect(fallback);
+          }
+        } else {
+          selectedProviderRef.current = fallback;
+          setSelectedProviderId(fallback);
+        }
       }
       // 扫完了（不管扫没扫到 CLI）：从现在起可以按状态快照自动连。
       hostScannedRef.current = true;
@@ -3498,6 +3549,8 @@ export function App() {
   if (!hydrated || !selected) {
     return <div className="h-full bg-[var(--ink)]" />;
   }
+  const selectableAgents = enabledAgents(agents);
+  const setupSelectedProviderId = pickAgentCandidate(selectableAgents, [selectedProviderId]);
 
   // 版本信息只算一次：设置页、更新模态窗与导航栏更新徽标都用它。
   // 三行同口径：不带 tag 的 v 前缀（version.ts 的 displayVersion）。
@@ -3612,8 +3665,8 @@ export function App() {
             ) : !onboardingCompleted ? (
               <AgentSetup
                 locale={locale}
-                agents={agents}
-                selectedId={selectedProviderId}
+                agents={selectableAgents}
+                selectedId={setupSelectedProviderId}
                 connecting={status === "connecting"}
                 scanning={!sawAgents && status !== "idle" && status !== "ready" && status !== "connecting"}
                 progress={progress}
@@ -3640,7 +3693,7 @@ export function App() {
               models={models}
               modelId={selectedModelId}
               showModelPicker={status === "ready" && models.length > 0}
-              agents={agents}
+              agents={selectableAgents}
               selectedProviderId={selectedProviderId}
               onSelectAgent={pickAgent}
               connecting={status === "connecting"}
@@ -3832,7 +3885,7 @@ export function App() {
                 progress={progress}
                 error={error}
                 scanning={scanning}
-                onSelect={pickAgent}
+                onToggleAgent={toggleAgentEnabled}
                 onCancel={cancelConnect}
                 onRetry={retryAgents}
               />
@@ -3955,7 +4008,7 @@ export function App() {
           ).replace("{n}", String(agentSwitch.running))}
           cancelLabel={t(locale, "switchAgentCancel")}
           confirmLabel={t(locale, "switchAgentConfirm")}
-          onCancel={() => setAgentSwitch(undefined)}
+          onCancel={cancelAgentSwitch}
           onConfirm={confirmAgentSwitch}
         />
       ) : null}
@@ -3964,6 +4017,7 @@ export function App() {
         automation={automation}
         meta={{
           ...automationMeta,
+          agents: selectableAgents,
           modelByProvider: selectedModelByProvider,
           recent: {
             providerId: selectedProviderId,

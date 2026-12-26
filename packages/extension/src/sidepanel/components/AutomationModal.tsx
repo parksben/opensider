@@ -23,6 +23,7 @@ import {
   type RegularSchedule,
 } from "../automation-copy";
 import type { Locale } from "../i18n";
+import { enabledAgents, pickAgentCandidate } from "../agent-selection";
 import { DateTimePicker } from "./DateTimePicker";
 import { FullscreenTextarea } from "./FullscreenTextarea";
 import { ModalShell } from "./ModalShell";
@@ -204,14 +205,14 @@ function CronFormModal({
   onClose: () => void;
 }) {
   const text = automationText(locale);
+  const selectableAgents = enabledAgents(meta.agents);
   const [form, setForm] = useState<CronFormState>(() => {
     if (!job) {
-      const providerId =
-        meta.recent?.providerId?.trim() ||
-        meta.defaults?.providerId ||
-        meta.currentProviderId ||
-        meta.agents?.[0]?.id ||
-        "";
+      const providerId = pickAgentCandidate(selectableAgents, [
+        meta.recent?.providerId,
+        meta.defaults?.providerId,
+        meta.currentProviderId,
+      ]);
       const recentModel =
         meta.recent?.providerId === providerId ? (meta.recent?.modelId?.trim() || "") : "";
       const regular = { ...DEFAULT_REGULAR_SCHEDULE };
@@ -230,6 +231,17 @@ function CronFormModal({
     }
     const cron = job.cron || buildRegularCron(DEFAULT_REGULAR_SCHEDULE);
     const regular = parseRegularCron(cron);
+    const providerId = pickAgentCandidate(selectableAgents, [
+      job.providerId,
+      meta.recent?.providerId,
+      meta.defaults?.providerId,
+      meta.currentProviderId,
+    ]);
+    const modelId =
+      providerId === job.providerId
+        ? job.modelId || ""
+        : (meta.recent?.providerId === providerId ? (meta.recent?.modelId?.trim() || "") : "") ||
+          recentModelFor(providerId, meta);
     return {
       name: job.name,
       prompt: job.prompt,
@@ -238,8 +250,8 @@ function CronFormModal({
       cron,
       regular: regular ?? { ...DEFAULT_REGULAR_SCHEDULE },
       runAtMs: job.runAt ?? 0,
-      providerId: job.providerId,
-      modelId: job.modelId || "",
+      providerId,
+      modelId,
       workspace: job.workspace || meta.workspace || "",
     };
   });
@@ -259,7 +271,7 @@ function CronFormModal({
         ? describeCron(normalizedCron, locale)
         : "";
   const modelKnown = modelOptions.some((model) => model.id === form.modelId);
-  const providerKnown = Boolean((meta.agents ?? []).some((agent) => agent.id === form.providerId));
+  const providerKnown = Boolean(selectableAgents.some((agent) => agent.id === form.providerId));
   const modelLoadHint =
     !modelsLoading && form.providerId
       ? (modelsError ?? (modelOptions.length === 0 ? text.notFound : undefined))
@@ -584,20 +596,19 @@ function CronFormModal({
           <Field label={text.agent}>
             <SelectField
               value={form.providerId}
-              disabled={(meta.agents ?? []).length === 0}
+              disabled={selectableAgents.length === 0}
               onChange={(value) => {
                 setModelOptions([]);
                 setModelsLoading(Boolean(value));
                 setForm((current) => ({ ...current, providerId: value, modelId: "" }));
               }}
             >
-              {(meta.agents ?? []).length === 0 ? <option value="">{text.notFound}</option> : null}
-              {(meta.agents ?? []).map((agent) => (
+              {selectableAgents.length === 0 ? <option value="">{text.notFound}</option> : null}
+              {selectableAgents.map((agent) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.name}
                 </option>
               ))}
-              {form.providerId && !providerKnown ? <option value={form.providerId}>{form.providerId}</option> : null}
             </SelectField>
             {modelLoadHint ? (
               <span className="truncate text-[10px] leading-snug text-[var(--bad)]" title={modelLoadHint}>

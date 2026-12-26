@@ -68,6 +68,7 @@ func (h *Host) automationExtras() map[string]any {
 		current = h.currentAgent.Profile.ID
 	}
 	h.mu.Unlock()
+	agents = enabledAgentInfos(decorateAgentInfos(agents))
 	extras := map[string]any{
 		"agents":            agents,
 		"models":            models,

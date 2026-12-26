@@ -1,10 +1,11 @@
 import type { AgentInfo, AgentProgress, HostStatusState } from "@shared";
 import { Bot, Check, LoaderCircle } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { progressPercent, progressText } from "../progress-label";
 import { AgentSetup } from "./AgentSetup";
+import { IconButton } from "./IconButton";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
@@ -16,7 +17,7 @@ export function AgentPage({
   progress,
   error,
   scanning,
-  onSelect,
+  onToggleAgent,
   onCancel,
   onRetry,
 }: {
@@ -27,14 +28,16 @@ export function AgentPage({
   progress?: AgentProgress;
   error?: string;
   scanning?: boolean;
-  onSelect: (id: string) => void;
+  onToggleAgent: (id: string, enabled: boolean) => Promise<void> | void;
   onCancel?: () => void;
   onRetry: () => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [pendingId, setPendingId] = useState<string>();
   const connecting = status === "connecting";
   const selected = agents.find((item) => item.id === selectedId);
+  const enabledCount = agents.filter((agent) => !agent.disabled).length;
 
   if (!connecting && (scanning || agents.length === 0)) {
     return (
@@ -46,7 +49,7 @@ export function AgentPage({
         scanning={scanning}
         progress={progress}
         error={error}
-        onSelect={onSelect}
+        onSelect={() => undefined}
         onRetry={onRetry}
       />
     );
@@ -55,7 +58,6 @@ export function AgentPage({
   return (
     <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
       <div className="mx-auto flex w-full max-w-[36rem] flex-col gap-2.5 px-3.5 py-4">
-        <p className="m-0 px-0.5 text-[11.5px] text-[var(--muted)]">{label("agentPageHint")}</p>
         {connecting ? (
           <div className="flex flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
             <div className="flex items-center justify-between gap-2">
@@ -92,17 +94,19 @@ export function AgentPage({
         <div className="flex flex-col gap-2">
           {agents.map((agent) => {
             const active = status === "ready" && agent.id === selectedId;
+            const locked = !agent.disabled && enabledCount <= 1;
+            const busy = connecting || pendingId === agent.id;
+            const switchLabel = locked ? label("agentKeepOne") : agent.name;
             return (
-              <RippleButton
+              <div
                 key={agent.id}
-                disabled={connecting}
-                aria-pressed={active}
-                onClick={() => onSelect(agent.id)}
-                className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left disabled:opacity-60 ${
+                data-agent-card={agent.id}
+                data-agent-active={active ? "true" : undefined}
+                className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 ${
                   active
                     ? "border-[color-mix(in_oklab,var(--brass)_55%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_11%,var(--panel))]"
-                    : "border-[var(--line)] bg-[var(--panel)] hover:bg-[var(--hover)]"
-                }`}
+                    : "border-[var(--line)] bg-[var(--panel)]"
+                } ${agent.disabled ? "opacity-75" : ""}`}
               >
                 <span
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
@@ -123,13 +127,44 @@ export function AgentPage({
                     </span>
                   ) : null}
                 </span>
-                {active ? (
-                  <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--brass)]">
-                    <Check size={13} />
-                    {label("agentActive")}
-                  </span>
-                ) : null}
-              </RippleButton>
+                <div className="flex shrink-0 items-center gap-2">
+                  {active ? (
+                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--brass)]">
+                      <Check size={13} />
+                      {label("agentActive")}
+                    </span>
+                  ) : null}
+                  <IconButton
+                    label={switchLabel}
+                    tooltip={locked ? label("agentKeepOne") : false}
+                    side="left"
+                    ripple={false}
+                    role="switch"
+                    aria-checked={!agent.disabled}
+                    aria-disabled={locked || busy || undefined}
+                    disabled={connecting || pendingId === agent.id}
+                    onClick={() => {
+                      if (locked || busy) return;
+                      setPendingId(agent.id);
+                      void Promise.resolve(onToggleAgent(agent.id, Boolean(agent.disabled))).finally(() =>
+                        setPendingId((current) => (current === agent.id ? undefined : current)),
+                      );
+                    }}
+                    className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                      !agent.disabled
+                        ? "border-[color-mix(in_oklab,var(--brass)_55%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_35%,var(--panel))]"
+                        : "border-[var(--line)] bg-[var(--panel-2)]"
+                    } ${locked ? "cursor-not-allowed opacity-60" : ""}`}
+                  >
+                    <span
+                      aria-hidden
+                      className={`absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-[var(--text)] shadow-sm transition-transform ${
+                        !agent.disabled ? "translate-x-4" : "translate-x-0"
+                      }`}
+                    />
+                  </IconButton>
+                </div>
+              </div>
             );
           })}
         </div>
