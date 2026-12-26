@@ -1257,3 +1257,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 | ACP 拒绝 `auto` | Auto 只表示不指定；不调用 set_model / set_config_option |
 
 - 顶部标题栏：居中标题只渲染文案，不再渲染标题左侧的 tab 图标（`MessageSquare` / `Bot` / `Settings`）；`Header` 不再引入 `COMPOSER_ICON_PX`。
+
+## 本地仓库并行开发指引（2026-12-26）
+
+`internal/host/worktree.go` 的 `worktreePromptPreamble()` 返回 `[OpenSider worktree]` 块，由 `handlePrompt` 在每轮 prompt 中注入（顺序：`skillPrefix` → `automationPromptPreamble()` → `worktreePromptPreamble()` → 标签页块 → 用户文本），并同步写入 `internal/workspace/agents.md` 模板生成 `AGENTS.md` / `CLAUDE.md`。内容要求 Agent 修改本地仓库前先检查是否已有其他 Agent 任务在同一工程工作（其他活跃会话、`git worktree list`、未提交改动等）；存在或不确定并发时优先创建独立分支的 `git worktree`，不直接改共享 checkout、不动其他 worktree 及未提交改动；完成后汇报 worktree 路径、分支、改动与测试摘要，并请用户确认是否提交和合并，未经确认不得提交或合并。VS Code 端通过同构的 prompt 指引注入（见 `opensider-vscode` 的 TECH_DESIGN）。
