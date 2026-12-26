@@ -46,6 +46,7 @@ import {
 } from "./page-pick";
 import { captureViewport } from "./screenshot";
 import { splitStateText, StateChunkSink } from "./state-transfer";
+import { runningAutomationCount } from "./automation-running";
 import {
   type ControlSnapshot,
   anchorFor,
@@ -298,6 +299,7 @@ function remember(msg: HostToExt): void {
       error: undefined,
       savedId: undefined,
     } as HostToExt;
+    setAutomationRunning(runningAutomationCount(msg.crons));
   }
 }
 
@@ -535,8 +537,9 @@ function connectNative(force = false): void {
       reportMissing(error);
       return;
     }
-    // 宿主真的断开：在跑的一轮随之消失，别把徽标与补发缓存留在那儿。
+    // 宿主真的断开：在跑的一轮与定时任务计数随之消失，别把徽标与补发缓存留在那儿。
     clearLiveTracking();
+    clearAutomationTracking();
     broadcast({
       type: "status",
       state: "error",
@@ -546,6 +549,7 @@ function connectNative(force = false): void {
 
   try {
     nativePort.postMessage({ type: "hello" } satisfies ExtToHost);
+    nativePort.postMessage({ type: "automation.list" } satisfies ExtToHost);
     clearMissingRetry();
     if (lastStatus.type === "status" && lastStatus.state === "starting") {
       armStartingWatchdog();
@@ -774,7 +778,7 @@ const KEEPALIVE_MS = 20_000;
 let keepAliveTimer = 0;
 
 function syncKeepAlive(): void {
-  if (liveTurns.size > 0) {
+  if (liveTurns.size > 0 || automationRunning > 0) {
     if (keepAliveTimer) return;
     keepAliveTimer = setInterval(() => {
       void chrome.runtime.getPlatformInfo().catch(() => undefined);
@@ -788,6 +792,8 @@ function syncKeepAlive(): void {
 /** Toolbar state currently painted, so the same badge / title is not re-set needlessly. */
 let lastActionState: { count: number; locale: "zh" | "en" } | undefined;
 let actionLocale: "zh" | "en" = "en";
+/** Running scheduled-task runs reported by the host's automation.state pushes. */
+let automationRunning = 0;
 /** What arrived while no panel was connected, per ACP session (see replayMissedTurn). */
 const missedTurns = new Map<string, { updates: AcpUpdateMessage[]; messages: HostToExt[]; bytes: number }>();
 /** Anything above this is not worth holding in the worker's memory; new items stop piling. */
@@ -807,9 +813,17 @@ async function loadActionLocale(): Promise<void> {
   updateActionBadge(true);
 }
 
-/** Paint the toolbar badge / tooltip from `liveTurns` (see REQUIREMENTS «后台任务»). */
+function setAutomationRunning(next: number): void {
+  const safe = Number.isFinite(next) && next > 0 ? Math.floor(next) : 0;
+  if (safe === automationRunning) return;
+  automationRunning = safe;
+  syncKeepAlive();
+  updateActionBadge();
+}
+
+/** Paint the toolbar badge / tooltip from live chat turns + running scheduled tasks. */
 function updateActionBadge(force = false): void {
-  const count = liveTurns.size;
+  const count = liveTurns.size + automationRunning;
   if (!force && lastActionState?.count === count && lastActionState.locale === actionLocale) return;
   lastActionState = { count, locale: actionLocale };
   const running = count > 0;
@@ -822,6 +836,9 @@ function updateActionBadge(force = false): void {
     void chrome.action.setTitle({ title });
     if (running) {
       void chrome.action.setBadgeBackgroundColor({ color: "#34A853" });
+      if (typeof chrome.action.setBadgeTextColor === "function") {
+        void chrome.action.setBadgeTextColor({ color: "#FFFFFF" });
+      }
       void chrome.action.setBadgeText({ text: count > 9 ? "9+" : String(count) });
     } else {
       void chrome.action.setBadgeText({ text: "" });
@@ -866,6 +883,14 @@ function clearLiveTracking(): void {
   pendingHitl.clear();
   resetHandoffCards();
   if (had) publishTurnsRunning();
+}
+
+/** Scheduled runs live outside the chat runtime; only a host disconnect invalidates their count. */
+function clearAutomationTracking(): void {
+  if (automationRunning === 0) return;
+  automationRunning = 0;
+  syncKeepAlive();
+  updateActionBadge();
 }
 
 /**
