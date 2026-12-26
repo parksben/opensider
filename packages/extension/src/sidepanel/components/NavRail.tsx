@@ -1,4 +1,4 @@
-import { Bot, Clock, MessageSquare, PanelRight, PictureInPicture2, Settings, Zap, type LucideIcon } from "lucide-react";
+import { ArrowRightToLine, Bot, Clock, MessageSquare, PictureInPicture2, Settings, Zap, type LucideIcon } from "lucide-react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import type { MainTab } from "../persist";
@@ -48,7 +48,7 @@ export function NavRail({
               detached ? "bg-[var(--hover)] text-[var(--brass)]" : "text-[var(--text)]"
             }`}
           >
-            {detached ? <PanelRight size={14} /> : <PictureInPicture2 size={14} />}
+            {detached ? <ArrowRightToLine size={14} /> : <PictureInPicture2 size={14} />}
           </IconButton>
         </div>
       ) : null}
