@@ -382,7 +382,9 @@ export function SessionDrawer({
             onWidth(clampSessionDrawerWidth(width + 16));
           }
         }}
-        className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none before:absolute before:inset-y-0 before:right-[3px] before:w-px before:bg-transparent hover:before:bg-[var(--brass)]"
+        className={`absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none before:absolute before:inset-y-0 before:right-[3px] before:w-px before:bg-transparent ${
+          variant === "overlay" ? "hover:before:bg-[var(--brass)]" : ""
+        }`}
       />
       <div
         className={`pointer-events-none absolute inset-y-0 right-0 w-px ${
