@@ -70,4 +70,20 @@ func TestEnsureWritesPlatformGuidanceToWorkspaceInstructions(t *testing.T) {
 	if !strings.Contains(string(agents), "## System permissions") {
 		t.Fatal("permissions guidance was not written")
 	}
+	if !strings.Contains(string(agents), "OpenSider automatically collects files created or changed under `outputs/`") {
+		t.Fatal("automatic artifact collection guidance was not written")
+	}
+	if strings.Contains(string(agents), "reportArtifacts") {
+		t.Fatal("workspace instructions must not ask the Agent to call reportArtifacts")
+	}
+	tools, err := os.ReadFile(paths.ToolsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(tools), `"version": 17`) {
+		t.Fatal("tools.json version was not bumped to 17")
+	}
+	if strings.Contains(string(tools), "reportArtifacts") {
+		t.Fatal("tools.json must not advertise reportArtifacts")
+	}
 }

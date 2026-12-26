@@ -61,6 +61,9 @@ type acpRuntime struct {
 	// toolTrail 是这个进程最近几次工具调用的可搜索文本（title + rawInput），用来把工作区
 	// 命令认领到写它的那个会话（见 artifacts.go commandSessionID）。由 h.mu 保护。
 	toolTrail []toolTrailEntry
+	// turnMentions 是当前这一轮工具调用文本，用来在多会话并发时归属自动收集的产物；
+	// 每轮 prompt 开始时清空，结束时取走。由 h.mu 保护。
+	turnMentions []string
 }
 
 // toolTrailEntry 是一次工具调用留下的线索：命令文件是 Agent 在自己进程里写出来的，
@@ -116,6 +119,8 @@ type Host struct {
 	hostState          string
 	pageCommandTimers  map[string]*time.Timer
 	pageCommandSettled map[string]bool
+	// promptGen 每开始一轮 prompt 递增，用于判断一轮进行期间是否有其它并发轮次。由 h.mu 保护。
+	promptGen uint64
 	// stateUpload 是扩展正在分片上传的镜像状态（超过 Native Messaging 单帧上限时走
 	// 分片，见 uistate_wire.go）；单帧形态不经过它。由 h.mu 保护。
 	stateUpload *uiStateUpload
@@ -770,6 +775,7 @@ func (h *Host) endPrompt(runtime *acpRuntime) (bool, chan struct{}) {
 	runtime.prompting = false
 	interrupted := runtime.interrupted
 	runtime.interrupted = false
+	runtime.turnMentions = nil
 	done := runtime.turnDone
 	runtime.turnDone = nil
 	return interrupted, done
@@ -1608,7 +1614,9 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 				}
 			}
 			h.applyPinnedOptions(next)
+			h.mu.Lock()
 			next.prompting = true
+			h.mu.Unlock()
 			runtime = next
 			return nil
 		}
@@ -1635,7 +1643,9 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		}
 		h.send(sessionMessage(opened, ""))
 		h.sendModels()
+		h.mu.Lock()
 		next.prompting = true
+		h.mu.Unlock()
 		runtime = next
 		return nil
 	})
@@ -1663,7 +1673,13 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	if skillPrefix != "" {
 		skillPrefix += "\n\n"
 	}
+	turn := h.startAutoArtifactTurn(runtime)
 	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + prefix + str(msg["text"]))
+	normalStop := err == nil && stop != "cancelled" && stop != "error"
+	var autoItems []protocol.AttachmentItem
+	if normalStop {
+		autoItems = h.collectAutoArtifacts(runtime, turn)
+	}
 	interrupted, done := h.endPrompt(runtime)
 	if done != nil {
 		close(done)
@@ -1678,6 +1694,9 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 			return nil
 		}
 		return err
+	}
+	if normalStop && !interrupted {
+		h.sendAutoArtifacts(runtime, autoItems)
 	}
 	h.send(map[string]any{"type": "turn.end", "stopReason": stop, "interrupted": interrupted, "sessionId": runtime.client.GetSessionID()})
 	return nil

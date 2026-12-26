@@ -165,6 +165,9 @@ func (h *Host) noteToolCall(runtime *acpRuntime, update map[string]any) {
 		return
 	}
 	text := strings.ToLower(str(update["title"]) + " " + str(update["kind"]))
+	if flat := flattenToolInput(update["rawInput"]); flat != "" {
+		text += " " + strings.ToLower(flat)
+	}
 	if raw, err := json.Marshal(update["rawInput"]); err == nil {
 		text += " " + strings.ToLower(string(raw))
 	}
@@ -188,6 +191,36 @@ func (h *Host) noteToolCall(runtime *acpRuntime, update map[string]any) {
 		}
 	}
 	runtime.toolTrail = kept
+	if runtime.prompting {
+		runtime.turnMentions = append(runtime.turnMentions, text)
+		if len(runtime.turnMentions) > turnMentionsLimit {
+			runtime.turnMentions = runtime.turnMentions[len(runtime.turnMentions)-turnMentionsLimit:]
+		}
+	}
+}
+
+// flattenToolInput 把 rawInput 里的字符串值拼成可搜索文本。JSON 序列化会把 Windows
+// 路径里的反斜杠变成双反斜杠，直接拿它匹配文件路径会漏；扁平化后的原文更可靠。
+func flattenToolInput(v any) string {
+	var b strings.Builder
+	var walk func(any)
+	walk = func(value any) {
+		switch item := value.(type) {
+		case string:
+			b.WriteString(item)
+			b.WriteByte(' ')
+		case []any:
+			for _, child := range item {
+				walk(child)
+			}
+		case map[string]any:
+			for _, child := range item {
+				walk(child)
+			}
+		}
+	}
+	walk(v)
+	return strings.TrimSpace(b.String())
 }
 
 // runtimeMentioning 在最近 toolTrailTTL 内的工具调用线索里找 mentions 里的任意一个词，

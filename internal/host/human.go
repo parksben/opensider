@@ -10,8 +10,7 @@ import (
 	"github.com/parksben/opensider/internal/watch"
 )
 
-// 两条「把活儿交回给人」的命令。它们和 reportArtifacts 一样由 Host 自己消化，不转给扩展的
-// 页面命令通道：
+// 两条「把活儿交回给人」的命令。它们由 Host 自己消化，不转给扩展的页面命令通道：
 //
 //   - `requestUserTakeover`：Agent 干不下去了（登录、验证码、必须本人确认），先交还标签接管，
 //     再在侧栏提示用户。顺序很重要——握着标签页又让用户去点是点不动的。

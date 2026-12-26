@@ -16,14 +16,18 @@ func TestPageMethodsStayWatchedAndAreNotHostOnly(t *testing.T) {
 	}
 }
 
-func TestReportArtifactsIsHostOnly(t *testing.T) {
-	if IsPageMethod("reportArtifacts") {
-		t.Fatal("reportArtifacts must not be treated as a page method")
+func TestReportArtifactsIsRemovedFromProtocol(t *testing.T) {
+	if IsPageMethod("reportArtifacts") || IsHostMethod("reportArtifacts") || IsWatchedMethod("reportArtifacts") {
+		t.Fatal("reportArtifacts must be removed from protocol and command watching")
 	}
-	if !IsHostMethod("reportArtifacts") {
-		t.Fatal("reportArtifacts should be a host method")
+	for _, entry := range ToolCatalog {
+		if entry.Name == "reportArtifacts" {
+			t.Fatal("reportArtifacts must not be advertised in ToolCatalog")
+		}
 	}
-	if !IsWatchedMethod("reportArtifacts") {
-		t.Fatal("reportArtifacts should still be watched")
+	for _, method := range []string{"requestUserTakeover", "requestUserInput"} {
+		if !IsHostMethod(method) || !IsWatchedMethod(method) {
+			t.Fatalf("%s should remain a watched host method", method)
+		}
 	}
 }

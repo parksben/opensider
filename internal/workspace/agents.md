@@ -387,18 +387,8 @@ Each field takes `index` (from `interactive.md`), `selector`, `label` or `name`,
 
 `ok:false` with `missing` means those fields were left empty or the mapping did not match — fix the mapping and ask again, or use `requestUserTakeover` and let the user type it themselves. Never log, echo, or store what the user typed: you will never receive it.
 
-## User-facing deliverables (required)
+## User-facing deliverables
 
-Files the user will open — HTML, PDF, Markdown, images, exports, generated docs you produce as the task result — go under `outputs/` (relative to this workspace cwd). Do **not** drop them in the workspace root next to `AGENTS.md` / `browser/`. Scratch and temp files may live elsewhere.
+Files the user will open — HTML, PDF, Markdown, images, exports, generated docs you produce as the task result — go under `outputs/` (relative to this workspace cwd). Do not drop them in the workspace root next to `AGENTS.md` / `browser/`. Scratch and temp files may live elsewhere.
 
-After those files exist, still call `reportArtifacts` with their paths. Prefer `outputs/...`.
-
-## Report output files (required when you create files)
-
-If this turn writes files the user should see (reports, exports, generated docs, images, folders), call `reportArtifacts` **after those files exist**. The sidebar replaces its artifact list with this call; call it once with the full set, not once per file.
-
-```json
-{"id":"cmd_artifacts","method":"reportArtifacts","args":{"files":[{"path":"outputs/report.html"},{"path":"outputs/summary.pdf","name":"optional display name"}]}}
-```
-
-`args.files`, `args.paths` (string array), or a single `args.path` are accepted. Paths must exist on disk. Relative paths are resolved from this workspace. Prefer `outputs/...`. The next `reportArtifacts` in the same chat overwrites the previous list.
+OpenSider automatically collects files created or changed under `outputs/` after each turn and shows them in the sidebar; no extra report command is needed.

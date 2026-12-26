@@ -2,8 +2,10 @@ package host
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,7 +16,11 @@ import (
 	"github.com/parksben/opensider/internal/watch"
 )
 
-const pageCommandTimeout = 30 * time.Second
+const (
+	pageCommandTimeout = 30 * time.Second
+	autoArtifactLimit  = 30
+	turnMentionsLimit  = 256
+)
 
 func (h *Host) handleWorkspaceCommand(command protocol.BrowserCommand) {
 	sessionID := h.commandSessionID(command)
@@ -26,44 +32,12 @@ func (h *Host) handleWorkspaceCommand(command protocol.BrowserCommand) {
 		h.handleUserInput(command, sessionID)
 		return
 	}
-	if command.Method != "reportArtifacts" {
-		h.armPageCommandTimeout(command)
-		msg := map[string]any{"type": "browser.command", "command": command}
-		if sessionID != "" {
-			msg["sessionId"] = sessionID
-		}
-		h.send(msg)
-		return
-	}
-	items, skipped := parseArtifactArgs(command.Args)
-	errText := ""
-	if len(items) == 0 && len(skipped) > 0 {
-		errText = "no usable artifact paths: " + strings.Join(skipped, "; ")
-	}
-	result := protocol.BrowserResult{
-		ID:     command.ID,
-		OK:     errText == "",
-		Method: command.Method,
-		Data: map[string]any{
-			"items":   items,
-			"count":   len(items),
-			"skipped": skipped,
-		},
-		Error: errText,
-	}
-	if writeErr := watch.WriteCommandResult(result); writeErr != nil {
-		log.Log("reportArtifacts result: " + writeErr.Error())
-	}
-	msg := map[string]any{"type": "artifacts", "items": items}
+	h.armPageCommandTimeout(command)
+	msg := map[string]any{"type": "browser.command", "command": command}
 	if sessionID != "" {
 		msg["sessionId"] = sessionID
 	}
 	h.send(msg)
-	if errText != "" {
-		log.Log("reportArtifacts: " + errText)
-		return
-	}
-	log.Log(fmt.Sprintf("reportArtifacts count=%d session=%s", len(items), str(msg["sessionId"])))
 }
 
 func (h *Host) armPageCommandTimeout(command protocol.BrowserCommand) {
@@ -115,7 +89,7 @@ func (h *Host) settlePageCommand(id string) bool {
 	return true
 }
 
-// commandSessionID 为工作区命令（browser 工具与 reportArtifacts）推断来源会话：
+// commandSessionID 为工作区命令（browser 工具与人工接管/提问命令）推断来源会话：
 //
 //  1. 先看命令 id：Agent 写命令文件时，id 就在它的工具调用里（title 的文件路径或
 //     rawInput 的正文）。多会话并行时这是唯一可靠的线索——两个进程都在跑，光看
@@ -159,67 +133,173 @@ func (h *Host) commandSessionID(command protocol.BrowserCommand) string {
 	return ""
 }
 
-func parseArtifactArgs(args map[string]any) (items []protocol.AttachmentItem, skipped []string) {
-	seen := map[string]bool{}
-	add := func(raw, name string) {
-		path, err := resolveArtifactPath(raw)
-		if err != nil {
-			skipped = append(skipped, raw+": "+err.Error())
-			return
-		}
-		if seen[path] {
-			return
-		}
-		seen[path] = true
-		item := pick.ClassifyPath(path)
-		if strings.TrimSpace(name) != "" {
-			item.Name = strings.TrimSpace(name)
-		}
-		items = append(items, item)
-	}
-	if args == nil {
-		return nil, nil
-	}
-	if files, ok := args["files"].([]any); ok {
-		for _, entry := range files {
-			switch item := entry.(type) {
-			case string:
-				add(item, "")
-			case map[string]any:
-				add(str(item["path"]), str(item["name"]))
-			}
-		}
-	}
-	if paths, ok := args["paths"].([]any); ok {
-		for _, entry := range paths {
-			if s, ok := entry.(string); ok {
-				add(s, "")
-			}
-		}
-	}
-	if path, ok := args["path"].(string); ok && path != "" {
-		add(path, str(args["name"]))
-	}
-	return items, skipped
+type outputFingerprint struct {
+	size    int64
+	modTime time.Time
 }
 
-func resolveArtifactPath(raw string) (string, error) {
-	path := strings.TrimSpace(raw)
-	if path == "" {
-		return "", fmt.Errorf("empty path")
+type outputsSnapshot map[string]outputFingerprint
+
+type autoArtifactTurn struct {
+	before     outputsSnapshot
+	seq        uint64
+	overlapped bool
+}
+
+// snapshotOutputs 记录工作区 outputs/ 下会展示给用户的文件指纹：只收普通文件，
+// 跳过隐藏文件/目录和符号链接，避免把临时文件或外部链接带进产物列表。
+func snapshotOutputs() outputsSnapshot {
+	root := paths.OutputsDir()
+	snapshot := outputsSnapshot{}
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if path == root {
+				return nil
+			}
+			if entry != nil && entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if path == root {
+			return nil
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+		info, statErr := entry.Info()
+		if statErr != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		snapshot[path] = outputFingerprint{size: info.Size(), modTime: info.ModTime()}
+		return nil
+	})
+	return snapshot
+}
+
+func changedOutputFiles(before, after outputsSnapshot) []string {
+	changed := make([]string, 0)
+	for path, fp := range after {
+		prev, ok := before[path]
+		if !ok || prev.size != fp.size || !prev.modTime.Equal(fp.modTime) {
+			changed = append(changed, path)
+		}
 	}
-	if strings.HasPrefix(path, "file:") {
-		return "", fmt.Errorf("file URLs are not allowed")
+	sort.Slice(changed, func(i, j int) bool {
+		a, b := after[changed[i]], after[changed[j]]
+		if a.modTime.Equal(b.modTime) {
+			return changed[i] < changed[j]
+		}
+		return a.modTime.After(b.modTime)
+	})
+	return changed
+}
+
+func filterMentionedOutputFiles(files []string, mentions []string) []string {
+	if len(files) == 0 || len(mentions) == 0 {
+		return nil
 	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(paths.WorkspaceDir(), path)
+	normalized := make([]string, 0, len(mentions))
+	for _, mention := range mentions {
+		text := strings.ToLower(strings.ReplaceAll(mention, `\`, "/"))
+		if text != "" {
+			normalized = append(normalized, text)
+		}
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
+	if len(normalized) == 0 {
+		return nil
 	}
-	if _, err := os.Stat(abs); err != nil {
-		return "", err
+	workspace := paths.WorkspaceDir()
+	kept := make([]string, 0, len(files))
+	for _, file := range files {
+		absNeedle := strings.ToLower(filepath.ToSlash(file))
+		relNeedle := ""
+		if rel, err := filepath.Rel(workspace, file); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			relNeedle = strings.ToLower(filepath.ToSlash(rel))
+		}
+		for _, mention := range normalized {
+			if strings.Contains(mention, absNeedle) || (relNeedle != "" && strings.Contains(mention, relNeedle)) {
+				kept = append(kept, file)
+				break
+			}
+		}
 	}
-	return abs, nil
+	return kept
+}
+
+// otherPromptingLocked 判断除 self 之外是否还有聊天 runtime 正在跑一轮；由 h.mu 保护。
+func (h *Host) otherPromptingLocked(self *acpRuntime) bool {
+	for _, runtime := range h.runtimes {
+		if runtime == self || runtime.utility {
+			continue
+		}
+		if runtime.prompting {
+			return true
+		}
+	}
+	return false
+}
+
+// startAutoArtifactTurn 在 prompt 发出前记下 outputs/ 快照与并发重叠状态。
+func (h *Host) startAutoArtifactTurn(runtime *acpRuntime) autoArtifactTurn {
+	h.mu.Lock()
+	h.promptGen++
+	turn := autoArtifactTurn{
+		seq:        h.promptGen,
+		overlapped: h.otherPromptingLocked(runtime),
+	}
+	if runtime != nil {
+		runtime.turnMentions = nil
+	}
+	h.mu.Unlock()
+	turn.before = snapshotOutputs()
+	return turn
+}
+
+// collectAutoArtifacts 在一轮正常结束后对比快照，返回本轮新增或修改的产物。
+// 如果这一轮期间存在其它并发轮次，只保留能由本轮工具调用线索明确归属的文件。
+func (h *Host) collectAutoArtifacts(runtime *acpRuntime, turn autoArtifactTurn) []protocol.AttachmentItem {
+	if runtime == nil || runtime.utility {
+		return nil
+	}
+	h.mu.Lock()
+	overlapped := turn.overlapped || h.promptGen != turn.seq || h.otherPromptingLocked(runtime)
+	mentions := append([]string(nil), runtime.turnMentions...)
+	runtime.turnMentions = nil
+	h.mu.Unlock()
+
+	changed := changedOutputFiles(turn.before, snapshotOutputs())
+	if overlapped {
+		changed = filterMentionedOutputFiles(changed, mentions)
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	if len(changed) > autoArtifactLimit {
+		changed = changed[:autoArtifactLimit]
+	}
+	items := make([]protocol.AttachmentItem, 0, len(changed))
+	for _, path := range changed {
+		items = append(items, pick.ClassifyPath(path))
+	}
+	return items
+}
+
+func (h *Host) sendAutoArtifacts(runtime *acpRuntime, items []protocol.AttachmentItem) {
+	if runtime == nil || len(items) == 0 {
+		return
+	}
+	sessionID := runtime.client.GetSessionID()
+	if sessionID == "" {
+		return
+	}
+	h.send(map[string]any{"type": "artifacts", "items": items, "sessionId": sessionID})
+	log.Log(fmt.Sprintf("artifacts auto count=%d session=%s", len(items), sessionID))
 }

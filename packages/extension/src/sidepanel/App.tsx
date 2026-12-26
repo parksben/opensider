@@ -1041,7 +1041,7 @@ export function App() {
     const next = new Set(runningIdsRef.current);
     next.add(id);
     syncRunning(next);
-    // A new turn starts with no artifacts. Only a `reportArtifacts` from this turn may
+    // A new turn starts with no artifacts. Only Host-collected artifacts from this turn may
     // bring the panel back; otherwise the previous turn's list would read as new output.
     patchSession(id, (session) =>
       session.todos.length === 0 && (session.artifacts?.length ?? 0) === 0
