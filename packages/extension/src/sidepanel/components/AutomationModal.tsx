@@ -683,9 +683,11 @@ function CronFormModal({
             <SelectField
               value={form.providerId}
               disabled={(meta.agents ?? []).length === 0}
-              onChange={(value) =>
-                setForm((current) => ({ ...current, providerId: value, modelId: "" }))
-              }
+              onChange={(value) => {
+                setModelOptions([]);
+                setModelsLoading(Boolean(value));
+                setForm((current) => ({ ...current, providerId: value, modelId: "" }));
+              }}
             >
               {(meta.agents ?? []).length === 0 ? <option value="">{text.notFound}</option> : null}
               {(meta.agents ?? []).map((agent) => (
@@ -699,19 +701,21 @@ function CronFormModal({
           <Field label={text.model}>
             <SelectField
               value={
-                modelsLoading || modelOptions.length === 0
+                modelsLoading
                   ? ""
                   : modelKnown || !form.modelId
                     ? form.modelId
                     : "__stored__"
               }
-              disabled={modelsLoading || modelOptions.length === 0}
+              disabled={modelsLoading || (modelOptions.length === 0 && !form.modelId)}
               onChange={(value) =>
                 setForm({ ...form, modelId: value === "__stored__" ? form.modelId : value })
               }
             >
               {modelsLoading ? <option value="">{text.loading}</option> : null}
-              {!modelsLoading && modelOptions.length === 0 ? <option value="">{text.notFound}</option> : null}
+              {!modelsLoading && modelOptions.length === 0 && !form.modelId ? (
+                <option value="">{text.notFound}</option>
+              ) : null}
               {!modelsLoading
                 ? modelOptions.map((model) => (
                     <option key={model.id} value={model.id}>
@@ -719,7 +723,7 @@ function CronFormModal({
                     </option>
                   ))
                 : null}
-              {!modelsLoading && form.modelId && !modelKnown && modelOptions.length > 0 ? (
+              {!modelsLoading && form.modelId && !modelKnown ? (
                 <option value="__stored__">{form.modelId}</option>
               ) : null}
             </SelectField>
@@ -736,9 +740,11 @@ function CronFormModal({
         <Field label={text.prompt}>
           <FullscreenTextarea
             locale={locale}
-            title={text.prompt}
+            title={form.name}
+            titleMode="cron"
             value={form.prompt}
             onChange={(next) => setForm({ ...form, prompt: next })}
+            onTitleChange={(next) => setForm((current) => ({ ...current, name: next }))}
             placeholder={text.promptPlaceholder}
             fullscreenHint="page"
           />
@@ -829,9 +835,11 @@ function QuickFormModal({
         <Field label={text.quickContent}>
           <FullscreenTextarea
             locale={locale}
-            title={text.quickContent}
+            title={form.name}
+            titleMode="quick"
             value={form.content}
             onChange={(next) => setForm({ ...form, content: next })}
+            onTitleChange={(next) => setForm((current) => ({ ...current, name: next }))}
             placeholder={text.quickContentPlaceholder}
             minHeightClass="min-h-[132px]"
             fullscreenHint="page"
