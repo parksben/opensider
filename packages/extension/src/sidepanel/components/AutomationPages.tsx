@@ -1,11 +1,12 @@
 import type { AutomationCronJob, AutomationQuickCommand } from "@shared";
-import { CalendarClock, Clock, LoaderCircle, Pencil, Play, Plus, Repeat, Trash2, Zap } from "lucide-react";
+import { CalendarClock, Clock, History, LoaderCircle, Pencil, Play, Plus, Repeat, Trash2, Zap } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { automationText, describeCron, formatAutomationTime, isOnceExpired, localizeAutomationError } from "../automation-copy";
 import type { Locale } from "../i18n";
 import type { AutomationRequester } from "./AutomationModal";
 import { AutomationSwitch } from "./AutomationSwitch";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { IconButton } from "./IconButton";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
@@ -59,12 +60,12 @@ function hostStatusHint(locale: Locale, hostReady: boolean) {
 const cardClass =
   "flex cursor-pointer flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:border-[color-mix(in_oklab,var(--brass)_35%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_5%,var(--panel))] focus:outline-none focus-visible:border-[var(--brass)]";
 
-const actionButtonClass =
-  "inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors disabled:opacity-50";
-const actionNeutralClass =
-  "border-[var(--line)] bg-[var(--panel-2)] text-[var(--text)] hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]";
-const actionDangerClass =
-  "border-[color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] text-[var(--bad)] hover:border-[color-mix(in_oklab,var(--bad)_65%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_18%,var(--panel))]";
+const iconActionClass =
+  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors disabled:opacity-50";
+const iconActionNeutralClass =
+  "border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)] hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] hover:text-[var(--text)]";
+const iconActionDangerClass =
+  "border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)] hover:border-[color-mix(in_oklab,var(--bad)_55%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_12%,var(--panel))] hover:text-[var(--bad)]";
 
 type CardAction = "toggle" | "run" | "delete";
 
@@ -105,34 +106,34 @@ function useCardActions(request: AutomationRequester, locale: Locale) {
   return { pending, errors, run };
 }
 
-function CardActionButton({
+function CardActionIconButton({
+  label,
   icon,
-  children,
   onClick,
   disabled,
   busy,
   danger,
 }: {
+  label: string;
   icon: ReactNode;
-  children: ReactNode;
   onClick: () => void;
   disabled?: boolean;
   busy?: boolean;
   danger?: boolean;
 }) {
   return (
-    <RippleButton
-      hoverBg={false}
+    <IconButton
+      label={label}
+      ripple={false}
       disabled={disabled}
       onClick={(event) => {
         event.stopPropagation();
         onClick();
       }}
-      className={`${actionButtonClass} ${danger ? actionDangerClass : actionNeutralClass}`}
+      className={`${iconActionClass} ${danger ? iconActionDangerClass : iconActionNeutralClass}`}
     >
-      {busy ? <LoaderCircle size={11} className="animate-spin" /> : icon}
-      {children}
-    </RippleButton>
+      {busy ? <LoaderCircle size={13} className="animate-spin" /> : icon}
+    </IconButton>
   );
 }
 
@@ -216,16 +217,41 @@ export function CronListPage({
                       ) : null}
                     </div>
                     <div
-                      className="flex shrink-0 items-center"
+                      className="flex shrink-0 items-center gap-1"
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
+                      <CardActionIconButton
+                        label={text.runHistory}
+                        icon={<History size={13} />}
+                        onClick={() => onOpen(job.id)}
+                      />
+                      <CardActionIconButton
+                        label={text.runNow}
+                        icon={<Play size={13} />}
+                        busy={action === "run" || running}
+                        disabled={!hostReady || Boolean(action) || running}
+                        onClick={() => void run(job.id, "run", { type: "automation.cron.run", id: job.id })}
+                      />
+                      <CardActionIconButton
+                        label={text.edit}
+                        icon={<Pencil size={13} />}
+                        disabled={!hostReady || Boolean(action)}
+                        onClick={() => onEdit(job.id)}
+                      />
+                      <CardActionIconButton
+                        label={text.delete}
+                        danger
+                        icon={<Trash2 size={13} />}
+                        disabled={!hostReady || Boolean(action)}
+                        onClick={() => setDeleteTarget(job)}
+                      />
                       {job.scheduleKind === "once" ? (
                         expired ? (
-                          <span className="px-0.5 text-[10.5px] text-[var(--muted)]">{text.expired}</span>
+                          <span className="ml-1 px-0.5 text-[10.5px] text-[var(--muted)]">{text.expired}</span>
                         ) : null
                       ) : (
-                        <div className={!hostReady || action ? "pointer-events-none opacity-60" : ""}>
+                        <div className={`ml-1 ${!hostReady || action ? "pointer-events-none opacity-60" : ""}`}>
                           <AutomationSwitch
                             enabled={job.enabled}
                             label={job.enabled ? text.enabled : text.disabled}
@@ -272,35 +298,6 @@ export function CronListPage({
                   ) : (
                     <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{job.prompt}</p>
                   )}
-                  <div
-                    className="flex items-center justify-end gap-1.5"
-                    onClick={(event) => event.stopPropagation()}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <CardActionButton
-                      icon={<Play size={11} />}
-                      busy={action === "run" || running}
-                      disabled={!hostReady || Boolean(action) || running}
-                      onClick={() => void run(job.id, "run", { type: "automation.cron.run", id: job.id })}
-                    >
-                      {action === "run" || running ? text.running : text.runNow}
-                    </CardActionButton>
-                    <CardActionButton
-                      icon={<Pencil size={11} />}
-                      disabled={!hostReady || Boolean(action)}
-                      onClick={() => onEdit(job.id)}
-                    >
-                      {text.edit}
-                    </CardActionButton>
-                    <CardActionButton
-                      danger
-                      icon={<Trash2 size={11} />}
-                      disabled={!hostReady || Boolean(action)}
-                      onClick={() => setDeleteTarget(job)}
-                    >
-                      {text.delete}
-                    </CardActionButton>
-                  </div>
                 </div>
               );
             })
@@ -379,11 +376,24 @@ export function QuickListPage({
                       <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">#{item.name}</span>
                     </div>
                     <div
-                      className="flex shrink-0 items-center"
+                      className="flex shrink-0 items-center gap-1"
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      <div className={!hostReady || action ? "pointer-events-none opacity-60" : ""}>
+                      <CardActionIconButton
+                        label={text.edit}
+                        icon={<Pencil size={13} />}
+                        disabled={!hostReady || Boolean(action)}
+                        onClick={() => onOpen(item.id)}
+                      />
+                      <CardActionIconButton
+                        label={text.delete}
+                        danger
+                        icon={<Trash2 size={13} />}
+                        disabled={!hostReady || Boolean(action)}
+                        onClick={() => setDeleteTarget(item)}
+                      />
+                      <div className={`ml-1 ${!hostReady || action ? "pointer-events-none opacity-60" : ""}`}>
                         <AutomationSwitch
                           enabled={item.enabled}
                           label={item.enabled ? text.enabled : text.disabled}
@@ -405,27 +415,6 @@ export function QuickListPage({
                   ) : (
                     <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{item.content}</p>
                   )}
-                  <div
-                    className="flex items-center justify-end gap-1.5"
-                    onClick={(event) => event.stopPropagation()}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <CardActionButton
-                      icon={<Pencil size={11} />}
-                      disabled={!hostReady || Boolean(action)}
-                      onClick={() => onOpen(item.id)}
-                    >
-                      {text.edit}
-                    </CardActionButton>
-                    <CardActionButton
-                      danger
-                      icon={<Trash2 size={11} />}
-                      disabled={!hostReady || Boolean(action)}
-                      onClick={() => setDeleteTarget(item)}
-                    >
-                      {text.delete}
-                    </CardActionButton>
-                  </div>
                 </div>
               );
             })

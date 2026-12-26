@@ -5,23 +5,11 @@ import type {
   AutomationCronJobInput,
   AutomationQuickCommand,
   AutomationQuickInput,
-  AutomationRunRecord,
   AutomationState,
   HostToExt,
 } from "@shared";
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Hash,
-  LoaderCircle,
-  Plus,
-  Repeat,
-  Save,
-  TriangleAlert,
-} from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Hash, LoaderCircle, Plus, Save } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   DEFAULT_REGULAR_SCHEDULE,
   REGULAR_WEEKDAYS,
@@ -29,7 +17,6 @@ import {
   buildRegularCron,
   describeCron,
   describeRegularSchedule,
-  formatAutomationTime,
   localizeAutomationError,
   parseRegularCron,
   validateCronExpression,
@@ -38,20 +25,19 @@ import {
 import type { Locale } from "../i18n";
 import { DateTimePicker } from "./DateTimePicker";
 import { FullscreenTextarea } from "./FullscreenTextarea";
-import { Markdown } from "./Markdown";
 import { ModalShell } from "./ModalShell";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 export type AutomationDialogState =
-  | { kind: "cron"; view: "form"; id?: string }
-  | { kind: "cron"; view: "runs"; id: string; runId?: string }
-  | { kind: "quick"; view: "form"; id?: string };
+  | { kind: "cron"; id?: string }
+  | { kind: "quick"; id?: string };
 
 export type AutomationMeta = {
   agents?: AgentInfo[];
   models?: AgentModel[];
   modelByProvider?: Record<string, string>;
+  recent?: { providerId?: string; modelId?: string };
   currentProviderId?: string;
   defaults?: { providerId?: string; modelId?: string };
   workspace?: string;
@@ -114,8 +100,6 @@ const primaryBtn =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-[var(--brass)] px-3 text-[12px] font-medium text-[var(--on-brass)] disabled:opacity-50";
 const secondaryBtn =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] disabled:opacity-50";
-const chipCls =
-  "rounded-full border border-[var(--line)] bg-[var(--panel-2)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]";
 const errorBannerCls =
   "m-0 rounded-md border border-[color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 py-2 text-[11.5px] text-[var(--bad)]";
 
@@ -158,29 +142,43 @@ function SelectField({
   );
 }
 
-function durationLabel(ms: number | undefined): string {
-  if (!ms || ms < 0) return "";
-  if (ms < 1000) return `${ms}ms`;
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${Math.round(seconds % 60)}s`;
-}
-
-function runStatusMeta(
-  run: { running?: boolean; ok?: boolean; skipped?: boolean },
-  text: ReturnType<typeof automationText>,
-) {
-  if (run.running) return { label: text.runRunning, cls: "text-[var(--warn)]", icon: LoaderCircle };
-  if (run.skipped) return { label: text.runSkipped, cls: "text-[var(--muted)]", icon: Clock };
-  if (run.ok) return { label: text.runSuccess, cls: "text-[var(--brass)]", icon: Repeat };
-  return { label: text.runFailed, cls: "text-[var(--bad)]", icon: TriangleAlert };
-}
-
-function triggerLabel(trigger: string | undefined, text: ReturnType<typeof automationText>): string {
-  if (trigger === "manual") return text.runTriggerManual;
-  if (trigger === "catchup") return text.runTriggerCatchup;
-  return text.runTriggerSchedule;
+function SegmentedControl<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: Array<{ id: T; name: string }>;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="flex w-full gap-1 rounded-lg bg-[color-mix(in_oklab,var(--panel-2)_70%,transparent)] p-1"
+    >
+      {options.map((option) => {
+        const active = option.id === value;
+        return (
+          <RippleButton
+            key={option.id}
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(option.id)}
+            className={`flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 text-[12px] ${
+              active
+                ? "bg-[var(--panel)] text-[var(--text)] shadow-[0_1px_4px_rgb(0_0_0/0.14)]"
+                : "text-[var(--muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            <span className="min-w-0 truncate">{option.name}</span>
+          </RippleButton>
+        );
+      })}
+    </div>
+  );
 }
 
 function MissingModal({ locale, kind, onClose }: { locale: Locale; kind: "cron" | "quick"; onClose: () => void }) {
@@ -189,115 +187,6 @@ function MissingModal({ locale, kind, onClose }: { locale: Locale; kind: "cron" 
     <ModalShell locale={locale} title={kind === "cron" ? text.cronsTitle : text.quicksTitle} onClose={onClose}>
       <p className="m-0 px-3 py-4 text-[12px] text-[var(--muted)]">{text.notFound}</p>
     </ModalShell>
-  );
-}
-
-function RunDrilldown({
-  locale,
-  job,
-  runId,
-  request,
-}: {
-  locale: Locale;
-  job: AutomationCronJob;
-  runId: string;
-  request: AutomationRequester;
-}) {
-  const text = automationText(locale);
-  const [record, setRecord] = useState<AutomationRunRecord>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>();
-  const summary = job.runs?.find((run) => run.id === runId);
-  const summaryRunning = Boolean(summary?.running);
-  const wasRunningRef = useRef(summaryRunning);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const reply = await request({ type: "automation.run.get", jobId: job.id, runId });
-      if (reply.type === "automation.run") {
-        if (reply.error) setError(localizeAutomationError(reply.error, locale));
-        else {
-          setError(undefined);
-          if (reply.run) setRecord(reply.run);
-        }
-      }
-    } catch (err) {
-      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
-    } finally {
-      setLoading(false);
-    }
-  }, [job.id, request, runId]);
-
-  useEffect(() => {
-    setRecord(undefined);
-    setError(undefined);
-  }, [runId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    if (!summaryRunning) {
-      if (wasRunningRef.current) void load();
-      wasRunningRef.current = false;
-      return;
-    }
-    wasRunningRef.current = true;
-    const timer = window.setInterval(() => void load(), 900);
-    return () => window.clearInterval(timer);
-  }, [load, summaryRunning]);
-
-  const active = Boolean(record?.running ?? summary?.running);
-  const statusRun = record ?? summary;
-  const meta = runStatusMeta(statusRun ?? {}, text);
-  const StatusIcon = meta.icon;
-  const startedAt = record?.startedAt || summary?.startedAt || record?.at || summary?.at;
-  const durationMs = record?.durationMs || summary?.durationMs;
-
-  return (
-    <OverlayScrollArea wrapperClassName="min-h-0 flex-1" scrollerClassName="flex flex-col gap-2.5 px-3 py-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className={`inline-flex items-center gap-1 text-[11.5px] font-medium ${meta.cls}`}>
-          <StatusIcon size={12} className={active ? "animate-spin" : ""} />
-          {meta.label}
-        </span>
-        <span className={chipCls}>{triggerLabel(record?.trigger || summary?.trigger, text)}</span>
-        <span className="text-[10.5px] text-[var(--muted)]">{formatAutomationTime(startedAt, locale)}</span>
-        {durationMs ? <span className="text-[10.5px] text-[var(--muted)]">{durationLabel(durationMs)}</span> : null}
-      </div>
-      {error ? <p className={errorBannerCls}>{error}</p> : null}
-      {loading && !record ? (
-        <p className="m-0 flex items-center gap-1.5 text-[11.5px] text-[var(--muted)]">
-          <LoaderCircle size={13} className="animate-spin" />
-          {text.loading}
-        </p>
-      ) : null}
-      {active ? (
-        <p className="m-0 flex items-center gap-1.5 text-[11.5px] text-[var(--muted)]">
-          <LoaderCircle size={13} className="animate-spin" />
-          {text.runRunning}
-        </p>
-      ) : null}
-      {record?.error ? (
-        <section className="flex flex-col gap-1">
-          <h3 className="m-0 text-[11.5px] font-medium text-[var(--bad)]">{text.runError}</h3>
-          <p className={errorBannerCls}>{localizeAutomationError(record.error, locale)}</p>
-        </section>
-      ) : null}
-      {!active && record?.finalText ? (
-        <section className="flex flex-col gap-1.5">
-          <h3 className="m-0 text-[11.5px] font-medium text-[var(--text)]">{text.runResult}</h3>
-          <div className="rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5">
-            <Markdown variant="doc" text={record.finalText} />
-          </div>
-        </section>
-      ) : null}
-      {!active && record && !record.error && !record.finalText ? (
-        <p className="m-0 text-[11.5px] text-[var(--muted)]">{text.noResult}</p>
-      ) : null}
-    </OverlayScrollArea>
   );
 }
 
@@ -317,7 +206,14 @@ function CronFormModal({
   const text = automationText(locale);
   const [form, setForm] = useState<CronFormState>(() => {
     if (!job) {
-      const providerId = meta.defaults?.providerId || meta.currentProviderId || meta.agents?.[0]?.id || "";
+      const providerId =
+        meta.recent?.providerId?.trim() ||
+        meta.defaults?.providerId ||
+        meta.currentProviderId ||
+        meta.agents?.[0]?.id ||
+        "";
+      const recentModel =
+        meta.recent?.providerId === providerId ? (meta.recent?.modelId?.trim() || "") : "";
       const regular = { ...DEFAULT_REGULAR_SCHEDULE };
       return {
         name: "",
@@ -328,7 +224,7 @@ function CronFormModal({
         regular,
         runAtMs: 0,
         providerId,
-        modelId: recentModelFor(providerId, meta),
+        modelId: recentModel || recentModelFor(providerId, meta),
         workspace: meta.workspace || "",
       };
     }
@@ -364,6 +260,13 @@ function CronFormModal({
         : "";
   const modelKnown = modelOptions.some((model) => model.id === form.modelId);
   const providerKnown = Boolean((meta.agents ?? []).some((agent) => agent.id === form.providerId));
+  const modelLoadHint =
+    !modelsLoading && form.providerId
+      ? (modelsError ?? (modelOptions.length === 0 ? text.notFound : undefined))
+      : undefined;
+  const modelFieldHint =
+    modelLoadHint ??
+    (!modelsLoading && form.modelId && !modelKnown ? `${text.model}: ${text.notFound}` : undefined);
 
   useEffect(() => {
     const providerId = form.providerId;
@@ -389,27 +292,35 @@ function CronFormModal({
       .then((reply) => {
         if (cancelled) return;
         if (reply.type === "host.unsupported") {
-          applyOptions(meta.currentProviderId === providerId ? (meta.models ?? []) : []);
+          const fallback = meta.currentProviderId === providerId ? (meta.models ?? []) : [];
+          if (fallback.length === 0) {
+            setModelsError(localizeAutomationError(reply.error, locale) ?? reply.error);
+          }
+          applyOptions(fallback);
           return;
         }
         if (reply.type !== "automation.models") return;
         let options = reply.models ?? [];
+        const fallback = meta.currentProviderId === providerId ? (meta.models ?? []) : [];
         if (reply.error) {
-          setModelsError(localizeAutomationError(reply.error, locale) ?? reply.error);
-          if (meta.currentProviderId === providerId && (meta.models?.length ?? 0) > 0) {
-            options = meta.models ?? [];
+          if (fallback.length > 0) {
+            options = fallback;
+          } else {
+            setModelsError(localizeAutomationError(reply.error, locale) ?? reply.error);
           }
-        } else if (options.length === 0 && meta.currentProviderId === providerId && (meta.models?.length ?? 0) > 0) {
-          options = meta.models ?? [];
+        } else if (options.length === 0 && fallback.length > 0) {
+          options = fallback;
         }
         applyOptions(options);
       })
       .catch((err) => {
         if (cancelled) return;
         const raw = err instanceof Error ? err.message : String(err);
-        setModelsError(localizeAutomationError(raw, locale) ?? raw);
-        if (meta.currentProviderId === providerId && (meta.models?.length ?? 0) > 0) {
-          applyOptions(meta.models ?? []);
+        const fallback = meta.currentProviderId === providerId ? (meta.models ?? []) : [];
+        if (fallback.length > 0) {
+          applyOptions(fallback);
+        } else {
+          setModelsError(localizeAutomationError(raw, locale) ?? raw);
         }
       })
       .finally(() => {
@@ -453,8 +364,12 @@ function CronFormModal({
       setError(text.promptRequired);
       return;
     }
-    if (!form.providerId) {
+    if (!form.providerId || !providerKnown) {
       setError(text.providerRequired);
+      return;
+    }
+    if (!form.modelId.trim() || !modelKnown) {
+      setError(`${text.model}: ${text.notFound}`);
       return;
     }
     if (form.scheduleKind === "cron" && !normalizedCron) {
@@ -492,13 +407,6 @@ function CronFormModal({
     }
   };
 
-  const modeButtonClass = (active: boolean) =>
-    `h-8 rounded-md border px-2.5 text-[11.5px] transition-colors ${
-      active
-        ? "border-[color-mix(in_oklab,var(--brass)_55%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_14%,var(--panel))] text-[var(--text)]"
-        : "border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)] hover:border-[color-mix(in_oklab,var(--brass)_35%,var(--line))] hover:text-[var(--text)]"
-    }`;
-
   return (
     <ModalShell
       locale={locale}
@@ -515,33 +423,27 @@ function CronFormModal({
           />
         </Field>
 
-        <div className="flex gap-1.5">
-          {(["cron", "once"] as const).map((option) => (
-            <RippleButton
-              key={option}
-              hoverBg={false}
-              onClick={() => setForm({ ...form, scheduleKind: option })}
-              className={modeButtonClass(form.scheduleKind === option)}
-            >
-              {option === "cron" ? text.scheduleRecurring : text.scheduleOnce}
-            </RippleButton>
-          ))}
-        </div>
+        <SegmentedControl
+          label={text.schedule}
+          value={form.scheduleKind}
+          options={[
+            { id: "cron", name: text.scheduleRecurring },
+            { id: "once", name: text.scheduleOnce },
+          ]}
+          onChange={(scheduleKind) => setForm({ ...form, scheduleKind })}
+        />
 
         {form.scheduleKind === "cron" ? (
           <div className="flex flex-col gap-2">
-            <div className="flex gap-1.5">
-              {(["regular", "cron"] as const).map((mode) => (
-                <RippleButton
-                  key={mode}
-                  hoverBg={false}
-                  onClick={() => switchScheduleMode(mode)}
-                  className={modeButtonClass(form.scheduleMode === mode)}
-                >
-                  {mode === "regular" ? text.scheduleModeRegular : text.scheduleModeCron}
-                </RippleButton>
-              ))}
-            </div>
+            <SegmentedControl
+              label={text.scheduleModeRegular}
+              value={form.scheduleMode}
+              options={[
+                { id: "regular", name: text.scheduleModeRegular },
+                { id: "cron", name: text.scheduleModeCron },
+              ]}
+              onChange={switchScheduleMode}
+            />
             {form.scheduleMode === "regular" ? (
               <>
                 <div className="grid grid-cols-2 gap-2">
@@ -697,6 +599,11 @@ function CronFormModal({
               ))}
               {form.providerId && !providerKnown ? <option value={form.providerId}>{form.providerId}</option> : null}
             </SelectField>
+            {modelLoadHint ? (
+              <span className="truncate text-[10px] leading-snug text-[var(--bad)]" title={modelLoadHint}>
+                {modelLoadHint}
+              </span>
+            ) : null}
           </Field>
           <Field label={text.model}>
             <SelectField
@@ -727,16 +634,13 @@ function CronFormModal({
                 <option value="__stored__">{form.modelId}</option>
               ) : null}
             </SelectField>
-            {modelsError ? (
-              <span className="truncate text-[10px] text-[var(--bad)]" title={modelsError}>
-                {modelsError}
+            {modelFieldHint ? (
+              <span className="truncate text-[10px] leading-snug text-[var(--bad)]" title={modelFieldHint}>
+                {modelFieldHint}
               </span>
             ) : null}
           </Field>
         </div>
-        <Field label={text.workspace}>
-          <input value={form.workspace} readOnly className={`${inputCls} opacity-70`} />
-        </Field>
         <Field label={text.prompt}>
           <FullscreenTextarea
             locale={locale}
@@ -860,104 +764,11 @@ function QuickFormModal({
   );
 }
 
-function CronRunsModal({
-  locale,
-  job,
-  dialog,
-  request,
-  onDialog,
-  onClose,
-}: {
-  locale: Locale;
-  job: AutomationCronJob;
-  dialog: Extract<AutomationDialogState, { kind: "cron"; view: "runs" }>;
-  request: AutomationRequester;
-  onDialog: (next: AutomationDialogState) => void;
-  onClose: () => void;
-}) {
-  const text = automationText(locale);
-  const runs = useMemo(() => job.runs ?? [], [job.runs]);
-
-  if (dialog.runId) {
-    return (
-      <ModalShell
-        locale={locale}
-        title={`${job.name} · ${text.runDetail}`}
-        onClose={onClose}
-        leading={
-          <button
-            type="button"
-            aria-label={text.back}
-            title={text.back}
-            onClick={() => onDialog({ kind: "cron", view: "runs", id: job.id })}
-            className="-ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--brass)] focus:outline-none focus-visible:text-[var(--brass)]"
-          >
-            <ChevronLeft size={15} />
-          </button>
-        }
-      >
-        <RunDrilldown locale={locale} job={job} runId={dialog.runId} request={request} />
-      </ModalShell>
-    );
-  }
-
-  return (
-    <ModalShell locale={locale} title={job.name} onClose={onClose}>
-      <OverlayScrollArea wrapperClassName="min-h-0 flex-1" scrollerClassName="flex flex-col gap-2.5 px-3 py-3">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[12px] font-medium text-[var(--text)]">{text.runHistory}</span>
-          <span className={chipCls}>{runs.length}</span>
-        </div>
-        {runs.length === 0 ? (
-          <p className="m-0 py-4 text-center text-[11.5px] text-[var(--muted)]">{text.noRuns}</p>
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            {runs.map((run) => {
-              const status = runStatusMeta(run, text);
-              const StatusIcon = status.icon;
-              return (
-                <button
-                  key={run.id}
-                  type="button"
-                  onClick={() => onDialog({ kind: "cron", view: "runs", id: job.id, runId: run.id })}
-                  className="flex w-full items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2 text-left transition-colors hover:border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_6%,var(--panel))] focus:outline-none focus-visible:border-[var(--brass)]"
-                >
-                  <StatusIcon size={13} className={`shrink-0 ${status.cls} ${run.running ? "animate-spin" : ""}`} />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className={`shrink-0 text-[11.5px] font-medium ${status.cls}`}>{status.label}</span>
-                      <span className="min-w-0 truncate text-[10.5px] text-[var(--muted)]">
-                        {formatAutomationTime(run.at, locale)} · {triggerLabel(run.trigger, text)}
-                      </span>
-                    </div>
-                    {run.error ? (
-                      <span className="truncate text-[10.5px] text-[var(--bad)]">
-                        {localizeAutomationError(run.error, locale)}
-                      </span>
-                    ) : run.finalText ? (
-                      <span className="truncate text-[10.5px] text-[var(--muted)]">{run.finalText}</span>
-                    ) : null}
-                  </div>
-                  {run.durationMs ? (
-                    <span className="shrink-0 text-[10px] text-[var(--muted)]">{durationLabel(run.durationMs)}</span>
-                  ) : null}
-                  <ChevronRight size={13} className="shrink-0 text-[var(--muted)]" />
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </OverlayScrollArea>
-    </ModalShell>
-  );
-}
-
 export function AutomationModal({
   locale,
   automation,
   meta,
   dialog,
-  onDialog,
   onClose,
   request,
 }: {
@@ -965,7 +776,6 @@ export function AutomationModal({
   automation: AutomationState;
   meta: AutomationMeta;
   dialog: AutomationDialogState | null;
-  onDialog: (next: AutomationDialogState) => void;
   onClose: () => void;
   request: AutomationRequester;
 }) {
@@ -983,30 +793,15 @@ export function AutomationModal({
       />
     );
   }
-  if (dialog.view === "form") {
-    const job = dialog.id ? automation.crons.find((entry) => entry.id === dialog.id) : undefined;
-    if (dialog.id && !job) return <MissingModal locale={locale} kind="cron" onClose={onClose} />;
-    return (
-      <CronFormModal
-        key={dialog.id ?? "new-cron"}
-        locale={locale}
-        job={job}
-        meta={meta}
-        request={request}
-        onClose={onClose}
-      />
-    );
-  }
-  const job = automation.crons.find((entry) => entry.id === dialog.id);
-  if (!job) return <MissingModal locale={locale} kind="cron" onClose={onClose} />;
+  const job = dialog.id ? automation.crons.find((entry) => entry.id === dialog.id) : undefined;
+  if (dialog.id && !job) return <MissingModal locale={locale} kind="cron" onClose={onClose} />;
   return (
-    <CronRunsModal
-      key={job.id}
+    <CronFormModal
+      key={dialog.id ?? "new-cron"}
       locale={locale}
       job={job}
-      dialog={dialog}
+      meta={meta}
       request={request}
-      onDialog={onDialog}
       onClose={onClose}
     />
   );

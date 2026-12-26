@@ -43,6 +43,7 @@ import { AgentSetup } from "./components/AgentSetup";
 import { BridgeSetup } from "./components/BridgeSetup";
 import { ChatPane } from "./components/ChatPane";
 import { CronListPage, QuickListPage } from "./components/AutomationPages";
+import { CronHistoryPage } from "./components/AutomationHistoryPage";
 import { AutomationModal, type AutomationDialogState, type AutomationMeta, type AutomationRequester } from "./components/AutomationModal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ControlBanner, type BorrowRequest } from "./components/ControlBanner";
@@ -206,6 +207,7 @@ export function App() {
   const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
   const [automationMeta, setAutomationMeta] = useState<AutomationMeta>({});
   const [automationDialog, setAutomationDialog] = useState<AutomationDialogState | null>(null);
+  const [automationHistoryId, setAutomationHistoryId] = useState<string | null>(null);
   const automationPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
   const [drawerPinned, setDrawerPinned] = useState(false);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
@@ -3523,6 +3525,9 @@ export function App() {
   };
 
   const scanning = !sawAgents && status !== "idle" && status !== "ready" && status !== "connecting";
+  const automationHistoryJob = automationHistoryId
+    ? automation.crons.find((entry) => entry.id === automationHistoryId)
+    : undefined;
 
   return (
     <div className="flex h-full min-h-0">
@@ -3798,15 +3803,25 @@ export function App() {
           ) : null}
           {activeTab === "crons" ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <CronListPage
-                locale={locale}
-                crons={automation.crons}
-                hostReady={status === "ready" || status === "idle"}
-                request={requestAutomation}
-                onNew={() => setAutomationDialog({ kind: "cron", view: "form" })}
-                onEdit={(id) => setAutomationDialog({ kind: "cron", view: "form", id })}
-                onOpen={(id) => setAutomationDialog({ kind: "cron", view: "runs", id })}
-              />
+              {automationHistoryJob ? (
+                <CronHistoryPage
+                  key={automationHistoryJob.id}
+                  locale={locale}
+                  job={automationHistoryJob}
+                  request={requestAutomation}
+                  onBack={() => setAutomationHistoryId(null)}
+                />
+              ) : (
+                <CronListPage
+                  locale={locale}
+                  crons={automation.crons}
+                  hostReady={status === "ready" || status === "idle"}
+                  request={requestAutomation}
+                  onNew={() => setAutomationDialog({ kind: "cron" })}
+                  onEdit={(id) => setAutomationDialog({ kind: "cron", id })}
+                  onOpen={(id) => setAutomationHistoryId(id)}
+                />
+              )}
             </div>
           ) : null}
           {activeTab === "quicks" ? (
@@ -3816,8 +3831,8 @@ export function App() {
                 quicks={automation.quicks}
                 hostReady={status === "ready" || status === "idle"}
                 request={requestAutomation}
-                onNew={() => setAutomationDialog({ kind: "quick", view: "form" })}
-                onOpen={(id) => setAutomationDialog({ kind: "quick", view: "form", id })}
+                onNew={() => setAutomationDialog({ kind: "quick" })}
+                onOpen={(id) => setAutomationDialog({ kind: "quick", id })}
               />
             </div>
           ) : null}
@@ -3864,6 +3879,7 @@ export function App() {
         updateAvailable={updateAvailable}
         onSelect={(next) => {
           if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
+          if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
           setActiveTab(next);
         }}
       />
@@ -3907,9 +3923,15 @@ export function App() {
       <AutomationModal
         locale={locale}
         automation={automation}
-        meta={{ ...automationMeta, modelByProvider: selectedModelByProvider }}
+        meta={{
+          ...automationMeta,
+          modelByProvider: selectedModelByProvider,
+          recent: {
+            providerId: selectedProviderId,
+            modelId: selectedModelId || (selectedProviderId ? selectedModelByProvider[selectedProviderId] || "" : ""),
+          },
+        }}
         dialog={automationDialog}
-        onDialog={setAutomationDialog}
         onClose={() => setAutomationDialog(null)}
         request={requestAutomation}
       />
