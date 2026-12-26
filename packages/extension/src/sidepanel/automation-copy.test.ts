@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  DEFAULT_REGULAR_SCHEDULE,
+  buildRegularCron,
   describeCron,
+  describeRegularSchedule,
   isOnceExpired,
   localizeAutomationError,
+  parseRegularCron,
   validateCronExpression,
+  validateEditorTitle,
 } from "./automation-copy.ts";
 
 describe("isOnceExpired", () => {
@@ -87,10 +92,67 @@ describe("cron expression helpers", () => {
     }
   });
 
-  it("describes valid cron expressions in English and Chinese", () => {
-    assert.equal(describeCron("0 9 * * *", "en"), "At 09:00");
-    assert.equal(describeCron("0 9 * * *", "zh"), "在09:00");
+  it("describes valid cron expressions in natural language", () => {
+    assert.equal(describeCron("0 9 * * *", "en"), "Every day at 09:00");
+    assert.equal(describeCron("0 9 * * *", "zh"), "每天 09:00 执行");
     assert.equal(describeCron("*/15 * * * *", "en"), "Every 15 minutes");
+    assert.equal(describeCron("*/15 * * * *", "zh"), "每隔 15 分钟执行一次");
+    assert.equal(describeCron("0 */2 * * *", "en"), "Every 2 hours");
+    assert.equal(describeCron("0 */2 * * *", "zh"), "每隔 2 小时执行一次");
+    assert.equal(describeCron("0 8 * * 1", "en"), "Every Monday at 08:00");
+    assert.equal(describeCron("0 8 * * 1", "zh"), "每周一 08:00 执行");
+    assert.equal(describeCron("0 8 * * 1-5", "en"), "Every Monday through Friday at 08:00");
+    assert.equal(describeCron("0 8 * * 1-5", "zh"), "每周一至周五 08:00 执行");
+    assert.equal(describeCron("5 10 15 * *", "en"), "Monthly on day 15 at 10:05");
+    assert.equal(describeCron("5 10 15 * *", "zh"), "每月 15 日 10:05 执行");
+    assert.equal(describeCron("0 9 1,15 * *", "en"), "Monthly on days 1, 15 at 09:00");
+    assert.equal(describeCron("0 9 1,15 * *", "zh"), "每月 1、15 日 09:00 执行");
+    assert.equal(describeCron("0 9 * * MON-FRI", "en"), "Custom schedule: 0 9 * * MON-FRI");
     assert.equal(describeCron("bad", "en"), "bad");
+  });
+});
+
+describe("regular schedule helpers", () => {
+  it("builds and parses every regular frequency", () => {
+    const cases = [
+      { frequency: "minutes", interval: 15, hour: 9, minute: 0, weekday: 1, monthDay: 1, cron: "*/15 * * * *" },
+      { frequency: "hours", interval: 2, hour: 9, minute: 0, weekday: 1, monthDay: 1, cron: "0 */2 * * *" },
+      { frequency: "daily", interval: 15, hour: 9, minute: 30, weekday: 1, monthDay: 1, cron: "30 9 * * *" },
+      { frequency: "weekly", interval: 15, hour: 8, minute: 0, weekday: 0, monthDay: 1, cron: "0 8 * * 0" },
+      { frequency: "monthly", interval: 15, hour: 10, minute: 5, weekday: 1, monthDay: 15, cron: "5 10 15 * *" },
+    ] as const;
+    for (const item of cases) {
+      const { cron, ...values } = item;
+      const schedule = { ...DEFAULT_REGULAR_SCHEDULE, ...values };
+      assert.equal(buildRegularCron(schedule), cron);
+      assert.deepEqual(parseRegularCron(cron), schedule);
+    }
+    assert.equal(buildRegularCron({ ...DEFAULT_REGULAR_SCHEDULE, frequency: "minutes", interval: 1 }), "* * * * *");
+    assert.equal(buildRegularCron({ ...DEFAULT_REGULAR_SCHEDULE, frequency: "hours", interval: 1 }), "0 * * * *");
+    assert.deepEqual(parseRegularCron("* * * * *"), {
+      ...DEFAULT_REGULAR_SCHEDULE,
+      frequency: "minutes",
+      interval: 1,
+    });
+    assert.equal(parseRegularCron("0 9 * * MON-FRI"), null);
+    assert.equal(parseRegularCron("bad"), null);
+  });
+
+  it("describes regular presets the same way as the cron input", () => {
+    const schedule = { ...DEFAULT_REGULAR_SCHEDULE, frequency: "daily" as const, hour: 9, minute: 0 };
+    assert.equal(describeRegularSchedule(schedule, "zh"), "每天 09:00 执行");
+    assert.equal(describeRegularSchedule(schedule, "en"), "Every day at 09:00");
+  });
+});
+
+describe("validateEditorTitle", () => {
+  it("validates quick command and scheduled task titles", () => {
+    assert.equal(validateEditorTitle("static", "", "en"), undefined);
+    assert.equal(validateEditorTitle("quick", "deploy app", "zh"), "名称须为单个词，不能包含空格或 #");
+    assert.equal(validateEditorTitle("quick", "#deploy", "en"), "Name must be a single word without spaces or #");
+    assert.equal(validateEditorTitle("quick", "", "zh"), "请填写名称");
+    assert.equal(validateEditorTitle("quick", "a".repeat(65), "zh"), "名称过长（最多 64 个字符）");
+    assert.equal(validateEditorTitle("cron", "a".repeat(121), "en"), "Name is too long (max 120)");
+    assert.equal(validateEditorTitle("cron", "每日巡检", "zh"), undefined);
   });
 });

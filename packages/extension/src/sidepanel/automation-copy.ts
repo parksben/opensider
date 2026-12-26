@@ -1,5 +1,5 @@
-import cronstrue from "cronstrue/i18n";
 import type { Locale } from "./i18n";
+import type { EditorTitleMode } from "./editor-session";
 
 const COPY = {
   en: {
@@ -36,6 +36,27 @@ const COPY = {
     scheduleOnce: "One-time",
     time: "Time",
     cronExpression: "Cron expression (5 fields)",
+    scheduleModeRegular: "Regular",
+    scheduleModeCron: "Cron expression",
+    frequency: "Repeat",
+    frequencyMinutes: "Every N minutes",
+    frequencyHours: "Every N hours",
+    frequencyDaily: "Daily",
+    frequencyWeekly: "Weekly",
+    frequencyMonthly: "Monthly",
+    interval: "Interval",
+    weekday: "Weekday",
+    monthDay: "Day of month",
+    cronEveryMinute: "Every minute",
+    cronEveryMinutes: "Every {n} minutes",
+    cronEveryHour: "Every hour",
+    cronEveryHours: "Every {n} hours",
+    cronDailyAt: "Every day at {time}",
+    cronWeeklyAt: "Every {days} at {time}",
+    cronMonthlyAt: "Monthly on day {day} at {time}",
+    cronMonthlyDaysAt: "Monthly on days {days} at {time}",
+    cronCustom: "Custom schedule: {cron}",
+    weeks: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     onceAt: "Date and time",
     prompt: "Task prompt",
     promptPlaceholder: "What should the Agent do when this task runs?",
@@ -57,10 +78,8 @@ const COPY = {
     saveAndExit: "Save & exit",
     discardAndExit: "Discard & exit",
     editorNoChanges: "No changes",
-    editorUnsaved: "Unsaved",
+    editorUnsaved: "Unsaved changes",
     editorSaved: "Saved",
-    editorLastSaved: "Last saved {time}",
-    editorNotSavedYet: "Not saved yet",
     undo: "Undo",
     redo: "Redo",
     dateTimePlaceholder: "Select date and time",
@@ -157,6 +176,27 @@ const COPY = {
     scheduleOnce: "一次性",
     time: "时间",
     cronExpression: "Cron 表达式（5 段）",
+    scheduleModeRegular: "常规输入",
+    scheduleModeCron: "Cron 表达式",
+    frequency: "重复频率",
+    frequencyMinutes: "每隔 N 分钟",
+    frequencyHours: "每隔 N 小时",
+    frequencyDaily: "每天",
+    frequencyWeekly: "每周",
+    frequencyMonthly: "每月",
+    interval: "间隔",
+    weekday: "星期",
+    monthDay: "每月日期",
+    cronEveryMinute: "每分钟执行一次",
+    cronEveryMinutes: "每隔 {n} 分钟执行一次",
+    cronEveryHour: "每小时执行一次",
+    cronEveryHours: "每隔 {n} 小时执行一次",
+    cronDailyAt: "每天 {time} 执行",
+    cronWeeklyAt: "每{days} {time} 执行",
+    cronMonthlyAt: "每月 {days} 日 {time} 执行",
+    cronMonthlyDaysAt: "每月 {days} 日 {time} 执行",
+    cronCustom: "自定义周期：{cron}",
+    weeks: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
     onceAt: "执行时间",
     prompt: "任务内容",
     promptPlaceholder: "到点时 Agent 需要完成什么任务？",
@@ -178,10 +218,8 @@ const COPY = {
     saveAndExit: "保存并退出",
     discardAndExit: "丢弃并退出",
     editorNoChanges: "未修改",
-    editorUnsaved: "未保存",
+    editorUnsaved: "已修改未保存",
     editorSaved: "已保存",
-    editorLastSaved: "最近保存 {time}",
-    editorNotSavedYet: "尚未保存",
     undo: "撤销",
     redo: "重做",
     dateTimePlaceholder: "选择日期和时间",
@@ -318,8 +356,7 @@ function parseCronField(field: string, min: number, max: number, names?: Record<
 
 /**
  * Validate a 5-field cron expression with the same grammar as the Go parser in
- * internal/automation/cron.go. cronstrue intentionally accepts richer syntax (L, 6 fields),
- * so it is used only for the human-readable description after this gate.
+ * internal/automation/cron.go before inspecting or describing it.
  */
 export function validateCronExpression(cron: string | undefined): string | null {
   const fields = (cron ?? "").trim().split(/\s+/);
@@ -337,19 +374,224 @@ export function validateCronExpression(cron: string | undefined): string | null 
   return fields.join(" ");
 }
 
+export type RegularFrequency = "minutes" | "hours" | "daily" | "weekly" | "monthly";
+
+export type RegularSchedule = {
+  frequency: RegularFrequency;
+  interval: number;
+  hour: number;
+  minute: number;
+  /** Cron weekday: 0 = Sunday, 1 = Monday, ... 6 = Saturday. */
+  weekday: number;
+  monthDay: number;
+};
+
+/** Weekday options in UI order (Monday first) mapped to cron weekday numbers. */
+export const REGULAR_WEEKDAYS = [1, 2, 3, 4, 5, 6, 0] as const;
+
+export const DEFAULT_REGULAR_SCHEDULE: RegularSchedule = {
+  frequency: "daily",
+  interval: 15,
+  hour: 9,
+  minute: 0,
+  weekday: 1,
+  monthDay: 1,
+};
+
+function clampInt(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function normalizeWeekday(value: number): number {
+  const day = clampInt(value, 0, 7);
+  return day === 7 ? 0 : day;
+}
+
+export function buildRegularCron(schedule: RegularSchedule): string {
+  const minute = clampInt(schedule.minute, 0, 59);
+  const hour = clampInt(schedule.hour, 0, 23);
+  const interval = clampInt(schedule.interval, 1, 59);
+  const normalizedHourInterval = clampInt(schedule.interval, 1, 23);
+  const monthDay = clampInt(schedule.monthDay, 1, 31);
+  switch (schedule.frequency) {
+    case "minutes":
+      return interval === 1 ? "* * * * *" : `*/${interval} * * * *`;
+    case "hours":
+      return normalizedHourInterval === 1 ? "0 * * * *" : `0 */${normalizedHourInterval} * * *`;
+    case "weekly":
+      return `${minute} ${hour} * * ${normalizeWeekday(schedule.weekday)}`;
+    case "monthly":
+      return `${minute} ${hour} ${monthDay} * *`;
+    case "daily":
+    default:
+      return `${minute} ${hour} * * *`;
+  }
+}
+
+function parsePlainInt(raw: string, min: number, max: number): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
+}
+
+export function parseRegularCron(cron: string | undefined): RegularSchedule | null {
+  const normalized = validateCronExpression(cron);
+  if (!normalized) return null;
+  const [minuteField, hourField, dayField, monthField, weekdayField] = normalized.split(" ");
+  const base = { ...DEFAULT_REGULAR_SCHEDULE };
+  if (minuteField === "*" && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
+    return { ...base, frequency: "minutes", interval: 1 };
+  }
+  const minuteStep = /^\*\/(\d+)$/.exec(minuteField);
+  if (minuteStep && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
+    const interval = parsePlainInt(minuteStep[1], 1, 59);
+    return interval ? { ...base, frequency: "minutes", interval } : null;
+  }
+  const hour = parsePlainInt(hourField, 0, 23);
+  if (minuteField === "0" && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
+    return { ...base, frequency: "hours", interval: 1 };
+  }
+  const hourStep = /^\*\/(\d+)$/.exec(hourField);
+  if (minuteField === "0" && hourStep && dayField === "*" && monthField === "*" && weekdayField === "*") {
+    const interval = parsePlainInt(hourStep[1], 1, 23);
+    return interval ? { ...base, frequency: "hours", interval } : null;
+  }
+  if (minuteField === "*" || hour === null) return null;
+  const minute = parsePlainInt(minuteField, 0, 59);
+  if (minute === null) return null;
+  if (dayField === "*" && monthField === "*") {
+    if (weekdayField === "*") return { ...base, frequency: "daily", hour, minute };
+    const weekday = parsePlainInt(weekdayField, 0, 7);
+    if (weekday !== null) {
+      return { ...base, frequency: "weekly", hour, minute, weekday: normalizeWeekday(weekday) };
+    }
+    return null;
+  }
+  if (monthField === "*" && weekdayField === "*") {
+    const monthDay = parsePlainInt(dayField, 1, 31);
+    if (monthDay !== null) return { ...base, frequency: "monthly", hour, minute, monthDay };
+  }
+  return null;
+}
+
+function formatTime(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+function expandNumericList(field: string, min: number, max: number): number[] | null {
+  const values: number[] = [];
+  for (const part of field.split(",")) {
+    if (!part) return null;
+    if (part.includes("-")) {
+      const bounds = part.split("-");
+      if (bounds.length !== 2) return null;
+      const start = parsePlainInt(bounds[0], min, max);
+      const end = parsePlainInt(bounds[1], min, max);
+      if (start === null || end === null || start > end) return null;
+      for (let value = start; value <= end; value += 1) values.push(value);
+    } else {
+      const value = parsePlainInt(part, min, max);
+      if (value === null) return null;
+      values.push(value);
+    }
+  }
+  return values.length ? values : null;
+}
+
+function formatWeekdays(rawField: string, locale: Locale): string | null {
+  const raw = expandNumericList(rawField, 0, 7);
+  if (!raw) return null;
+  const set = new Set(raw.map((day) => (day === 7 ? 0 : day)));
+  const days = REGULAR_WEEKDAYS.filter((day) => set.has(day));
+  if (!days.length) return null;
+  const text = automationText(locale);
+  const label = (day: number) => text.weeks[REGULAR_WEEKDAYS.indexOf(day as (typeof REGULAR_WEEKDAYS)[number])];
+  if (days.length === 1) return label(days[0]);
+  const positions = days.map((day) => REGULAR_WEEKDAYS.indexOf(day as (typeof REGULAR_WEEKDAYS)[number]));
+  const contiguous = positions.every((position, index) => index === 0 || position === positions[index - 1] + 1);
+  if (contiguous && days.length >= 3) {
+    return locale === "zh"
+      ? `${label(days[0])}至${label(days[days.length - 1])}`
+      : `${label(days[0])} through ${label(days[days.length - 1])}`;
+  }
+  return days.map(label).join(locale === "zh" ? "、" : ", ");
+}
+
+function formatMonthDays(rawField: string, locale: Locale): string | null {
+  const raw = expandNumericList(rawField, 1, 31);
+  if (!raw) return null;
+  const days = [...new Set(raw)].sort((a, b) => a - b);
+  if (!days.length) return null;
+  const contiguous = days.every((day, index) => index === 0 || day === days[index - 1] + 1);
+  if (contiguous && days.length >= 3) {
+    return locale === "zh"
+      ? `${days[0]} 至 ${days[days.length - 1]}`
+      : `${days[0]} through ${days[days.length - 1]}`;
+  }
+  return days.join(locale === "zh" ? "、" : ", ");
+}
+
 export function describeCron(cron: string | undefined, locale: Locale): string {
   const text = automationText(locale);
   const normalized = validateCronExpression(cron);
   if (!normalized) return (cron ?? "").trim() || text.never;
-  try {
-    return cronstrue.toString(normalized, {
-      locale: locale === "zh" ? "zh_CN" : "en",
-      use24HourTimeFormat: true,
-      throwExceptionOnParseError: true,
-    });
-  } catch {
-    return normalized;
+  const [minuteField, hourField, dayField, monthField, weekdayField] = normalized.split(" ");
+  if (minuteField === "*" && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
+    return text.cronEveryMinute;
   }
+  const minuteStep = /^\*\/(\d+)$/.exec(minuteField);
+  if (minuteStep && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
+    const n = parsePlainInt(minuteStep[1], 1, 59);
+    if (n === 1) return text.cronEveryMinute;
+    if (n) return text.cronEveryMinutes.replace("{n}", String(n));
+  }
+  const hour = parsePlainInt(hourField, 0, 23);
+  if (minuteField === "0" && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
+    return text.cronEveryHour;
+  }
+  const hourStep = /^\*\/(\d+)$/.exec(hourField);
+  if (minuteField === "0" && hourStep && dayField === "*" && monthField === "*" && weekdayField === "*") {
+    const n = parsePlainInt(hourStep[1], 1, 23);
+    if (n === 1) return text.cronEveryHour;
+    if (n) return text.cronEveryHours.replace("{n}", String(n));
+  }
+  const minute = minuteField === "*" ? null : parsePlainInt(minuteField, 0, 59);
+  if (minute !== null && hour !== null && monthField === "*") {
+    const time = formatTime(hour, minute);
+    if (dayField === "*" && weekdayField === "*") return text.cronDailyAt.replace("{time}", time);
+    if (dayField === "*") {
+      const weekdays = formatWeekdays(weekdayField, locale);
+      if (weekdays) return text.cronWeeklyAt.replace("{days}", weekdays).replace("{time}", time);
+    }
+    if (weekdayField === "*") {
+      const monthDays = formatMonthDays(dayField, locale);
+      if (monthDays) {
+        const dayCount = new Set(expandNumericList(dayField, 1, 31) ?? []).size;
+        const template = dayCount > 1 ? text.cronMonthlyDaysAt : text.cronMonthlyAt;
+        return template.replace("{day}", monthDays).replace("{days}", monthDays).replace("{time}", time);
+      }
+    }
+  }
+  return text.cronCustom.replace("{cron}", normalized);
+}
+
+export function describeRegularSchedule(schedule: RegularSchedule, locale: Locale): string {
+  return describeCron(buildRegularCron(schedule), locale);
+}
+
+export function validateEditorTitle(mode: EditorTitleMode, raw: string, locale: Locale): string | undefined {
+  if (mode === "static") return undefined;
+  const text = automationText(locale);
+  const trimmed = raw.trim();
+  if (!trimmed) return text.nameRequired;
+  if (mode === "quick") {
+    if (/[\s#]/.test(trimmed)) return text.quickInvalidName;
+    if (Array.from(trimmed).length > 64) return text.errorNameTooLong.replace("{n}", "64");
+    return undefined;
+  }
+  if (new TextEncoder().encode(trimmed).length > 120) return text.errorNameTooLong.replace("{n}", "120");
+  return undefined;
 }
 
 export type OnceExpiryInput = {
