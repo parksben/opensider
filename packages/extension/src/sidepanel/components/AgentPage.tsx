@@ -1,5 +1,5 @@
 import type { AgentInfo, AgentProgress, HostStatusState } from "@shared";
-import { Bot, Check, LoaderCircle } from "lucide-react";
+import { Bot, LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
@@ -102,24 +102,26 @@ export function AgentPage({
                 key={agent.id}
                 data-agent-card={agent.id}
                 data-agent-active={active ? "true" : undefined}
-                className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 ${
-                  active
-                    ? "border-[color-mix(in_oklab,var(--brass)_55%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_11%,var(--panel))]"
-                    : "border-[var(--line)] bg-[var(--panel)]"
-                } ${agent.disabled ? "opacity-75" : ""}`}
+                className={`flex w-full items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-2.5 ${
+                  agent.disabled ? "opacity-75" : ""
+                }`}
               >
-                <span
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                    active
-                      ? "border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] text-[var(--brass)]"
-                      : "border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)]"
-                  }`}
-                >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)]">
                   <Bot size={16} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-[var(--text)]">
-                    {agent.name}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text)]">
+                      {agent.name}
+                    </span>
+                    {active ? (
+                      <span
+                        data-agent-current-tag="true"
+                        className="shrink-0 rounded-md bg-[color-mix(in_oklab,var(--brass)_14%,var(--panel))] px-1.5 py-px text-[10px] font-medium leading-4 text-[var(--brass)]"
+                      >
+                        {label("agentActive")}
+                      </span>
+                    ) : null}
                   </span>
                   {agent.command ? (
                     <span className="mt-0.5 block truncate font-mono text-[10.5px] text-[var(--muted)]">
@@ -128,12 +130,6 @@ export function AgentPage({
                   ) : null}
                 </span>
                 <div className="flex shrink-0 items-center gap-2">
-                  {active ? (
-                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--brass)]">
-                      <Check size={13} />
-                      {label("agentActive")}
-                    </span>
-                  ) : null}
                   <IconButton
                     label={switchLabel}
                     tooltip={locked ? label("agentKeepOne") : false}
