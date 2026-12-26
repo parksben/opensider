@@ -32,6 +32,8 @@ import {
   describeCron,
   formatAutomationTime,
   fromLocalInputValue,
+  isOnceExpired,
+  localizeAutomationError,
   parseCronPreset,
   toLocalInputValue,
   type RecurringPreset,
@@ -210,14 +212,14 @@ function RunDrilldown({
     try {
       const reply = await request({ type: "automation.run.get", jobId: job.id, runId });
       if (reply.type === "automation.run") {
-        if (reply.error) setError(reply.error);
+        if (reply.error) setError(localizeAutomationError(reply.error, locale));
         else {
           setError(undefined);
           if (reply.run) setRecord(reply.run);
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
     } finally {
       setLoading(false);
     }
@@ -277,7 +279,7 @@ function RunDrilldown({
       {record?.error ? (
         <section className="flex flex-col gap-1">
           <h3 className="m-0 text-[11.5px] font-medium text-[var(--bad)]">{text.runError}</h3>
-          <p className={errorBannerCls}>{record.error}</p>
+          <p className={errorBannerCls}>{localizeAutomationError(record.error, locale)}</p>
         </section>
       ) : null}
       {!active && record?.finalText ? (
@@ -387,7 +389,7 @@ function CronFormModal({
     }
     if (form.scheduleKind === "once") {
       const ms = fromLocalInputValue(form.runAt);
-      if (!ms || (form.enabled && ms <= Date.now())) {
+      if (!ms || ms <= Date.now()) {
         setError(text.invalidTime);
         return;
       }
@@ -399,7 +401,7 @@ function CronFormModal({
       scheduleKind: form.scheduleKind,
       cron: form.scheduleKind === "cron" ? cronPreview : undefined,
       runAt: form.scheduleKind === "once" ? fromLocalInputValue(form.runAt) : undefined,
-      enabled: form.enabled,
+      enabled: form.scheduleKind === "once" ? true : form.enabled,
       providerId: form.providerId,
       modelId: form.modelId.trim(),
       workspace: form.workspace.trim(),
@@ -408,10 +410,10 @@ function CronFormModal({
     setError(undefined);
     try {
       const reply = await request({ type: "automation.cron.save", job: payload });
-      if (reply.type === "automation.state" && reply.error) setError(reply.error);
+      if (reply.type === "automation.state" && reply.error) setError(localizeAutomationError(reply.error, locale));
       else onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
     } finally {
       setSaving(false);
     }
@@ -423,13 +425,13 @@ function CronFormModal({
     setError(undefined);
     try {
       const reply = await request({ type: "automation.cron.delete", id: job.id });
-      if (reply.type === "automation.state" && reply.error) setError(reply.error);
+      if (reply.type === "automation.state" && reply.error) setError(localizeAutomationError(reply.error, locale));
       else {
         setConfirmDelete(false);
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
     } finally {
       setSaving(false);
     }
@@ -454,14 +456,16 @@ function CronFormModal({
                 />
               </Field>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5 self-end pb-1 text-[11.5px] text-[var(--text)]">
-              <AutomationSwitch
-                enabled={form.enabled}
-                label={text.enabledField}
-                onChange={(next) => setForm({ ...form, enabled: next })}
-              />
-              <span>{text.enabledField}</span>
-            </div>
+            {form.scheduleKind === "cron" ? (
+              <div className="flex shrink-0 items-center gap-1.5 self-end pb-1 text-[11.5px] text-[var(--text)]">
+                <AutomationSwitch
+                  enabled={form.enabled}
+                  label={text.enabledField}
+                  onChange={(next) => setForm({ ...form, enabled: next })}
+                />
+                <span>{text.enabledField}</span>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex gap-1.5">
@@ -718,10 +722,10 @@ function QuickFormModal({
     setError(undefined);
     try {
       const reply = await request({ type: "automation.quick.save", item: payload });
-      if (reply.type === "automation.state" && reply.error) setError(reply.error);
+      if (reply.type === "automation.state" && reply.error) setError(localizeAutomationError(reply.error, locale));
       else onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
     } finally {
       setSaving(false);
     }
@@ -733,13 +737,13 @@ function QuickFormModal({
     setError(undefined);
     try {
       const reply = await request({ type: "automation.quick.delete", id: item.id });
-      if (reply.type === "automation.state" && reply.error) setError(reply.error);
+      if (reply.type === "automation.state" && reply.error) setError(localizeAutomationError(reply.error, locale));
       else {
         setConfirmDelete(false);
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
     } finally {
       setSaving(false);
     }
@@ -845,6 +849,7 @@ function CronRunsModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const runs = useMemo(() => job.runs ?? [], [job.runs]);
   const runningNow = runs.some((run) => run.running);
+  const expired = isOnceExpired(job);
   const agentName = meta.agents?.find((agent) => agent.id === job.providerId)?.name || job.providerId;
   const modelName = job.modelId
     ? meta.models?.find((model) => model.id === job.modelId)?.name || job.modelId
@@ -854,9 +859,9 @@ function CronRunsModal({
     setNotice(undefined);
     try {
       const reply = await request({ type: "automation.cron.setEnabled", id: job.id, enabled });
-      if (reply.type === "automation.state" && reply.error) setError(reply.error);
+      if (reply.type === "automation.state" && reply.error) setError(localizeAutomationError(reply.error, locale));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
     }
   };
 
@@ -866,10 +871,10 @@ function CronRunsModal({
     setStarting(true);
     try {
       const reply = await request({ type: "automation.cron.run", id: job.id });
-      if (reply.type === "automation.state" && reply.error) setError(reply.error);
+      if (reply.type === "automation.state" && reply.error) setError(localizeAutomationError(reply.error, locale));
       else setNotice(text.runNowSent);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
     } finally {
       setStarting(false);
     }
@@ -879,13 +884,13 @@ function CronRunsModal({
     setError(undefined);
     try {
       const reply = await request({ type: "automation.cron.delete", id: job.id });
-      if (reply.type === "automation.state" && reply.error) setError(reply.error);
+      if (reply.type === "automation.state" && reply.error) setError(localizeAutomationError(reply.error, locale));
       else {
         setConfirmDelete(false);
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(localizeAutomationError(err instanceof Error ? err.message : String(err), locale));
     }
   };
 
@@ -931,7 +936,9 @@ function CronRunsModal({
                   </span>
                   <span className="min-w-0 truncate text-[10.5px] text-[var(--muted)]">
                     {[
-                      job.enabled ? `${text.nextRun}: ${formatAutomationTime(job.nextRunAt, locale)}` : text.disabled,
+                      ...(expired
+                        ? []
+                        : [job.enabled ? `${text.nextRun}: ${formatAutomationTime(job.nextRunAt, locale)}` : text.disabled]),
                       agentName,
                       modelName,
                     ]
@@ -940,11 +947,19 @@ function CronRunsModal({
                   </span>
                 </div>
               </div>
-              <AutomationSwitch
-                enabled={job.enabled}
-                label={job.enabled ? text.enabled : text.disabled}
-                onChange={(next) => void toggle(next)}
-              />
+              {job.scheduleKind === "once" ? (
+                expired ? (
+                  <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--panel-2)] px-2 py-0.5 text-[10.5px] text-[var(--muted)]">
+                    {text.expired}
+                  </span>
+                ) : null
+              ) : (
+                <AutomationSwitch
+                  enabled={job.enabled}
+                  label={job.enabled ? text.enabled : text.disabled}
+                  onChange={(next) => void toggle(next)}
+                />
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <RippleButton
@@ -998,7 +1013,7 @@ function CronRunsModal({
                         </span>
                       </div>
                       {run.error ? (
-                        <span className="truncate text-[10.5px] text-[var(--bad)]">{run.error}</span>
+                        <span className="truncate text-[10.5px] text-[var(--bad)]">{localizeAutomationError(run.error, locale)}</span>
                       ) : run.finalText ? (
                         <span className="truncate text-[10.5px] text-[var(--muted)]">{run.finalText}</span>
                       ) : null}

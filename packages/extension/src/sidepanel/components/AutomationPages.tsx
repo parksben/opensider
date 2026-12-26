@@ -1,7 +1,7 @@
 import type { AutomationCronJob, AutomationQuickCommand } from "@shared";
 import { CalendarClock, Clock, Plus, Repeat, Zap } from "lucide-react";
 import { useRef } from "react";
-import { automationText, describeCron, formatAutomationTime } from "../automation-copy";
+import { automationText, describeCron, formatAutomationTime, isOnceExpired, localizeAutomationError } from "../automation-copy";
 import type { Locale } from "../i18n";
 import { AutomationSwitch } from "./AutomationSwitch";
 import { OverlayScrollArea } from "./OverlayScrollbar";
@@ -85,6 +85,7 @@ export function CronListPage({
           crons.map((job) => {
             const status = job.lastRunStatus;
             const running = status === "running" || job.runs?.some((run) => run.running);
+            const expired = isOnceExpired(job);
             const Icon = job.scheduleKind === "once" ? CalendarClock : Repeat;
             return (
               <div
@@ -105,11 +106,19 @@ export function CronListPage({
                     <Icon size={15} className="shrink-0 text-[var(--brass)]" />
                     <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{job.name}</span>
                   </div>
-                  <AutomationSwitch
-                    enabled={job.enabled}
-                    label={job.enabled ? text.enabled : text.disabled}
-                    onChange={(next) => onToggle(job.id, next)}
-                  />
+                  {job.scheduleKind === "once" ? (
+                    expired ? (
+                      <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--panel-2)] px-2 py-0.5 text-[10.5px] text-[var(--muted)]">
+                        {text.expired}
+                      </span>
+                    ) : null
+                  ) : (
+                    <AutomationSwitch
+                      enabled={job.enabled}
+                      label={job.enabled ? text.enabled : text.disabled}
+                      onChange={(next) => onToggle(job.id, next)}
+                    />
+                  )}
                 </div>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--muted)]">
                   {job.scheduleKind === "once" ? (
@@ -120,7 +129,7 @@ export function CronListPage({
                   ) : (
                     <span className="min-w-0 truncate">{describeCron(job.cron, locale)}</span>
                   )}
-                  {job.enabled ? (
+                  {expired ? null : job.enabled ? (
                     <span>
                       {text.nextRun}: {formatAutomationTime(job.nextRunAt, locale)}
                     </span>
@@ -136,8 +145,11 @@ export function CronListPage({
                   ) : null}
                 </div>
                 {job.lastError ? (
-                  <p className="m-0 truncate text-[11px] text-[var(--bad)]" title={job.lastError}>
-                    {job.lastError}
+                  <p
+                    className="m-0 truncate text-[11px] text-[var(--bad)]"
+                    title={localizeAutomationError(job.lastError, locale)}
+                  >
+                    {localizeAutomationError(job.lastError, locale)}
                   </p>
                 ) : (
                   <p className="m-0 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted)]">{job.prompt}</p>

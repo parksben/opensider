@@ -88,6 +88,22 @@ const COPY = {
     noQuickCommandsHint: "Create one in the Quick commands list.",
     scheduleInvalid: "This schedule cannot be registered on this OS",
     savedRunQueued: "Task started",
+    expired: "Expired",
+    errorExpiredOnce: "This one-time task has expired. Edit its time to schedule it again.",
+    errorTimeRequired: "Choose a time for this one-time task",
+    errorTaskNotFound: "Scheduled task not found",
+    errorQuickNotFound: "Quick command not found",
+    errorNameTooLong: "Name is too long (max {n})",
+    errorQuickDuplicate: "A quick command with this name already exists",
+    errorQuickNameHash: "Name must not start with #",
+    errorQuickContentRequired: "Enter command content",
+    errorInvalidScheduleKind: "Invalid schedule type",
+    errorExecutionTimeout: "Execution timed out",
+    errorRunInterrupted: "Run interrupted",
+    errorPreviousRun: "The previous run is still in progress",
+    errorMissingPayload: "Missing request data",
+    errorRequestTimeout: "Request timed out",
+    errorAgentMissing: "The selected Agent is not available on this machine",
     weeks: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
     statusOk: "OK",
     statusFailed: "Failed",
@@ -184,6 +200,22 @@ const COPY = {
     noQuickCommandsHint: "可在右侧「快捷指令」列表中创建。",
     scheduleInvalid: "当前系统无法注册该调度表达式",
     savedRunQueued: "已开始运行",
+    expired: "已过期",
+    errorExpiredOnce: "该一次性任务已过期，请修改执行时间",
+    errorTimeRequired: "请选择一次性任务的执行时间",
+    errorTaskNotFound: "未找到该定时任务",
+    errorQuickNotFound: "未找到该快捷指令",
+    errorNameTooLong: "名称过长（最多 {n} 个字符）",
+    errorQuickDuplicate: "已存在同名快捷指令",
+    errorQuickNameHash: "名称不能以 # 开头",
+    errorQuickContentRequired: "请填写指令内容",
+    errorInvalidScheduleKind: "无效的调度类型",
+    errorExecutionTimeout: "执行超时",
+    errorRunInterrupted: "执行中断",
+    errorPreviousRun: "上一次执行尚未结束",
+    errorMissingPayload: "请求数据缺失",
+    errorRequestTimeout: "请求超时",
+    errorAgentMissing: "所选 Agent 在本机不可用",
     weeks: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
     statusOk: "成功",
     statusFailed: "失败",
@@ -248,6 +280,83 @@ export function describeCron(cron: string | undefined, locale: Locale): string {
     return `Every ${days.join(", ")} at ${time}`;
   }
   return cron || "";
+}
+
+export type OnceExpiryInput = {
+  scheduleKind?: string;
+  runAt?: number;
+  enabled?: boolean;
+  lastRunStatus?: string;
+  runs?: Array<{ running?: boolean }>;
+};
+
+/** A disabled one-time task is expired once its scheduled moment has passed without a running or successful run. */
+export function isOnceExpired(job: OnceExpiryInput, now = Date.now()): boolean {
+  if (job.scheduleKind !== "once") return false;
+  if (job.enabled === true) return false;
+  if (!job.runAt || job.runAt > now) return false;
+  if (job.lastRunStatus === "running" || job.lastRunStatus === "ok") return false;
+  if (job.runs?.some((run) => run.running)) return false;
+  return true;
+}
+
+/** Map the host's fixed automation errors to localized copy; unknown messages fall back to raw text. */
+export function localizeAutomationError(raw: string | undefined, locale: Locale): string | undefined {
+  const message = (raw ?? "").trim();
+  if (!message) return undefined;
+  const text = automationText(locale);
+  const lower = message.toLowerCase();
+  if (lower === "one-time time must be in the future") return text.errorExpiredOnce;
+  if (lower === "one-time time is required" || lower === "empty one-time schedule") return text.errorTimeRequired;
+  if (lower === "invalid one-time time" || lower.startsWith("invalid one-time time ")) return text.invalidTime;
+  if (lower === "scheduled task not found") return text.errorTaskNotFound;
+  if (lower === "quick command not found") return text.errorQuickNotFound;
+  if (lower === "name is required") return text.nameRequired;
+  if (lower === "prompt is required") return text.promptRequired;
+  if (lower === "agent is required") return text.providerRequired;
+  if (lower.startsWith("name is too long")) {
+    const match = /\(max (\d+)\)/.exec(lower);
+    return text.errorNameTooLong.replace("{n}", match?.[1] ?? "");
+  }
+  if (lower === "name must not start with #") return text.errorQuickNameHash;
+  if (lower === "name must be a single word without spaces or #") return text.quickInvalidName;
+  if (lower === "content is required") return text.errorQuickContentRequired;
+  if (lower.startsWith("a quick command named")) return text.errorQuickDuplicate;
+  if (lower === "invalid schedule kind") return text.errorInvalidScheduleKind;
+  if (lower === "execution timed out") return text.errorExecutionTimeout;
+  if (lower === "run interrupted") return text.errorRunInterrupted;
+  if (lower === "the previous run is still in progress") return text.errorPreviousRun;
+  if (lower === "missing payload" || lower === "missing job id") return text.errorMissingPayload;
+  if (lower === "timed out") return text.errorRequestTimeout;
+  if (lower.startsWith("could not find an acp cli")) return text.errorAgentMissing;
+  if (
+    lower.startsWith("cron expression must have") ||
+    /^(minute|hour|day of month|month|day of week):/.test(lower) ||
+    lower === "empty field" ||
+    lower === "empty list item" ||
+    lower.startsWith("invalid step") ||
+    lower.startsWith("invalid range") ||
+    lower.startsWith("invalid value") ||
+    lower === "field matches nothing" ||
+    lower.startsWith("invalid atom")
+  ) {
+    return text.invalidCron;
+  }
+  if (
+    lower.includes("too complex to register") ||
+    lower === "schedule has no runnable entries" ||
+    lower === "could not compute the next run" ||
+    lower.startsWith("monthly wildcard-day cron is not supported") ||
+    lower.startsWith("one-time tasks need systemd user timers") ||
+    lower === "os-level scheduling is not supported on this platform" ||
+    lower.startsWith("launchctl bootstrap failed") ||
+    lower.startsWith("crontab install failed") ||
+    (lower.startsWith("systemctl ") && lower.includes(" failed")) ||
+    lower.startsWith("schtasks create failed")
+  ) {
+    return text.scheduleInvalid;
+  }
+  return message;
 }
 
 export type RecurringPreset = "minutes" | "hours" | "daily" | "weekly" | "monthly" | "custom";
