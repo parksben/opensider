@@ -154,7 +154,7 @@ func Run() {
 func (h *Host) main() {
 	h.setHostState("starting", "")
 	go h.scanAndIdle()
-	go h.checkRelease(false, false, false)
+	go h.checkRelease(false, true, false, "")
 	go h.pollRelease()
 	go h.initAutomation()
 	if err := watch.WatchCommands(func(command protocol.BrowserCommand) {
@@ -373,13 +373,13 @@ func (h *Host) sendHello() {
 
 // checkRelease 查 GitHub 上最新 Release 的 tag。
 //
-// announce 为真时，侧栏在发现新版本后直接打开更新弹窗（面板每次加载会这样问一次）。
+// announce 为真时，侧栏在发现新版本后按 1 小时弹窗节流决定是否打开更新弹窗。
 // reportFailure 只给手动「检查更新」：失败要让按钮亮「检查失败」。自动检查失败
-// 什么都不发，界面保持原样。
-func (h *Host) checkRelease(force bool, announce bool, reportFailure bool) {
+// 什么都不发，界面保持原样。requestID 原样回传，供面板区分手动检查、设置页检查与广播。
+func (h *Host) checkRelease(force bool, announce bool, reportFailure bool, requestID string) {
 	if !force {
 		if info, ok := release.Cached(); ok {
-			h.sendRelease(info, false, false)
+			h.sendRelease(info, false, announce, requestID)
 			return
 		}
 	}
@@ -390,24 +390,24 @@ func (h *Host) checkRelease(force bool, announce bool, reportFailure bool) {
 			return
 		}
 		if cached, ok := release.CachedAny(); ok {
-			h.sendRelease(cached, true, false)
+			h.sendRelease(cached, true, false, requestID)
 		}
 		return
 	}
 	log.Log("release latest=" + info.Tag)
-	h.sendRelease(info, false, announce)
+	h.sendRelease(info, false, announce, requestID)
 }
 
-// pollRelease 每半小时强制查一次，只刷新顶栏按钮，不弹窗。
+// pollRelease 每半小时强制查一次；拿到新结果时带 announce 下发，面板按 1 小时节流弹窗。
 func (h *Host) pollRelease() {
 	ticker := time.NewTicker(30 * time.Minute)
 	defer ticker.Stop()
 	for range ticker.C {
-		h.checkRelease(true, false, false)
+		h.checkRelease(true, true, false, "")
 	}
 }
 
-func (h *Host) sendRelease(info release.Info, stale bool, announce bool) {
+func (h *Host) sendRelease(info release.Info, stale bool, announce bool, requestID string) {
 	msg := map[string]any{
 		"type":      "release",
 		"version":   version.Display(),
@@ -419,6 +419,9 @@ func (h *Host) sendRelease(info release.Info, stale bool, announce bool) {
 	}
 	if announce {
 		msg["announce"] = true
+	}
+	if requestID != "" {
+		msg["requestId"] = requestID
 	}
 	h.send(msg)
 }
@@ -1138,7 +1141,8 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		return nil
 	case "release.check":
 		announce, _ := msg["announce"].(bool)
-		go h.checkRelease(true, announce, !announce)
+		requestID := str(msg["requestId"])
+		go h.checkRelease(true, announce, !announce, requestID)
 		return nil
 	case "agent.connect":
 		// 侧栏把自己记住的模式 / 配置项值一起带上来，连接后立刻交给客户端。

@@ -578,7 +578,7 @@ export type ExtToHost =
    * back for a request the user already handled.
    */
   | { type: "takeover.done"; requestId: string; dismissed?: boolean }
-  | { type: "release.check"; announce?: boolean }
+  | { type: "release.check"; announce?: boolean; requestId?: string }
   /** 侧栏问本机有没有装上 VS Code 端扩展。旧 Host 会回 `host.unsupported`。 */
   | { type: "peer.probe"; requestId: string; target?: "vscode" }
   /**
@@ -908,7 +908,7 @@ export type HostToExt =
       missing: string[];
       cancelled?: boolean;
     }
-  | { type: "release"; version: string; latest: string; checkedAt?: string; stale?: boolean; announce?: boolean }
+  | { type: "release"; version: string; latest: string; checkedAt?: string; stale?: boolean; announce?: boolean; requestId?: string }
   | { type: "peer.probed"; requestId: string; installed: boolean; target?: string }
   | {
       type: "page.picked";

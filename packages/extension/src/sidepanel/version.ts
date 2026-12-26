@@ -29,6 +29,20 @@ export function isNewer(latest: string | undefined, current: string | undefined)
   return compareVersions(latest, current) > 0;
 }
 
+/** Persistence key and throttle window for automatic update dialog prompts. */
+export const RELEASE_POPUP_KEY = "opensider/releasePopupAt";
+export const RELEASE_POPUP_THROTTLE_MS = 60 * 60 * 1000;
+
+/** Automatic (non-manual, non-settings-entry) update dialogs may reopen after the throttle. */
+export function canAutoPopupRelease(lastPopupAt: number, now = Date.now()): boolean {
+  return !Number.isFinite(lastPopupAt) || lastPopupAt <= 0 || now - lastPopupAt >= RELEASE_POPUP_THROTTLE_MS;
+}
+
+export function parseReleasePopupAt(raw: unknown): number {
+  const value = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : Number.NaN;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 /**
  * 界面上展示的版本号：去掉 tag 的 `v` 前缀（`v0.2.2` → `0.2.2`）。
  *

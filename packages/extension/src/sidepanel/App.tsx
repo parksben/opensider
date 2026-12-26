@@ -70,7 +70,14 @@ import { IDLE_STEER_BOUNDARY, steerBoundaryStep, type SteerBoundaryState } from 
 import { cardBelongsToSession, sessionAcpIds } from "./session-ids";
 import { optionApplyKey, optionMemoryFor, planOptionMemory, rememberOption, type AgentOptionMemory } from "./agent-option-memory";
 import { adoptableCurrentId, modelForSession, withSessionModel } from "./model-memory";
-import { displayVersion, isNewer, type ReleaseCheckState } from "./version";
+import {
+  canAutoPopupRelease,
+  displayVersion,
+  isNewer,
+  parseReleasePopupAt,
+  RELEASE_POPUP_KEY,
+  type ReleaseCheckState,
+} from "./version";
 import {
   applyResolvedTheme,
   resolveTheme,
@@ -229,8 +236,16 @@ export function App() {
   const [uninstallOpen, setUninstallOpen] = useState(false);
   const [checkState, setCheckState] = useState<ReleaseCheckState>("idle");
   const checkPendingRef = useRef(false);
+  const manualCheckIdRef = useRef<string | undefined>(undefined);
   const checkWatchdogRef = useRef(0);
   const checkResetRef = useRef(0);
+  const updateOpenRef = useRef(false);
+  updateOpenRef.current = updateOpen;
+  const releasePopupAtRef = useRef(0);
+  const releasePopupReadyRef = useRef(false);
+  const pendingReleaseAnnounceRef = useRef<{ version: string; latest: string } | undefined>(undefined);
+  const settingsCheckRef = useRef<{ requestId: string; timer: number } | undefined>(undefined);
+  const lastObservedTabRef = useRef<MainTab | undefined>(undefined);
   const [page, setPage] = useState<CurrentPage>();
   /** `~/.opensider/ui-state.json`, derived from the host workspace path in `hello`. */
   const [statePath, setStatePath] = useState("");
@@ -908,6 +923,13 @@ export function App() {
     }
     permissionsHostReadyRef.current = hostReady;
   }, [activeTab, status]);
+
+  useEffect(() => {
+    if (activeTab === "settings" && lastObservedTabRef.current !== "settings") {
+      requestSettingsReleaseCheck();
+    }
+    lastObservedTabRef.current = activeTab;
+  }, [activeTab]);
 
   const openSessionDrawer = useCallback(() => {
     window.clearTimeout(drawerCloseTimerRef.current);
@@ -1651,30 +1673,44 @@ export function App() {
         version: typeof msg.version === "string" ? msg.version : "",
         latest: typeof msg.latest === "string" ? msg.latest : "",
       };
+      const requestId = typeof msg.requestId === "string" ? msg.requestId : "";
+      const manualMatch = requestId ? manualCheckIdRef.current === requestId : checkPendingRef.current;
+      const settingsMatch = requestId
+        ? settingsCheckRef.current?.requestId === requestId
+        : Boolean(settingsCheckRef.current);
       // 自动检查失败时宿主不发这条。手动检查失败会带 stale：只改按钮文案，不拿旧 tag 改版本行。
-      if (msg.stale && !checkPendingRef.current) return;
+      if (msg.stale && !manualMatch) return;
       if (!msg.stale) setRelease(next);
+      const newer = isNewer(next.latest, EXTENSION_VERSION) || isNewer(next.latest, next.version);
       // 用户手点的「检查更新」：这条回话就是结果——有新版本直接开提示词模态窗，
       // 没有就短暂亮一下「暂无新版本」，不要默默把按钮改回原样。
-      if (checkPendingRef.current) {
+      if (manualMatch) {
         checkPendingRef.current = false;
+        manualCheckIdRef.current = undefined;
         window.clearTimeout(checkWatchdogRef.current);
         if (msg.stale) {
           // 在线检查失败、这只是旧缓存：如实报失败，不要假装「已是最新」。
           flashCheckState("failed");
           return;
         }
-        if (isNewer(next.latest, EXTENSION_VERSION) || isNewer(next.latest, next.version)) {
+        if (newer) {
           setCheckState("idle");
-          setUpdateOpen(true);
+          openReleaseDialog(true);
         } else {
           flashCheckState("current");
         }
         return;
       }
-      if (msg.announce && (isNewer(next.latest, EXTENSION_VERSION) || isNewer(next.latest, next.version))) {
-        setUpdateOpen(true);
+      // 进入设置页触发的即时检查：有更新就直接弹窗（不受 1 小时节流限制）。
+      if (settingsMatch) {
+        const pending = settingsCheckRef.current;
+        if (pending) window.clearTimeout(pending.timer);
+        settingsCheckRef.current = undefined;
+        if (!msg.stale && newer) openReleaseDialog(true);
+        return;
       }
+      // Host 自动检测到新版本（启动 / 轮询 / 面板加载）：按 1 小时节流弹窗。
+      if (msg.announce) autoAnnounceRelease(next);
       return;
     }
     if (msg.type === "agentModes") {
@@ -2324,7 +2360,7 @@ export function App() {
     sendRef.current = send;
     reconnectRef.current = reconnect;
     // 面板每次加载先查一次。查到新版本才弹窗；限频或失败时宿主不回话，界面不动。
-    send({ type: "release.check", announce: true });
+    send({ type: "release.check", announce: true, requestId: crypto.randomUUID() });
     return () => {
       sendRef.current = () => undefined;
       reconnectRef.current = () => undefined;
@@ -2332,14 +2368,37 @@ export function App() {
     };
   }, []);
 
-  // 检查更新的两个计时器：卸载时别留着它们在后台改 state。
+  // 检查更新的计时器与弹窗节流：卸载时别留着它们在后台改 state。
   useEffect(
     () => () => {
       window.clearTimeout(checkWatchdogRef.current);
       window.clearTimeout(checkResetRef.current);
+      if (settingsCheckRef.current) window.clearTimeout(settingsCheckRef.current.timer);
     },
     [],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    const finish = (stored: unknown) => {
+      if (cancelled) return;
+      releasePopupAtRef.current = Math.max(releasePopupAtRef.current, parseReleasePopupAt(stored));
+      releasePopupReadyRef.current = true;
+      const pending = pendingReleaseAnnounceRef.current;
+      pendingReleaseAnnounceRef.current = undefined;
+      if (pending) autoAnnounceRelease(pending);
+    };
+    try {
+      void Promise.resolve(chrome.storage.local.get(RELEASE_POPUP_KEY))
+        .then((raw) => finish((raw as Record<string, unknown> | undefined)?.[RELEASE_POPUP_KEY]))
+        .catch(() => finish(undefined));
+    } catch {
+      finish(undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 一张接手卡放太久就不再是「此刻在等你」：到点和 SW 一样作废，别让用户切回旧会话时
   // 看到一张几天前的卡（宿主断开、点继续/稍后、发新消息也都会清，见 settleCardsForSession）。
@@ -3346,15 +3405,56 @@ export function App() {
     checkResetRef.current = window.setTimeout(() => setCheckState("idle"), CHECK_FEEDBACK_MS);
   };
 
+  const persistReleasePopupAt = (at: number) => {
+    releasePopupAtRef.current = at;
+    try {
+      void Promise.resolve(chrome.storage.local.set({ [RELEASE_POPUP_KEY]: at })).catch(() => undefined);
+    } catch {
+      // Storage unavailable (unit/preview contexts): the in-memory throttle still applies.
+    }
+  };
+
+  const openReleaseDialog = (bypassThrottle: boolean) => {
+    if (updateOpenRef.current) return;
+    const now = Date.now();
+    if (!bypassThrottle && !canAutoPopupRelease(releasePopupAtRef.current, now)) return;
+    persistReleasePopupAt(now);
+    updateOpenRef.current = true;
+    setUpdateOpen(true);
+  };
+
+  const autoAnnounceRelease = (next: { version: string; latest: string }) => {
+    if (!releasePopupReadyRef.current) {
+      pendingReleaseAnnounceRef.current = next;
+      return;
+    }
+    if (!(isNewer(next.latest, EXTENSION_VERSION) || isNewer(next.latest, next.version))) return;
+    openReleaseDialog(false);
+  };
+
+  const requestSettingsReleaseCheck = () => {
+    const current = settingsCheckRef.current;
+    if (current) window.clearTimeout(current.timer);
+    const requestId = crypto.randomUUID();
+    const timer = window.setTimeout(() => {
+      if (settingsCheckRef.current?.requestId === requestId) settingsCheckRef.current = undefined;
+    }, CHECK_WATCHDOG_MS);
+    settingsCheckRef.current = { requestId, timer };
+    sendRef.current({ type: "release.check", announce: true, requestId });
+  };
+
   const runCheckUpdate = () => {
     if (checkPendingRef.current) return;
     checkPendingRef.current = true;
+    const requestId = crypto.randomUUID();
+    manualCheckIdRef.current = requestId;
     setCheckState("checking");
-    sendRef.current({ type: "release.check" });
+    sendRef.current({ type: "release.check", requestId });
     window.clearTimeout(checkWatchdogRef.current);
     checkWatchdogRef.current = window.setTimeout(() => {
       if (!checkPendingRef.current) return;
       checkPendingRef.current = false;
+      manualCheckIdRef.current = undefined;
       flashCheckState("failed");
     }, CHECK_WATCHDOG_MS);
   };
@@ -3757,7 +3857,10 @@ export function App() {
         locale={locale}
         activeTab={activeTab}
         updateAvailable={updateAvailable}
-        onSelect={setActiveTab}
+        onSelect={(next) => {
+          if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
+          setActiveTab(next);
+        }}
       />
       {pickingElement ? (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--overlay)] px-5 backdrop-blur-md">
@@ -3769,7 +3872,14 @@ export function App() {
         </div>
       ) : null}
       {updateOpen ? (
-        <UpdateDialog locale={locale} versions={versionInfo} onClose={() => setUpdateOpen(false)} />
+        <UpdateDialog
+          locale={locale}
+          versions={versionInfo}
+          onClose={() => {
+            updateOpenRef.current = false;
+            setUpdateOpen(false);
+          }}
+        />
       ) : null}
       {uninstallOpen ? (
         <UninstallDialog locale={locale} onClose={() => setUninstallOpen(false)} />
