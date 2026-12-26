@@ -54,7 +54,7 @@ macOS 发布二进制经 cgo 由系统 clang 链接，未设置部署目标时�
 
 **调度收尾与卡死恢复**：一次性任务由 OS 调度器执行成功后，`FinishRun` 先持久化禁用状态、摘要与 run 文件，再由 `Scheduler.Disarm` 移除持久化调度定义而不 `bootout/stop` 当前自身进程（避免 runner 被自己杀掉、状态永远停在 running）；CLI 在 `RunScheduled` 返回、锁释放后再清理已加载的 OS 项。目录锁与 per-job run 锁写入 owner pid；`List`/`RecoverStaleRuns` 会发现锁主已退出（或旧锁超过宽限时间）的 running 记录并标记为 interrupted/failed，超过 10 分钟仍启用的一次性任务自动禁用，避免 launchd 年度日历项一年后误触发；历史 run 文件同步修正。
 
-**表单控件与全屏编辑（2026-12-26）**：日期时间控件使用 `react-datepicker` + `date-fns`（中英文 locale），弹层 portal 到模态滚动容器外、`z-index` 高于 `ModalShell`，颜色/圆角/焦点态全部走 `--panel` / `--panel-2` / `--line` / `--text` / `--muted` / `--brass` 主题变量；一次性任务以本地时间毫秒值提交，保存时仍由 Host 校验未来时间。周期任务不再保留预设枚举，`CronFormState` 只保留一个 cron 文本：用 `cronstrue`（`zh_CN` / `en`、24 小时制、`throwExceptionOnParseError`）生成实时语义化描述与列表摘要；前端同时先做与 `internal/automation/cron.go` 一致的 5 段语法校验（范围/列表/步长、月份与星期英文名、拒绝 `L`/`W`/`#`/`?` 与 6 段），非法时显示本地化 `invalidCron`，Host 校验仍是最终权威。`ExpandableTextarea` 在 textarea 右上角展示带 Lucide 图标的「全屏编辑」按钮。浏览器全屏编辑器是独立扩展页 `src/editor/index.html`（在 Vite `rollupOptions.input` 中登记，与 preview 页面同法）：CodeMirror 6（`@uiw/react-codemirror` + `@codemirror/lang-markdown`）负责左侧编辑区，右侧复用现有 `Markdown variant="doc"`，顶栏显示保存状态（`未修改` / `未保存` / `已保存`）、最近保存时间及撤销/重做/保存按钮，并绑定 Cmd/Ctrl+S、Cmd/Ctrl+Z、Cmd/Ctrl+Shift+Z / Ctrl+Y。编辑器会话（id、draft、baseline、savedAt、标题、locale）通过 `chrome.storage.session` 在侧栏与编辑器页间同步并用 `storage.onChanged` 更新：顶栏保存把当前 draft 写回侧栏表单并更新 savedAt（编辑器保持打开）；侧栏渲染高于模态层的模糊蒙层、提示小字与「退出全屏」按钮，退出时若 `draft !== baseline` 则弹「保存并退出 / 丢弃并退出 / 取消」三选一，按选择写回/丢弃、清理会话并 `chrome.tabs.remove` 关闭标签页；直接关闭标签页由编辑器页 `beforeunload` 拦截未保存内容，侧栏用 `chrome.tabs.onRemoved` 清理蒙层与会话。VS Code 端用编辑器区 `WebviewPanel` + extension host 转发实现同构体验（见 `opensider-vscode` 的 TECH_DESIGN）。
+**表单控件与全屏编辑（2026-12-26）**：日期时间控件使用 `react-datepicker` + `date-fns`（中英文 locale），弹层 portal 到模态滚动容器外、`z-index` 高于 `ModalShell`，颜色/圆角/焦点态全部走 `--panel` / `--panel-2` / `--line` / `--text` / `--muted` / `--brass` 主题变量；一次性任务以本地时间毫秒值提交，保存时仍由 Host 校验未来时间。周期任务不再保留预设枚举，`CronFormState` 只保留一个 cron 文本：用 `cronstrue`（`zh_CN` / `en`、24 小时制、`throwExceptionOnParseError`）生成实时语义化描述与列表摘要；前端同时先做与 `internal/automation/cron.go` 一致的 5 段语法校验（范围/列表/步长、月份与星期英文名、拒绝 `L`/`W`/`#`/`?` 与 6 段），非法时显示本地化 `invalidCron`，Host 校验仍是最终权威。`ExpandableTextarea` 在 textarea 右上角展示带 Lucide 图标的「全屏编辑」按钮；按钮用独立的绝对定位容器（`absolute right-1.5 top-1.5 z-10`）包住 `RippleButton`，避免 `RippleButton` 自带的 `relative` 类覆盖绝对定位导致按钮掉进文档流。浏览器全屏编辑器是独立扩展页 `src/editor/index.html`（在 Vite `rollupOptions.input` 中登记，与 preview 页面同法）：CodeMirror 6（`@uiw/react-codemirror` + `@codemirror/lang-markdown`）负责左侧编辑区，右侧复用现有 `Markdown variant="doc"`；顶栏左侧为标题 + 24px 间距 + 保存状态（`未修改` / `未保存` / `已保存`）与最近保存时间，右侧为撤销/重做/保存按钮，并绑定 Cmd/Ctrl+S、Cmd/Ctrl+Z、Cmd/Ctrl+Shift+Z / Ctrl+Y。三个顶栏按钮不使用原生 `title`，改为与侧栏 `IconButton` 一致的自定义 portal 浮层 tooltip，hover 与键盘 focus 都展示操作名和快捷键（如 `撤销 (⌘Z)` / `Undo (⌘Z)`），无改动时保存按钮仍显示 tooltip。编辑器会话（id、draft、baseline、savedAt、标题、locale）通过 `chrome.storage.session` 在侧栏与编辑器页间同步并用 `storage.onChanged` 更新：顶栏保存把当前 draft 写回侧栏表单并更新 savedAt（编辑器保持打开）；侧栏渲染高于模态层的模糊蒙层、提示小字（`请在左侧页面中编辑内容，支持 Markdown 语法` / `Continue editing in the page on the left. Markdown is supported.`）与「退出全屏」按钮，退出时若 `draft !== baseline` 则弹「保存并退出 / 丢弃并退出 / 取消」三选一，按选择写回/丢弃、清理会话并 `chrome.tabs.remove` 关闭标签页；直接关闭标签页由编辑器页 `beforeunload` 拦截未保存内容，侧栏用 `chrome.tabs.onRemoved` 清理蒙层与会话。VS Code 端用编辑器区 `WebviewPanel` + extension host 转发实现同构体验（见 `opensider-vscode` 的 TECH_DESIGN）。
 
 **快捷指令菜单与控件样式**：`QuickMenu` 以输入框光标 `getCaretRect()` 为锚点，用 `bottom`/`top` 直接贴住锚点（不再用固定 `MAX_HEIGHT` 空出大段距离）；工具栏与窄 `+` 菜单的快捷指令入口调用 `ComposerEditor.insertHash()` 插入 `#` 后打开菜单。菜单标题与内容均单行截断。表单 `<select>` 用 `appearance-none` + Lucide `ChevronDown` 保证箭头内边距；`AutomationSwitch` 显式 `left` 与行程避免滑块溢出；`RippleButton` 在调用方已提供 `hover:bg-*` 时不再叠加中性灰 hover，避免实心/描边按钮 hover 变灰像禁用。
 
@@ -214,7 +214,7 @@ Cursor Agent 在 ACP 模式下仍然自己执行本地工具（读文件、写�
 - 用本机系统对话框选出文件/文件夹的绝对路径（Chrome `<input type=file>` 给不出真路径）
 - 用 `agent models` 列出账号可选模型，并结合 `session/new` 的 `configOptions`
 - 把 Agent 的 `session/update`、权限请求、Cursor 扩展方法推给扩展
-- 把页面快照和 `browser/tools.json` 写入工作区；监视 `browser/commands/`，转给扩展，再把结果写回 `browser/results/`（截图另存 `browser/screenshots/`）。`reportArtifacts` 由 Host 自己消化，不得把页面方法拦下。页面命令发出后若约 30s 还没有 `browser.result`，Host 仍写 `results/<id>.json`（`ok: false`，说明等扩展超时），避免 Agent 空等。
+- 把页面快照和 `browser/tools.json` 写入工作区；监视 `browser/commands/`，转给扩展，再把结果写回 `browser/results/`（截图另存 `browser/screenshots/`）。`requestUserTakeover` / `requestUserInput` 由 Host 自己消化，不得把页面方法拦下。页面命令发出后若约 30s 还没有 `browser.result`，Host 仍写 `results/<id>.json`（`ok: false`，说明等扩展超时），避免 Agent 空等。
 
 Host 是一份 Go 二进制（`cmd/opensider` + `internal/`）。`browser/tools.json` 由 `internal/protocol.ToolCatalog` 在启动时写入，不在 TS 里再维护一份。stdout 只给 Chrome，ACP 走子进程管道，日志只写 `~/.opensider/host.log`。`fs.pick` 时 exec 自己的 `pick` 子命令（独立进程才能把系统对话框拉到前台）。`hello` 不带 os；选文件分流用侧栏 UA。`page.pick` 到不了 Host。
 
@@ -224,7 +224,7 @@ Host 是一份 Go 二进制（`cmd/opensider` + `internal/`）。`browser/tools.
 
 「浏览」不把本机文件路径直接交给浏览器（`file://` 既不可靠也不安全），而是打开扩展自己的预览页 `src/preview/index.html?path=…&name=…`。预览页用 `preview` 端口连 Service Worker，发 `fs.read`；Host 用 `preview.ReadFile` 读文件（上限 32MB，按 512KiB 原始字节分片、每片独立 base64 编码，和图片预览共用分片协议）；预览页解码时复用 `image-preview.ts` 的 `bytesFromBase64Chunks`（逐片 `atob` 后拼字节，禁止把 base64 文本直接拼接再 `atob`——512KiB = 524288 字节不是 3 的倍数，每片有独立 `=` 填充，拼接后会 `InvalidCharacterError` 导致大文件加载失败），再按 MIME 渲染 markdown（复用侧栏 `Markdown`）、纯文本/代码、图片、PDF、沙箱化 HTML、音频/视频；图片分支复用侧栏 `ImageViewer`（见「图片预览」），在 `.preview-main.is-image` 的满高主体区里提供与会话预览一致的缩放 / 平移 / 复位 / 右键与快捷键复制；平移在任意缩放比（含适应窗口的初始比例）都生效，且始终夹在舞台边界内。只有 `artifact-preview.ts` 里的白名单扩展名会显示浏览按钮；不在白名单的文件即使能被 Host 读出也不显示入口。
 
-产物列表是**逐轮**的：`beginTurn` 先把该会话的 `artifacts` 清空，只有本轮 `reportArtifacts` 送回非空列表才重新出现；因此没有产出的轮次不会继续挂着上一轮面板。列表整行标题栏用一个绝对定位的 `RippleButton` 铺满（标题文字和右侧按钮在上层），hover、点击和涟漪都覆盖整个顶栏；文件夹 / 箭头按钮各自 `stopPropagation` 或作为覆盖层之上的独立按钮，不触发折叠。
+产物列表是**逐轮**的：`beginTurn` 先把该会话的 `artifacts` 清空，只有本轮 Host 自动收集到非空列表才重新出现；因此没有产出的轮次不会继续挂着上一轮面板。列表整行标题栏用一个绝对定位的 `RippleButton` 铺满（标题文字和右侧按钮在上层），hover、点击和涟漪都覆盖整个顶栏；文件夹 / 箭头按钮各自 `stopPropagation` 或作为覆盖层之上的独立按钮，不触发折叠。
 
 VS Code 面板当前**没有产物列表**（`App`/`ChatPane` 只渲染 `FilesChanged`，`uistate` 透传 `artifacts` 但没有 UI 消费），所以这次浏览器端落地后，VS Code 端没有可挂按钮的列表。后续若补产物列表，markdown 用 VS Code 原生 `markdown.showPreview`（已确认内置支持，无需额外扩展），其余文本/图片用 `vscode.open` 在新标签打开，目录用 `revealFileInOS`/`env.openExternal` 打开；不要为 VS Code 再造一个浏览器式预览页。
 
@@ -333,9 +333,9 @@ opensider result <id> [--timeout 120]
 
 命令默认超时 20s（`waitFor` / 导航可能更久）。失败结果带 `ok: false` 和错误信息。Host 在约 30s 仍未收到扩展回包时也会写一份失败结果，避免 `results/<id>.json` 缺失。文本结果约 200KB 截断。截图走 JPEG 压缩，结果 JSON 不内嵌像素。操作类命令成功后刷新 `current.json` / `snapshot.md` / `interactive.md`。侧栏把 `browser.command` / `browser.result` 写成当前轮 assistant 的 `tool-call`（`toolCallId` 为 `browser:<id>`），跟 ACP 工具同一套 `ToolCard`，不挂 Header。
 
-Host 在 `session/new` 之前写好 `AGENTS.md` 和 `browser/tools.json`，这样 Agent 一进工作区就能感知读、操作、视觉、交互快照、标签/窗口方法和 `reportArtifacts`。`workspace.Ensure()` 在 Host 启动和 `install` 时创建 `browser/` 子目录以及 `outputs/`（0755），并重写 `AGENTS.md` / `CLAUDE.md` / `browser/tools.json`。`tools.json` 的 `version` 随协议字段变更递增（现为 8），并带 `outputsDir: "outputs"`。Agent 应把用户会打开的 html / pdf / md / 图片写到 `outputs/`（相对工作区 cwd），不要丢在根目录；草稿和临时文件不限。Host **不**拦截 Write / Shell，也不把根目录写入改写到 `outputs/`——这是 AGENTS.md + 目录布局引导，不是写拒绝列表。SW 在标签/窗口变化时（250ms 防抖）发 `tabs.update`，Host 写 `browser/tabs.json`。`listTabs` 结果与该文件同形，给需要立刻拿到列表的命令用。`page.update` 同时写 `interactive.md`。
+Host 在 `session/new` 之前写好 `AGENTS.md` 和 `browser/tools.json`，这样 Agent 一进工作区就能感知读、操作、视觉、交互快照、标签/窗口方法和手动接管/提问。`workspace.Ensure()` 在 Host 启动和 `install` 时创建 `browser/` 子目录以及 `outputs/`（0755），并重写 `AGENTS.md` / `CLAUDE.md` / `browser/tools.json`。`tools.json` 的 `version` 随协议字段变更递增（现为 17），并带 `outputsDir: "outputs"`；不再包含 `reportArtifacts`。Agent 应把用户会打开的 html / pdf / md / 图片写到 `outputs/`（相对工作区 cwd），不要丢在根目录；草稿和临时文件不限。Host **不**拦截 Write / Shell，也不把根目录写入改写到 `outputs/`——这是 AGENTS.md + 目录布局引导，不是写拒绝列表。SW 在标签/窗口变化时（250ms 防抖）发 `tabs.update`，Host 写 `browser/tabs.json`。`listTabs` 结果与该文件同形，给需要立刻拿到列表的命令用。`page.update` 同时写 `interactive.md`。
 
-`reportArtifacts` 不是页面方法。Agent 仍写 `browser/commands/<id>.json`，Host 监视时认出 `method` 后自己解析、写 `browser/results/<id>.json`，**不**转成 `browser.command`。命令监视用 `id + 内容哈希` 去重：同一文件的 Create 后紧跟 Write 只处理一次；Agent 用同一个 id 改写命令（常见于再次 `reportArtifacts`）必须再跑一遍，不能因为 id 已经处理过就丢掉。参数接受 `args.files[{path, name?}]`、`args.paths[]` 或单个 `args.path`；相对路径相对工作区 cwd。示例与说明优先 `outputs/...`，但仍接受任意已存在路径。每条须存在于本机，按路径去重，用和附件同一套规则标 `kind`。随后推 `{ type: "artifacts", items, sessionId? }`：`sessionId` 优先取正在 `prompt` 的 ACP 会话，侧栏映射到本地会话后 **整表覆盖** `Session.artifacts`（新表不含 `missing`，上次打开位置失败留下的失效标记一起清掉，按路径替换而不是按路径合并）。侧栏 `fs.reveal` 让 Host 调系统文件管理器打开目录并选中该文件。路径不存在时 Host 回 `{ type: "fs.revealed", path, missing: true, error }`，不能只打日志；侧栏按 `path` 把该条 `missing: true` 写进 `Session.artifacts` 并随会话持久化。其它 reveal 失败（空路径、非绝对路径、系统文件管理器报错）也回 `fs.revealed` + `error`，但不标 `missing`，按钮保留。成功打开不回结果。
+产物不再由 Agent 上报：Host 不再把 `reportArtifacts` 登记为 Host 方法、不写入 `tools.json`，命令监视也会忽略旧的 `reportArtifacts` 命令文件。产物由 Host 代码在每轮 `prompt` 前后自动收集：prompt 前递归快照工作区 `outputs/`（仅普通文件，跳过隐藏文件/目录和符号链接，记录文件大小与修改时间）；prompt 正常返回（非错误、未被 `interrupt` 顶掉）后再次扫描，挑出新增或大小/修改时间发生变化的文件，按修改时间倒序取前 30 个，转为与附件同规则的 `{path, name, kind}` 列表。多会话并行的归属：如果在 prompt 开始与结束时观察到其他非 utility runtime 也处于 `prompting`，则视为重叠轮次，只保留路径（工作区相对或绝对形式）在该 runtime 最近工具线索（`toolTrail`）中被提到过的文件，其余跳过。结果在 `turn.end` 之前以 `{ type: "artifacts", items, sessionId }` 推给侧栏，`sessionId` 是发起这一轮的 ACP 会话；侧栏按 `localIdForAcp` 精确映射后 **整表覆盖** `Session.artifacts`（新表不含 `missing`，上次打开位置失败留下的失效标记一起清掉）。空列表不发送，侧栏继续隐藏；错误/打断轮次不发送，`beginTurn` 已清空上一轮产物。侧栏 `fs.reveal` 让 Host 调系统文件管理器打开目录并选中该文件。路径不存在时 Host 回 `{ type: "fs.revealed", path, missing: true, error }`，不能只打日志；侧栏按 `path` 把该条 `missing: true` 写进 `Session.artifacts` 并随会话持久化。其它 reveal 失败（空路径、非绝对路径、系统文件管理器报错）也回 `fs.revealed` + `error`，但不标 `missing`，按钮保留。成功打开不回结果。
 
 reveal 的平台实现分在 `internal/reveal/reveal_{darwin,linux,windows}.go`：macOS `open -R <path>`；Linux 先 `dbus-send … FileManager1.ShowItems`（path 转 `file://` URI），失败退 `xdg-open <dir>`；Windows 用 `explorer.exe /select,"<path>"`。**Windows 这条不能交给 Go 拼参数**：`explorer.exe` 不按 `CommandLineToArgvW` 解析命令行，而 `os/exec` 只要参数里含空格就把整串加引号，拼出来是 `explorer "/select,C:\a b\c.txt"`——explorer 认不出 `/select` 开关，只会弹一个与目标无关的窗口。路径带空格时必现，而 Windows 主目录/用户名带空格极常见，所以这不是边角。做法是自己拼命令行（`SysProcAttr.CmdLine` 原样交给 `CreateProcess`），等价于手敲 `explorer.exe /select,"C:\a b\c.txt"`。拼装函数 `explorerSelectCmdLine` 与断言放在**不带 build tag** 的 `reveal.go` / `reveal_test.go` 里：写进 windows-only 文件就只有 Windows 跑得到，本机与 CI 都测不了。explorer 成功也常返回 1，按老规矩容忍；`CmdLine` 真起不来（含双引号等非法情形）才退到打开所在目录。
 
@@ -381,7 +381,7 @@ reveal 的平台实现分在 `internal/reveal/reveal_{darwin,linux,windows}.go`�
 
 **列表排序按 `createdAt` 倒序**（置顶组按 `pinnedAt`），分组归属也看 `createdAt`，不看 `updatedAt`：多个会话并行时每一轮流式都会刷新 `updatedAt`，按它排序会让列表在会话之间来回换位（用户报的「一直闪动」）。会话卡片上显示的时间仍是 `updatedAt`（「最近用过」才是用户要看的那个时间）。
 
-**工作区命令的会话归属**（`reportArtifacts` / `browser.*`）多会话并行时不能靠「谁在跑」猜：
+**工作区命令的会话归属**（`browser.*` / `requestUserTakeover` / `requestUserInput`）以及自动产物的重叠归属多会话并行时不能靠「谁在跑」猜：
 
 - 每个 runtime 记一份最近工具调用的文本环形缓冲（`tool_call` / `tool_call_update` 的 `title` + `rawInput`，最多 24 条、5 分钟有效），只在它 `prompting` 时累积；
 - 命令文件到达时，用命令 `id` 在缓冲里找：**只有一个 runtime 提到过这个 id** → 就是它；都没提到就退一步看谁最近碰过 `browser/commands` —— 仍然只有一个 → 就是它；
@@ -405,7 +405,7 @@ chrome.storage.local 与 ~/.opensider/ui-state.json（同形）
     id, acpSessionId?, title, titleManual?, createdAt, updatedAt
     pinnedAt?                  # ISO；有值即置顶
     archivedAt?                # ISO；有值即已归档，正文在 sessions/<id>.json
-    artifacts[]?               # reportArtifacts 覆盖写入 {path,name,kind,missing?}；missing 在 reveal 找不到文件后写入，下次 report 整表覆盖会清掉
+    artifacts[]?               # Host 自动收集覆盖写入 {path,name,kind,missing?}；missing 在 reveal 找不到文件后写入，下一轮自动收集整表覆盖会清掉
     parentId?, forkedFromMessageId?
     pendingForkContext?        # 下一条 prompt 要带的节点前文
     acpByProvider?             # { [providerId]: acpSessionId }；换 Agent 不丢本地消息
@@ -446,7 +446,7 @@ chrome.storage.local 与 ~/.opensider/ui-state.json（同形）
 | `fs.revealed`（Host → 侧栏） | reveal 失败时带 `path` / `error` / 可选 `missing`；侧栏只在 `missing` 时按 path 把该条产物标失效并持久化 |
 | `fs.preview` + `path` + `requestId` | Host 读本机图片（绝对路径、常规文件、图像类型、上限 32MB），按 512KiB 原文分片 base64 回多条 `fs.previewed` |
 | `fs.previewed`（Host → 侧栏） | 成功：`mime` / `size` / `index` / `total` / `data`；失败：`error`。侧栏拼 `blob:`；失败文案走 i18n，不加句号 |
-| `artifacts`（Host → 侧栏） | `reportArtifacts` 成功后整表覆盖该会话产物列表；带 `sessionId` 时侧栏精确匹配，找不到就丢弃 |
+| `artifacts`（Host → 侧栏） | 每轮正常结束后 Host 自动收集 `outputs/` 新增/修改文件并整表覆盖该会话产物列表；带 `sessionId` 时侧栏精确匹配，找不到就丢弃 |
 | `page.pick` | SW 让当前标签内容脚本拾取元素，回 `page.picked`（CSS selector，kind=element）；不转发 Host |
 | `model.set` | 非 `auto` 时 `session/set_config_option`（`category: model`）；失败再试 `session/set_model`。**只作用于已持有该会话的进程**；找不到就只记 `pendingModelID`（下次打开该会话时应用）并回 `models`——不得抢别的空闲进程做 `session/load`（会静默漂移绑定、换掉别人会话） |
 
@@ -796,7 +796,7 @@ Host 是通用 ACP Client + 数据驱动 `AgentProfile`（启动命令、鉴权�
 
 账号、密码、验证码、支付信息这类值**不许经过 Agent**：Agent 上下文里出现过的秘密等于已经被上传给模型服务商。做法是把「建立映射」和「填值」拆开，Host 只做中转，值走浏览器内部一条独立通路：
 
-1. Agent 发 `requestUserInput`（Host 自己消化，写法同 `reportArtifacts`）：`args{title?, fields:[{index|selector|label, label?, type?, placeholder?, required?, secret?, note?}]}`。字段描述里**只有定位信息与提示**，没有值。
+1. Agent 发 `requestUserInput`（Host 自己消化的 Host 方法）：`args{title?, fields:[{index|selector|label, label?, type?, placeholder?, required?, secret?, note?}]}`。字段描述里**只有定位信息与提示**，没有值。
 2. Host 把这条转成 `form.request{requestId, sessionId?, title, fields[]}` 推给侧栏，并登记一个 pending（10 分钟）。同时**先把标签接管保持不动**——用户要看的还是 Agent 正在操作的那一页。
 3. 侧栏在输入区上方渲染表单卡：按字段渲染输入框（`secret` 用密码框 + 显示切换），提交时把 `{requestId, values:{<fieldKey>: <value>}}` 发回 **扩展内部**（`form.submit`，走 `chrome.runtime` 消息，不经过 Host 的 native 端口）。
 4. 扩展拿着 `requestId` → 目标标签页（Host 登记时带上的 tabId 快照，缺省用该会话的路由目标）→ 对每个字段直接调页面 API 的填值通路（与 `fillForm` 同一个函数，`screenshot`/`fill` 同一套原生 setter）。填完把 `{requestId, ok, filled:[labels], missing:[labels]}`（**只有字段名与计数，没有值**）回给侧栏，侧栏再转发 `form.result` 给 Host。
@@ -1236,7 +1236,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 | 重试无效 | 强制重连 Native Host；`connect` 唤醒 SW，失败原因写到顶栏 |
 | 发消息无反馈 | 输入和 isRunning 由 App state 驱动，不走 useAuiState |
 | 命令文件误触发 | 只认 `browser/commands/*.json` 且含 `id`+白名单 `method` |
-| Agent 仍把产物写到工作区根目录 | AGENTS.md + tools.json 引导 `outputs/`；Ensure 建目录。不拦截 Write/Shell |
+| Agent 仍把产物写到工作区根目录 | AGENTS.md 引导 `outputs/`；Ensure 建目录；产物由 Host 每轮自动收集 `outputs/`。不拦截 Write/Shell |
 | 受控输入收不到赋值 | fill/type 用原生 value setter + beforeinput/input/change；contenteditable 再退 `execCommand` |
 | 点击找不到可点目标 | 优先 interactive.md 的 index / 控件 label，再 selector 与可见文本 |
 | 表单控件没有 innerText | 交互快照带 label/placeholder/name；`text`/`label` 命中控件而不是标题 |
