@@ -702,18 +702,18 @@ func StopRun(jobID, runID string) error {
 	if !rec.Running {
 		return nil
 	}
-	activeRuns.Lock()
-	handle := activeRuns.byJob[jobID]
-	activeRuns.Unlock()
-	if handle != nil && handle.runID == runID {
-		handle.stop()
-	}
 	path := runCancelPath(jobID, runID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(path, []byte(time.Now().Format(time.RFC3339Nano)), 0o600); err != nil {
 		return err
+	}
+	activeRuns.Lock()
+	handle := activeRuns.byJob[jobID]
+	activeRuns.Unlock()
+	if handle != nil && handle.runID == runID {
+		handle.stop()
 	}
 	return nil
 }
