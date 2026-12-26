@@ -485,27 +485,36 @@ export function QuickListPage({
                       />
                     </div>
                   </div>
-                  <div
-                    className="flex items-center justify-end gap-0"
-                    onClick={(event) => event.stopPropagation()}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <CardActionIconButton
-                      label={text.edit}
-                      icon={<Pencil size={13} />}
-                      disabled={!hostReady || Boolean(action)}
-                      onClick={() => onOpen(item.id)}
-                    />
-                    <CardActionIconButton
-                      label={text.delete}
-                      danger
-                      icon={<Trash2 size={13} />}
-                      disabled={!hostReady || Boolean(action)}
-                      onClick={(event) => {
-                        actionAnchorRef.current = event.currentTarget;
-                        setDeleteTarget(item);
-                      }}
-                    />
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-[11px] text-[var(--muted)]">
+                      {item.lastUsedAt ? (
+                        <>
+                          {text.lastUsed}: {formatAutomationTime(item.lastUsedAt, locale)}
+                        </>
+                      ) : null}
+                    </span>
+                    <div
+                      className="flex shrink-0 items-center gap-0"
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <CardActionIconButton
+                        label={text.edit}
+                        icon={<Pencil size={13} />}
+                        disabled={!hostReady || Boolean(action)}
+                        onClick={() => onOpen(item.id)}
+                      />
+                      <CardActionIconButton
+                        label={text.delete}
+                        danger
+                        icon={<Trash2 size={13} />}
+                        disabled={!hostReady || Boolean(action)}
+                        onClick={(event) => {
+                          actionAnchorRef.current = event.currentTarget;
+                          setDeleteTarget(item);
+                        }}
+                      />
+                    </div>
                   </div>
                   {actionError ? (
                     <p className="m-0 truncate text-[11px] text-[var(--bad)]" title={actionError}>
