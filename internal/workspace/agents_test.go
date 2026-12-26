@@ -76,6 +76,16 @@ func TestEnsureWritesPlatformGuidanceToWorkspaceInstructions(t *testing.T) {
 	if strings.Contains(string(agents), "reportArtifacts") {
 		t.Fatal("workspace instructions must not ask the Agent to call reportArtifacts")
 	}
+	for _, want := range []string{
+		"## Local code repositories",
+		"another Agent task is working on the same project",
+		"prefer creating a separate `git worktree` with its own branch",
+		"ask the user to confirm whether to commit and merge",
+	} {
+		if !strings.Contains(string(agents), want) {
+			t.Fatalf("workspace instructions missing worktree guidance %q", want)
+		}
+	}
 	tools, err := os.ReadFile(paths.ToolsPath())
 	if err != nil {
 		t.Fatal(err)

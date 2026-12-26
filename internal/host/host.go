@@ -1674,7 +1674,7 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		skillPrefix += "\n\n"
 	}
 	turn := h.startAutoArtifactTurn(runtime)
-	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + prefix + str(msg["text"]))
+	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + worktreePromptPreamble() + prefix + str(msg["text"]))
 	normalStop := err == nil && stop != "cancelled" && stop != "error"
 	var autoItems []protocol.AttachmentItem
 	if normalStop {
