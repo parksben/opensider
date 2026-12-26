@@ -99,18 +99,20 @@ type RunRecord struct {
 
 // QuickCommand is a reusable prompt snippet inserted as a # chip.
 type QuickCommand struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Content   string `json:"content"`
-	Enabled   bool   `json:"enabled"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Content    string `json:"content"`
+	Enabled    bool   `json:"enabled"`
+	CreatedAt  int64  `json:"createdAt"`
+	UpdatedAt  int64  `json:"updatedAt"`
+	LastUsedAt int64  `json:"lastUsedAt,omitempty"`
 }
 
 // State is the full automation state pushed to the UI.
 type State struct {
-	Crons  []CronJob      `json:"crons"`
-	Quicks []QuickCommand `json:"quicks"`
+	Crons         []CronJob      `json:"crons"`
+	Quicks        []QuickCommand `json:"quicks"`
+	HasUnseenRuns bool           `json:"hasUnseenRuns"`
 }
 
 // ValidateCronJob validates and normalizes one job. nowMs is used for one-time future checks.

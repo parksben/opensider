@@ -16,11 +16,13 @@ export function NavRail({
   locale,
   activeTab,
   updateAvailable,
+  cronsUnseen,
   onSelect,
 }: {
   locale: Locale;
   activeTab: MainTab;
   updateAvailable?: boolean;
+  cronsUnseen?: boolean;
   onSelect: (tab: MainTab) => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
@@ -33,6 +35,7 @@ export function NavRail({
         const Icon = item.icon;
         const active = activeTab === item.id;
         const settingsUpdate = item.id === "settings" && updateAvailable;
+        const showDot = settingsUpdate || (item.id === "crons" && cronsUnseen);
         const name = label(item.label);
         return (
           <IconButton
@@ -47,9 +50,10 @@ export function NavRail({
             }`}
           >
             <Icon size={18} className="shrink-0" />
-            {settingsUpdate ? (
+            {showDot ? (
               <span
                 aria-hidden
+                data-nav-dot={item.id}
                 className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brass)] ring-2 ring-[color-mix(in_oklab,var(--panel)_72%,var(--ink))]"
               />
             ) : null}

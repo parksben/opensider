@@ -220,3 +220,57 @@ func TestFinishRunDisarmsOnceScheduledWithoutKillingRunner(t *testing.T) {
 		t.Fatalf("finished run not persisted: %+v", state.Crons[0])
 	}
 }
+
+func TestUnseenRunsAndMarkViewed(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	if hasUnseenRuns([]CronJob{{Runs: []RunSummary{
+		{ID: "running", At: nowMs(), StartedAt: nowMs(), Running: true},
+		{ID: "skipped", At: nowMs(), StartedAt: nowMs(), FinishedAt: nowMs(), Skipped: true},
+	}}}, 0) {
+		t.Fatal("running/skipped runs must not mark unseen")
+	}
+
+	now := nowMs()
+	job := CronJob{
+		ID: "job-unseen", Name: "task", Prompt: "p", ScheduleKind: ScheduleKindCron, Cron: "0 9 * * *",
+		Enabled: false, ProviderID: "copilot", Workspace: home,
+		Runs: []RunSummary{{ID: "done", At: now, StartedAt: now, FinishedAt: now, OK: true}},
+	}
+	if err := saveCrons([]CronJob{job}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.HasUnseenRuns {
+		t.Fatal("completed run should be unseen before mark")
+	}
+	if err := MarkRunsViewed(); err != nil {
+		t.Fatal(err)
+	}
+	state, err = List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.HasUnseenRuns {
+		t.Fatal("completed run should be seen after mark")
+	}
+
+	time.Sleep(5 * time.Millisecond)
+	later := nowMs()
+	job.Runs = append([]RunSummary{{ID: "newer", At: later, StartedAt: later, FinishedAt: later, OK: true}}, job.Runs...)
+	if err := saveCrons([]CronJob{job}); err != nil {
+		t.Fatal(err)
+	}
+	state, err = List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.HasUnseenRuns {
+		t.Fatal("new run completed after mark should be unseen")
+	}
+}

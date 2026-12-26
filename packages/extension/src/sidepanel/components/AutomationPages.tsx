@@ -1,5 +1,5 @@
 import type { AutomationCronJob, AutomationQuickCommand } from "@shared";
-import { CalendarClock, Clock, History, LoaderCircle, Pencil, Play, Plus, Repeat, Trash2, Zap } from "lucide-react";
+import { CalendarClock, Clock, History, LoaderCircle, Pencil, Play, Plus, Repeat, Search, Trash2, Zap } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { automationText, describeCron, formatAutomationTime, isOnceExpired, localizeAutomationError } from "../automation-copy";
 import type { Locale } from "../i18n";
@@ -11,32 +11,49 @@ import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 function ListToolbar({
-  title,
-  count,
+  filter,
+  filterLabel,
+  onFilter,
   newLabel,
   onNew,
 }: {
-  title: string;
-  count: number;
+  filter: string;
+  filterLabel: string;
+  onFilter: (value: string) => void;
   newLabel: string;
   onNew: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 px-0.5">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate text-[12px] font-medium text-[var(--text)]">{title}</span>
-        <span className="rounded-full bg-[var(--hover)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]">{count}</span>
+    <div className="flex items-center gap-2 px-0.5">
+      <div className="relative min-w-0 flex-1">
+        <Search
+          size={13}
+          aria-hidden
+          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+        />
+        <input
+          value={filter}
+          onChange={(event) => onFilter(event.target.value)}
+          placeholder={filterLabel}
+          aria-label={filterLabel}
+          className="h-9 w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:border-[var(--brass)]"
+        />
       </div>
       <RippleButton
         hoverBg={false}
         onClick={onNew}
-        className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--panel)] px-2.5 text-[11.5px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
+        className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
       >
-        <Plus size={12} />
+        <Plus size={13} />
         {newLabel}
       </RippleButton>
     </div>
   );
+}
+
+function lastRunTime(job: AutomationCronJob): number {
+  const latest = job.runs?.[0];
+  return latest?.finishedAt || latest?.startedAt || latest?.at || job.lastRunAt || 0;
 }
 
 function EmptyState({ title, hint }: { title: string; hint: string }) {
@@ -158,17 +175,30 @@ export function CronListPage({
   const text = automationText(locale);
   const { pending, errors, run } = useCardActions(request, locale);
   const [deleteTarget, setDeleteTarget] = useState<AutomationCronJob>();
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const visibleCrons = [...crons]
+    .filter((job) => !needle || job.name.toLowerCase().includes(needle))
+    .sort((a, b) => lastRunTime(b) - lastRunTime(a) || (b.createdAt ?? 0) - (a.createdAt ?? 0));
 
   return (
     <>
       <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
-          <ListToolbar title={text.cronsTitle} count={crons.length} newLabel={text.newTask} onNew={onNew} />
+          <ListToolbar
+            filter={filter}
+            filterLabel={text.filterByName}
+            onFilter={setFilter}
+            newLabel={text.newTask}
+            onNew={onNew}
+          />
           {hostStatusHint(locale, hostReady)}
           {!hostReady && crons.length === 0 ? null : crons.length === 0 ? (
             <EmptyState title={text.emptyCrons} hint={text.emptyCronsHint} />
+          ) : visibleCrons.length === 0 ? (
+            <p className="m-0 px-4 py-8 text-center text-[11.5px] text-[var(--muted)]">{text.notFound}</p>
           ) : (
-            crons.map((job) => {
+            visibleCrons.map((job) => {
               const status = job.lastRunStatus;
               const running = status === "running" || job.runs?.some((item) => item.running);
               const expired = isOnceExpired(job);
@@ -342,17 +372,35 @@ export function QuickListPage({
   const text = automationText(locale);
   const { pending, errors, run } = useCardActions(request, locale);
   const [deleteTarget, setDeleteTarget] = useState<AutomationQuickCommand>();
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase().replace(/^#/, "");
+  const visibleQuicks = [...quicks]
+    .filter((item) => !needle || item.name.toLowerCase().includes(needle))
+    .sort(
+      (a, b) =>
+        (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0) ||
+        (b.updatedAt ?? 0) - (a.updatedAt ?? 0) ||
+        (b.createdAt ?? 0) - (a.createdAt ?? 0),
+    );
 
   return (
     <>
       <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 py-4">
-          <ListToolbar title={text.quicksTitle} count={quicks.length} newLabel={text.newTask} onNew={onNew} />
+          <ListToolbar
+            filter={filter}
+            filterLabel={text.filterByName}
+            onFilter={setFilter}
+            newLabel={text.newTask}
+            onNew={onNew}
+          />
           {hostStatusHint(locale, hostReady)}
           {!hostReady && quicks.length === 0 ? null : quicks.length === 0 ? (
             <EmptyState title={text.emptyQuicks} hint={text.emptyQuicksHint} />
+          ) : visibleQuicks.length === 0 ? (
+            <p className="m-0 px-4 py-8 text-center text-[11.5px] text-[var(--muted)]">{text.notFound}</p>
           ) : (
-            quicks.map((item) => {
+            visibleQuicks.map((item) => {
               const action = pending[item.id];
               const actionError = errors[item.id];
               return (

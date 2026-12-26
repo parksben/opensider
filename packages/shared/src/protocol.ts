@@ -591,12 +591,14 @@ export type ExtToHost =
   | { type: "automation.cron.save"; requestId?: string; job: AutomationCronJobInput }
   | { type: "automation.cron.delete"; requestId?: string; id: string }
   | { type: "automation.cron.setEnabled"; requestId?: string; id: string; enabled: boolean }
+  | { type: "automation.crons.markViewed"; requestId?: string }
   | { type: "automation.cron.run"; requestId?: string; id: string }
   | { type: "automation.run.get"; requestId: string; jobId: string; runId: string }
   | { type: "automation.run.stop"; requestId?: string; jobId: string; runId: string }
   | { type: "automation.quick.save"; requestId?: string; item: AutomationQuickInput }
   | { type: "automation.quick.delete"; requestId?: string; id: string }
   | { type: "automation.quick.setEnabled"; requestId?: string; id: string; enabled: boolean }
+  | { type: "automation.quick.used"; requestId?: string; name: string }
   | { type: "permissions.status"; requestId: string; locale?: string }
   | {
       type: "permissions.open";
@@ -701,6 +703,7 @@ export type AutomationQuickCommand = {
   enabled: boolean;
   createdAt?: number;
   updatedAt?: number;
+  lastUsedAt?: number;
 };
 
 export type AutomationQuickInput = {
@@ -713,6 +716,7 @@ export type AutomationQuickInput = {
 export type AutomationState = {
   crons: AutomationCronJob[];
   quicks: AutomationQuickCommand[];
+  hasUnseenRuns?: boolean;
 };
 
 export type AutomationRunEvent = {
@@ -850,6 +854,7 @@ export type HostToExt =
       requestId?: string;
       crons: AutomationCronJob[];
       quicks: AutomationQuickCommand[];
+      hasUnseenRuns?: boolean;
       agents?: AgentInfo[];
       models?: AgentModel[];
       currentProviderId?: string;

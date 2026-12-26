@@ -29,6 +29,60 @@ func runCancelPath(jobID, runID string) string {
 }
 func LocksDir() string          { return filepath.Join(Dir(), "locks") }
 func LastSelectionPath() string { return filepath.Join(Dir(), "last-selection.json") }
+func ViewedPath() string        { return filepath.Join(Dir(), "viewed.json") }
+
+type viewedState struct {
+	RunsViewedAt int64 `json:"runsViewedAt"`
+}
+
+func loadViewedAt() (int64, error) {
+	raw, err := os.ReadFile(ViewedPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	var state viewedState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return 0, err
+	}
+	return state.RunsViewedAt, nil
+}
+
+func hasUnseenRuns(crons []CronJob, viewedAt int64) bool {
+	for i := range crons {
+		for j := range crons[i].Runs {
+			run := crons[i].Runs[j]
+			if run.Running || run.Skipped {
+				continue
+			}
+			finished := run.FinishedAt
+			if finished <= 0 {
+				finished = run.StartedAt
+			}
+			if finished <= 0 {
+				finished = run.At
+			}
+			if finished > viewedAt {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MarkRunsViewed marks every run completed so far as viewed by the user.
+func MarkRunsViewed() error {
+	return withStoreLock(func() error {
+		viewedAt, _ := loadViewedAt()
+		now := nowMs()
+		if now < viewedAt {
+			now = viewedAt
+		}
+		return writeJSONAtomic(ViewedPath(), viewedState{RunsViewedAt: now})
+	})
+}
 
 type LastSelection struct {
 	ProviderID string `json:"providerId"`
@@ -199,6 +253,8 @@ func List() (State, error) {
 		}
 	}
 	normalizeState(&state)
+	viewedAt, _ := loadViewedAt()
+	state.HasUnseenRuns = hasUnseenRuns(state.Crons, viewedAt)
 	return state, nil
 }
 
@@ -536,6 +592,7 @@ func SaveQuick(input QuickCommand) (QuickCommand, error) {
 		for i := range state.Quicks {
 			if state.Quicks[i].ID == input.ID {
 				input.CreatedAt = state.Quicks[i].CreatedAt
+				input.LastUsedAt = state.Quicks[i].LastUsedAt
 				state.Quicks[i] = input
 				found = true
 				break
@@ -551,6 +608,26 @@ func SaveQuick(input QuickCommand) (QuickCommand, error) {
 		return nil
 	})
 	return saved, err
+}
+
+func MarkQuickUsed(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	return withStoreLock(func() error {
+		state, err := loadState()
+		if err != nil {
+			return err
+		}
+		for i := range state.Quicks {
+			if strings.EqualFold(state.Quicks[i].Name, name) {
+				state.Quicks[i].LastUsedAt = nowMs()
+				return saveQuicks(state.Quicks)
+			}
+		}
+		return fmt.Errorf("quick command not found")
+	})
 }
 
 func DeleteQuick(id string) error {

@@ -92,9 +92,10 @@ func (h *Host) sendAutomationState(requestID, savedID, errText string) {
 		errText = err.Error()
 	}
 	msg := map[string]any{
-		"type":   "automation.state",
-		"crons":  enrichCrons(state.Crons),
-		"quicks": emptyIfNilQuicks(state.Quicks),
+		"type":          "automation.state",
+		"crons":         enrichCrons(state.Crons),
+		"quicks":        emptyIfNilQuicks(state.Quicks),
+		"hasUnseenRuns": state.HasUnseenRuns,
 	}
 	if requestID != "" {
 		msg["requestId"] = requestID
@@ -155,9 +156,10 @@ func (h *Host) handleAutomationList(msg map[string]any) {
 		return
 	}
 	reply := map[string]any{
-		"type":   "automation.state",
-		"crons":  enrichCrons(state.Crons),
-		"quicks": emptyIfNilQuicks(state.Quicks),
+		"type":          "automation.state",
+		"crons":         enrichCrons(state.Crons),
+		"quicks":        emptyIfNilQuicks(state.Quicks),
+		"hasUnseenRuns": state.HasUnseenRuns,
 	}
 	addAutomationExtras(reply, h.automationExtras())
 	if requestID != "" {
@@ -202,6 +204,15 @@ func (h *Host) handleAutomationCronSetEnabled(msg map[string]any) {
 	requestID := str(msg["requestId"])
 	enabled, _ := msg["enabled"].(bool)
 	if err := automation.SetCronEnabled(str(msg["id"]), enabled, automation.HostBinary()); err != nil {
+		h.sendAutomationState(requestID, "", err.Error())
+		return
+	}
+	h.sendAutomationState(requestID, "", "")
+}
+
+func (h *Host) handleAutomationCronsMarkViewed(msg map[string]any) {
+	requestID := str(msg["requestId"])
+	if err := automation.MarkRunsViewed(); err != nil {
 		h.sendAutomationState(requestID, "", err.Error())
 		return
 	}
@@ -275,6 +286,15 @@ func (h *Host) handleAutomationQuickSetEnabled(msg map[string]any) {
 	requestID := str(msg["requestId"])
 	enabled, _ := msg["enabled"].(bool)
 	if err := automation.SetQuickEnabled(str(msg["id"]), enabled); err != nil {
+		h.sendAutomationState(requestID, "", err.Error())
+		return
+	}
+	h.sendAutomationState(requestID, "", "")
+}
+
+func (h *Host) handleAutomationQuickUsed(msg map[string]any) {
+	requestID := str(msg["requestId"])
+	if err := automation.MarkQuickUsed(str(msg["name"])); err != nil {
 		h.sendAutomationState(requestID, "", err.Error())
 		return
 	}

@@ -1400,6 +1400,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	case "automation.cron.setEnabled":
 		h.handleAutomationCronSetEnabled(msg)
 		return nil
+	case "automation.crons.markViewed":
+		h.handleAutomationCronsMarkViewed(msg)
+		return nil
 	case "automation.cron.run":
 		h.handleAutomationCronRun(msg)
 		return nil
@@ -1417,6 +1420,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		return nil
 	case "automation.quick.setEnabled":
 		h.handleAutomationQuickSetEnabled(msg)
+		return nil
+	case "automation.quick.used":
+		h.handleAutomationQuickUsed(msg)
 		return nil
 	case "selection.cancel":
 		h.cancelSelection(str(msg["requestId"]))

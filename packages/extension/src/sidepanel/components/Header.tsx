@@ -32,6 +32,7 @@ export function Header({
   error,
   progress,
   sessionTitle,
+  count,
   drawerPinned,
   onRetry,
   onToggleDrawerMode,
@@ -42,6 +43,7 @@ export function Header({
   error?: string;
   progress?: AgentProgress;
   sessionTitle: string;
+  count?: number;
   drawerPinned?: boolean;
   onRetry?: () => void;
   onToggleDrawerMode?: () => void;
@@ -119,11 +121,18 @@ export function Header({
       >
         {hasDrawerToggle ? <div className="flex items-center justify-start">{drawerButton}</div> : null}
         <div className="relative flex min-w-0 items-center justify-center px-5">
-          <div
-            title={title}
-            className="min-w-0 max-w-full truncate whitespace-nowrap text-center text-[14px] font-medium tracking-tight text-[var(--text)]"
-          >
-            {title}
+          <div className="flex min-w-0 max-w-full items-center justify-center gap-1.5">
+            <div
+              title={title}
+              className="min-w-0 truncate whitespace-nowrap text-center text-[14px] font-medium tracking-tight text-[var(--text)]"
+            >
+              {title}
+            </div>
+            {typeof count === "number" ? (
+              <span className="shrink-0 rounded-full bg-[var(--hover)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--muted)]">
+                {count}
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="flex min-w-0 shrink-0 items-center justify-end gap-1.5">
