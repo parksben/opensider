@@ -8,10 +8,18 @@
     "build:page-hooks": "node scripts/build-page-hooks.mjs"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
     "@dagrejs/dagre": "^3.1.1",
     "@opensider/shared": "workspace:*",
+    "@uiw/react-codemirror": "^4.25.15",
+    "cronstrue": "^3.71.0",
+    "date-fns": "^4.4.0",
     "lucide-react": "^0.542.0",
     "react": "^19.1.1",
+    "react-datepicker": "^9.1.0",
     "react-dom": "^19.1.1",
     "react-markdown": "^10.1.0",
     "react-zoom-pan-pinch": "^4.1.1",

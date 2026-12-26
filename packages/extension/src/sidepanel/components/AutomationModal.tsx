@@ -28,19 +28,17 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   automationText,
-  buildPresetCron,
   describeCron,
   formatAutomationTime,
-  fromLocalInputValue,
   isOnceExpired,
   localizeAutomationError,
-  parseCronPreset,
-  toLocalInputValue,
-  type RecurringPreset,
+  validateCronExpression,
 } from "../automation-copy";
 import type { Locale } from "../i18n";
 import { AutomationSwitch } from "./AutomationSwitch";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { DateTimePicker } from "./DateTimePicker";
+import { FullscreenTextarea } from "./FullscreenTextarea";
 import { Markdown } from "./Markdown";
 import { ModalShell } from "./ModalShell";
 import { OverlayScrollArea } from "./OverlayScrollbar";
@@ -66,14 +64,8 @@ type CronFormState = {
   prompt: string;
   enabled: boolean;
   scheduleKind: "cron" | "once";
-  preset: RecurringPreset;
-  interval: number;
-  hour: number;
-  minute: number;
-  weekday: number;
-  monthDay: number;
-  customCron: string;
-  runAt: string;
+  cron: string;
+  runAtMs: number;
   providerId: string;
   modelId: string;
   workspace: string;
@@ -83,8 +75,6 @@ type QuickFormState = { name: string; content: string; enabled: boolean };
 
 const inputCls =
   "h-8 w-full rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] outline-none transition-colors focus:border-[var(--brass)] disabled:opacity-50";
-const textareaCls =
-  "min-h-[96px] w-full resize-y rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text)] outline-none transition-colors focus:border-[var(--brass)] disabled:opacity-50";
 const fieldCls = "flex min-w-0 flex-col gap-1 text-[11px] text-[var(--muted)]";
 const primaryBtn =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-[var(--brass)] px-3 text-[12px] font-medium text-[var(--on-brass)] disabled:opacity-50";
@@ -136,22 +126,6 @@ function SelectField({
       />
     </div>
   );
-}
-
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-function timeFromHourMinute(hour: number, minute: number): string {
-  return `${pad2(hour)}:${pad2(minute)}`;
-}
-
-function hourMinuteFromTime(value: string): { hour: number; minute: number } {
-  const [hh, mm] = value.split(":").map((part) => Number(part));
-  return {
-    hour: Number.isFinite(hh) ? Math.max(0, Math.min(23, hh)) : 0,
-    minute: Number.isFinite(mm) ? Math.max(0, Math.min(59, mm)) : 0,
-  };
 }
 
 function durationLabel(ms: number | undefined): string {
@@ -319,33 +293,20 @@ function CronFormModal({
         prompt: "",
         enabled: true,
         scheduleKind: "cron",
-        preset: "daily",
-        interval: 15,
-        hour: 9,
-        minute: 0,
-        weekday: 1,
-        monthDay: 1,
-        customCron: "0 9 * * *",
-        runAt: "",
+        cron: "0 9 * * *",
+        runAtMs: 0,
         providerId,
         modelId: meta.defaults?.modelId || "",
         workspace: meta.workspace || "",
       };
     }
-    const preset = parseCronPreset(job.cron);
     return {
       name: job.name,
       prompt: job.prompt,
       enabled: job.enabled,
       scheduleKind: job.scheduleKind,
-      preset: preset.preset,
-      interval: preset.interval,
-      hour: preset.hour,
-      minute: preset.minute,
-      weekday: preset.weekday,
-      monthDay: preset.monthDay,
-      customCron: job.cron || preset.custom,
-      runAt: toLocalInputValue(job.runAt),
+      cron: job.cron || "0 9 * * *",
+      runAtMs: job.runAt ?? 0,
       providerId: job.providerId,
       modelId: job.modelId || "",
       workspace: job.workspace || meta.workspace || "",
@@ -355,17 +316,8 @@ function CronFormModal({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const cronPreview =
-    form.preset === "custom"
-      ? form.customCron.trim()
-      : buildPresetCron(form.preset, {
-          interval: form.interval,
-          hour: form.hour,
-          minute: form.minute,
-          weekday: form.weekday,
-          monthDay: form.monthDay,
-          custom: form.customCron,
-        });
+  const normalizedCron = validateCronExpression(form.cron);
+  const cronDescription = normalizedCron ? describeCron(normalizedCron, locale) : "";
   const modelOptions = meta.currentProviderId === form.providerId ? (meta.models ?? []) : [];
   const modelKnown = Boolean(modelOptions.some((model) => model.id === form.modelId));
   const providerKnown = Boolean((meta.agents ?? []).some((agent) => agent.id === form.providerId));
@@ -383,13 +335,12 @@ function CronFormModal({
       setError(text.providerRequired);
       return;
     }
-    if (form.scheduleKind === "cron" && cronPreview.split(/\s+/).length !== 5) {
+    if (form.scheduleKind === "cron" && !normalizedCron) {
       setError(text.invalidCron);
       return;
     }
     if (form.scheduleKind === "once") {
-      const ms = fromLocalInputValue(form.runAt);
-      if (!ms || ms <= Date.now()) {
+      if (!form.runAtMs || form.runAtMs <= Date.now()) {
         setError(text.invalidTime);
         return;
       }
@@ -399,8 +350,8 @@ function CronFormModal({
       name: form.name.trim(),
       prompt: form.prompt.trim(),
       scheduleKind: form.scheduleKind,
-      cron: form.scheduleKind === "cron" ? cronPreview : undefined,
-      runAt: form.scheduleKind === "once" ? fromLocalInputValue(form.runAt) : undefined,
+      cron: form.scheduleKind === "cron" ? (normalizedCron ?? undefined) : undefined,
+      runAt: form.scheduleKind === "once" ? form.runAtMs : undefined,
       enabled: form.scheduleKind === "once" ? true : form.enabled,
       providerId: form.providerId,
       modelId: form.modelId.trim(),
@@ -486,106 +437,29 @@ function CronFormModal({
           </div>
 
           {form.scheduleKind === "cron" ? (
-            <div className="flex flex-col gap-2">
-              <div className="grid grid-cols-2 gap-2">
-                <Field label={text.schedule}>
-                  <SelectField
-                    value={form.preset}
-                    onChange={(value) => setForm({ ...form, preset: value as RecurringPreset })}
-                  >
-                    <option value="minutes">{text.presetMinutes}</option>
-                    <option value="hours">{text.presetHours}</option>
-                    <option value="daily">{text.presetDaily}</option>
-                    <option value="weekly">{text.presetWeekly}</option>
-                    <option value="monthly">{text.presetMonthly}</option>
-                    <option value="custom">{text.presetCustom}</option>
-                  </SelectField>
-                </Field>
-                {form.preset === "minutes" ? (
-                  <Field label={text.everyMinutesLabel}>
-                    <input
-                      type="number"
-                      min={1}
-                      max={59}
-                      value={form.interval}
-                      onChange={(event) => setForm({ ...form, interval: Number(event.target.value) })}
-                      className={inputCls}
-                    />
-                  </Field>
-                ) : null}
-                {form.preset === "hours" ? (
-                  <Field label={text.everyHoursLabel}>
-                    <input
-                      type="number"
-                      min={1}
-                      max={23}
-                      value={form.interval}
-                      onChange={(event) => setForm({ ...form, interval: Number(event.target.value) })}
-                      className={inputCls}
-                    />
-                  </Field>
-                ) : null}
-                {form.preset === "weekly" ? (
-                  <Field label={text.weekday}>
-                    <SelectField
-                      value={String(form.weekday)}
-                      onChange={(value) => setForm({ ...form, weekday: Number(value) })}
-                    >
-                      {text.weeks.map((name, index) => (
-                        <option key={name} value={index}>
-                          {name}
-                        </option>
-                      ))}
-                    </SelectField>
-                  </Field>
-                ) : null}
-                {form.preset === "monthly" ? (
-                  <Field label={text.monthDay}>
-                    <input
-                      type="number"
-                      min={1}
-                      max={31}
-                      value={form.monthDay}
-                      onChange={(event) => setForm({ ...form, monthDay: Number(event.target.value) })}
-                      className={inputCls}
-                    />
-                  </Field>
-                ) : null}
-                {form.preset === "daily" || form.preset === "weekly" || form.preset === "monthly" ? (
-                  <Field label={text.time}>
-                    <input
-                      type="time"
-                      value={timeFromHourMinute(form.hour, form.minute)}
-                      onChange={(event) => {
-                        const { hour, minute } = hourMinuteFromTime(event.target.value);
-                        setForm({ ...form, hour, minute });
-                      }}
-                      className={inputCls}
-                    />
-                  </Field>
-                ) : null}
-              </div>
-              {form.preset === "custom" ? (
-                <Field label={text.cronExpression}>
-                  <input
-                    value={form.customCron}
-                    onChange={(event) => setForm({ ...form, customCron: event.target.value })}
-                    placeholder="0 9 * * *"
-                    className={`${inputCls} font-mono`}
-                  />
-                </Field>
-              ) : null}
-              {cronPreview.split(/\s+/).length === 5 ? (
-                <p className="m-0 text-[10.5px] text-[var(--muted)]">{describeCron(cronPreview, locale)}</p>
-              ) : null}
+            <div className="flex flex-col gap-1.5">
+              <Field label={text.cronExpression}>
+                <input
+                  value={form.cron}
+                  onChange={(event) => setForm({ ...form, cron: event.target.value })}
+                  placeholder="0 9 * * *"
+                  spellCheck={false}
+                  aria-invalid={!normalizedCron}
+                  className={`${inputCls} font-mono`}
+                />
+              </Field>
+              {normalizedCron ? (
+                <p className="m-0 text-[10.5px] leading-relaxed text-[var(--muted)]">{cronDescription}</p>
+              ) : (
+                <p className="m-0 text-[10.5px] leading-relaxed text-[var(--bad)]">{text.invalidCron}</p>
+              )}
             </div>
           ) : (
             <Field label={text.onceAt}>
-              <input
-                type="datetime-local"
-                value={form.runAt}
-                onChange={(event) => setForm({ ...form, runAt: event.target.value })}
-                className={inputCls}
+              <DateTimePicker
+                value={form.runAtMs}
+                onChange={(ms) => setForm({ ...form, runAtMs: ms })}
+                locale={locale}
               />
             </Field>
           )}
@@ -635,11 +509,13 @@ function CronFormModal({
             <input value={form.workspace} readOnly className={`${inputCls} opacity-70`} />
           </Field>
           <Field label={text.prompt}>
-            <textarea
+            <FullscreenTextarea
+              locale={locale}
+              title={text.prompt}
               value={form.prompt}
-              onChange={(event) => setForm({ ...form, prompt: event.target.value })}
+              onChange={(next) => setForm({ ...form, prompt: next })}
               placeholder={text.promptPlaceholder}
-              className={textareaCls}
+              fullscreenHint="page"
             />
           </Field>
         </OverlayScrollArea>
@@ -781,11 +657,14 @@ function QuickFormModal({
             </div>
           </div>
           <Field label={text.quickContent}>
-            <textarea
+            <FullscreenTextarea
+              locale={locale}
+              title={text.quickContent}
               value={form.content}
-              onChange={(event) => setForm({ ...form, content: event.target.value })}
+              onChange={(next) => setForm({ ...form, content: next })}
               placeholder={text.quickContentPlaceholder}
-              className={`${textareaCls} min-h-[132px]`}
+              minHeightClass="min-h-[132px]"
+              fullscreenHint="page"
             />
           </Field>
           <p className="m-0 text-[10.5px] leading-relaxed text-[var(--muted)]">{text.quickTriggerHint}</p>

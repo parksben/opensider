@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isOnceExpired, localizeAutomationError } from "./automation-copy.ts";
+import {
+  describeCron,
+  isOnceExpired,
+  localizeAutomationError,
+  validateCronExpression,
+} from "./automation-copy.ts";
 
 describe("isOnceExpired", () => {
   const now = Date.UTC(2026, 11, 26, 12, 0, 0);
@@ -49,5 +54,43 @@ describe("localizeAutomationError", () => {
     assert.equal(localizeAutomationError("some unexpected failure", "zh"), "some unexpected failure");
     assert.equal(localizeAutomationError("", "zh"), undefined);
     assert.equal(localizeAutomationError(undefined, "en"), undefined);
+  });
+});
+
+
+describe("cron expression helpers", () => {
+  it("validates standard 5-field cron syntax like the host parser", () => {
+    assert.equal(validateCronExpression(" 0   9 * * * "), "0 9 * * *");
+    assert.equal(validateCronExpression("*/15 * * * *"), "*/15 * * * *");
+    assert.equal(validateCronExpression("0 9 * * 1-5"), "0 9 * * 1-5");
+    assert.equal(validateCronExpression("0 9 * JAN MON"), "0 9 * JAN MON");
+    assert.equal(validateCronExpression("5,10-20/2 * * * *"), "5,10-20/2 * * * *");
+    assert.equal(validateCronExpression("0 9 * * 7"), "0 9 * * 7");
+  });
+
+  it("rejects invalid or unsupported expressions", () => {
+    for (const cron of [
+      "",
+      "0 9 * *",
+      "0 9 * * * *",
+      "70 9 * * *",
+      "0 24 * * *",
+      "0 9 L * *",
+      "0 9 ? * *",
+      "0 9 * * 8",
+      "0 9 * * 1#2",
+      "*/0 * * * *",
+      "5-3 * * * *",
+      "0 9 * JANUARY *",
+    ]) {
+      assert.equal(validateCronExpression(cron), null, cron);
+    }
+  });
+
+  it("describes valid cron expressions in English and Chinese", () => {
+    assert.equal(describeCron("0 9 * * *", "en"), "At 09:00");
+    assert.equal(describeCron("0 9 * * *", "zh"), "在09:00");
+    assert.equal(describeCron("*/15 * * * *", "en"), "Every 15 minutes");
+    assert.equal(describeCron("bad", "en"), "bad");
   });
 });

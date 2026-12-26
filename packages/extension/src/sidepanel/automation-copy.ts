@@ -1,3 +1,4 @@
+import cronstrue from "cronstrue/i18n";
 import type { Locale } from "./i18n";
 
 const COPY = {
@@ -57,6 +58,26 @@ const COPY = {
     nameRequired: "Enter a name",
     invalidCron: "Enter a valid 5-field cron expression",
     invalidTime: "Choose a future date and time",
+    fullscreenEdit: "Fullscreen edit",
+    fullscreenHintPage: "Continue editing in the page on the left",
+    fullscreenHintEditor: "Continue editing in the editor on the left",
+    exitFullscreen: "Exit fullscreen",
+    unsavedChangesTitle: "Unsaved changes",
+    unsavedChangesMessage: "Save your changes before exiting fullscreen?",
+    saveAndExit: "Save & exit",
+    discardAndExit: "Discard & exit",
+    editorNoChanges: "No changes",
+    editorUnsaved: "Unsaved",
+    editorSaved: "Saved",
+    editorLastSaved: "Last saved {time}",
+    editorNotSavedYet: "Not saved yet",
+    undo: "Undo",
+    redo: "Redo",
+    dateTimePlaceholder: "Select date and time",
+    previousMonth: "Previous month",
+    nextMonth: "Next month",
+    selectTime: "Select time",
+    close: "Close",
     quickName: "Name",
     quickContent: "Command content",
     quickContentPlaceholder: "The reusable instruction sent to the Agent",
@@ -169,6 +190,26 @@ const COPY = {
     nameRequired: "请填写名称",
     invalidCron: "请输入有效的 5 段 cron 表达式",
     invalidTime: "请选择未来的时间",
+    fullscreenEdit: "全屏编辑",
+    fullscreenHintPage: "请在左侧页面中编辑内容",
+    fullscreenHintEditor: "请在左侧编辑器中编辑内容",
+    exitFullscreen: "退出全屏",
+    unsavedChangesTitle: "未保存的修改",
+    unsavedChangesMessage: "是否在退出全屏前保存当前内容？",
+    saveAndExit: "保存并退出",
+    discardAndExit: "丢弃并退出",
+    editorNoChanges: "未修改",
+    editorUnsaved: "未保存",
+    editorSaved: "已保存",
+    editorLastSaved: "最近保存 {time}",
+    editorNotSavedYet: "尚未保存",
+    undo: "撤销",
+    redo: "重做",
+    dateTimePlaceholder: "选择日期和时间",
+    previousMonth: "上个月",
+    nextMonth: "下个月",
+    selectTime: "选择时间",
+    close: "关闭",
     quickName: "名称",
     quickContent: "指令内容",
     quickContentPlaceholder: "发送给 Agent 的可复用指令正文",
@@ -241,45 +282,96 @@ export function formatAutomationTime(ms: number | undefined, locale: Locale): st
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function pad(value: number): string {
-  return String(value).padStart(2, "0");
+const MONTH_NAMES: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+const WEEKDAY_NAMES: Record<string, number> = {
+  sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6,
+};
+
+function parseCronAtom(raw: string, names?: Record<string, number>): number | null {
+  const lower = raw.trim().toLowerCase();
+  if (names && Object.prototype.hasOwnProperty.call(names, lower)) return names[lower];
+  if (!/^[+-]?\d+$/.test(lower)) return null;
+  const value = Number(lower);
+  return Number.isFinite(value) ? value : null;
 }
 
-function isNum(raw: string): boolean {
-  return /^\d+$/.test(raw);
+function parseCronField(field: string, min: number, max: number, names?: Record<string, number>): boolean {
+  if (!field) return false;
+  let matched = false;
+  for (const part of field.split(",")) {
+    if (!part) return false;
+    let base = part;
+    let step = 1;
+    const slash = part.indexOf("/");
+    if (slash >= 0) {
+      base = part.slice(0, slash);
+      const rawStep = part.slice(slash + 1);
+      if (!/^\d+$/.test(rawStep)) return false;
+      step = Number(rawStep);
+      if (!Number.isSafeInteger(step) || step <= 0) return false;
+    }
+    if (!base) return false;
+    let start: number;
+    let end: number;
+    if (base === "*") {
+      start = min;
+      end = max;
+    } else if (base.includes("-")) {
+      const bounds = base.split("-");
+      if (bounds.length !== 2) return false;
+      const a = parseCronAtom(bounds[0], names);
+      const b = parseCronAtom(bounds[1], names);
+      if (a === null || b === null || a < min || b > max || a > b) return false;
+      start = a;
+      end = b;
+    } else {
+      const value = parseCronAtom(base, names);
+      if (value === null || value < min || value > max) return false;
+      start = value;
+      end = slash >= 0 ? max : value;
+    }
+    if (start <= end) matched = true;
+  }
+  return matched;
+}
+
+/**
+ * Validate a 5-field cron expression with the same grammar as the Go parser in
+ * internal/automation/cron.go. cronstrue intentionally accepts richer syntax (L, 6 fields),
+ * so it is used only for the human-readable description after this gate.
+ */
+export function validateCronExpression(cron: string | undefined): string | null {
+  const fields = (cron ?? "").trim().split(/\s+/);
+  if (fields.length !== 5 || fields.some((field) => !field)) return null;
+  const checks: Array<[string, number, number, Record<string, number>?]> = [
+    [fields[0], 0, 59],
+    [fields[1], 0, 23],
+    [fields[2], 1, 31],
+    [fields[3], 1, 12, MONTH_NAMES],
+    [fields[4], 0, 7, WEEKDAY_NAMES],
+  ];
+  for (const [field, min, max, names] of checks) {
+    if (!parseCronField(field, min, max, names)) return null;
+  }
+  return fields.join(" ");
 }
 
 export function describeCron(cron: string | undefined, locale: Locale): string {
   const text = automationText(locale);
-  const fields = (cron ?? "").trim().split(/\s+/);
-  if (fields.length !== 5) return cron || text.never;
-  const [minute, hour, dom, month, dow] = fields;
-  const time = isNum(minute) && isNum(hour) ? `${pad(Number(hour))}:${pad(Number(minute))}` : "";
-  if (minute === "*" && hour === "*" && dom === "*" && month === "*" && dow === "*") {
-    return locale === "zh" ? "每分钟" : "Every minute";
-  }
-  const minuteStep = /^\*\/(\d+)$/.exec(minute);
-  if (minuteStep && hour === "*" && dom === "*" && month === "*" && dow === "*") {
-    return locale === "zh" ? `每 ${minuteStep[1]} 分钟` : `Every ${minuteStep[1]} minutes`;
-  }
-  const hourStep = /^\*\/(\d+)$/.exec(hour);
-  if (minute === "0" && hourStep && dom === "*" && month === "*" && dow === "*") {
-    return locale === "zh" ? `每 ${hourStep[1]} 小时` : `Every ${hourStep[1]} hours`;
-  }
-  if (time && month === "*" && dow === "*") {
-    if (dom === "*") return locale === "zh" ? `每天 ${time}` : `Every day at ${time}`;
-    if (isNum(dom)) return locale === "zh" ? `每月 ${dom} 日 ${time}` : `Monthly on day ${dom} at ${time}`;
-  }
-  if (time && dom === "*" && month === "*" && dow !== "*") {
-    const days = dow.split(",").map((part) => {
-      if (part === "1-5") return locale === "zh" ? "工作日" : "weekdays";
-      const n = Number(part);
-      return Number.isInteger(n) && n >= 0 && n <= 7 ? text.weeks[n % 7] : part;
+  const normalized = validateCronExpression(cron);
+  if (!normalized) return (cron ?? "").trim() || text.never;
+  try {
+    return cronstrue.toString(normalized, {
+      locale: locale === "zh" ? "zh_CN" : "en",
+      use24HourTimeFormat: true,
+      throwExceptionOnParseError: true,
     });
-    if (locale === "zh") return `每${days.join("、")} ${time}`;
-    return `Every ${days.join(", ")} at ${time}`;
+  } catch {
+    return normalized;
   }
-  return cron || "";
 }
 
 export type OnceExpiryInput = {
@@ -357,69 +449,4 @@ export function localizeAutomationError(raw: string | undefined, locale: Locale)
     return text.scheduleInvalid;
   }
   return message;
-}
-
-export type RecurringPreset = "minutes" | "hours" | "daily" | "weekly" | "monthly" | "custom";
-
-export function buildPresetCron(
-  preset: RecurringPreset,
-  input: { interval: number; hour: number; minute: number; weekday: number; monthDay: number; custom: string },
-): string {
-  switch (preset) {
-    case "minutes":
-      return `*/${Math.max(1, Math.min(59, Math.floor(input.interval)))} * * * *`;
-    case "hours":
-      return `0 */${Math.max(1, Math.min(23, Math.floor(input.interval)))} * * *`;
-    case "daily":
-      return `${input.minute} ${input.hour} * * *`;
-    case "weekly":
-      return `${input.minute} ${input.hour} * * ${input.weekday}`;
-    case "monthly":
-      return `${input.minute} ${input.hour} ${Math.max(1, Math.min(31, input.monthDay))} * *`;
-    default:
-      return input.custom.trim();
-  }
-}
-
-export function parseCronPreset(cron: string | undefined): {
-  preset: RecurringPreset;
-  interval: number;
-  hour: number;
-  minute: number;
-  weekday: number;
-  monthDay: number;
-  custom: string;
-} {
-  const fallback = { preset: "daily" as RecurringPreset, interval: 15, hour: 9, minute: 0, weekday: 1, monthDay: 1, custom: cron ?? "" };
-  const fields = (cron ?? "").trim().split(/\s+/);
-  if (fields.length !== 5) return { ...fallback, preset: "custom" };
-  const [min, hr, dom, mon, dow] = fields;
-  const minuteStep = /^\*\/(\d+)$/.exec(min);
-  if (minuteStep && hr === "*" && dom === "*" && mon === "*" && dow === "*") {
-    return { ...fallback, preset: "minutes", interval: Number(minuteStep[1]) };
-  }
-  const hourStep = /^\*\/(\d+)$/.exec(hr);
-  if (min === "0" && hourStep && dom === "*" && mon === "*" && dow === "*") {
-    return { ...fallback, preset: "hours", interval: Number(hourStep[1]) };
-  }
-  if (isNum(min) && isNum(hr) && mon === "*") {
-    const base = { ...fallback, hour: Number(hr), minute: Number(min) };
-    if (dom === "*" && dow === "*") return { ...base, preset: "daily" };
-    if (dom === "*" && isNum(dow)) return { ...base, preset: "weekly", weekday: Number(dow) % 7 };
-    if (isNum(dom) && dow === "*") return { ...base, preset: "monthly", monthDay: Number(dom) };
-  }
-  return { ...fallback, preset: "custom" };
-}
-
-export function toLocalInputValue(ms: number | undefined): string {
-  if (!ms) return "";
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-export function fromLocalInputValue(value: string): number {
-  if (!value) return 0;
-  const ms = new Date(value).getTime();
-  return Number.isFinite(ms) ? ms : 0;
 }

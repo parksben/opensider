@@ -1,0 +1,206 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+.editor-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--ink);
+  color: var(--text);
+}
+
+.editor-topbar {
+  display: flex;
+  flex: none;
+  min-height: 48px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.editor-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.editor-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+
+.editor-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.editor-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.editor-last-saved {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.editor-action {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  padding: 0 9px;
+  color: var(--text);
+  font-size: 11px;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.editor-action:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--brass) 45%, var(--line));
+  background: color-mix(in oklab, var(--brass) 10%, var(--panel));
+}
+
+.editor-action:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.editor-action--save {
+  border-color: color-mix(in oklab, var(--brass) 55%, var(--line));
+  background: var(--brass);
+  color: var(--on-brass);
+}
+
+.editor-action--save:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--brass) 55%, var(--line));
+  background: color-mix(in oklab, var(--brass) 86%, var(--text));
+}
+
+.editor-panes {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.editor-pane {
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-pane--source {
+  border-right: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.editor-pane--preview {
+  overflow: auto;
+  background: var(--ink);
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.editor-preview {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 24px 28px 48px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.editor-preview .markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.cs-editor-cm {
+  height: 100%;
+}
+
+.cs-editor-cm .cm-editor {
+  height: 100%;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.cs-editor-cm .cm-focused {
+  outline: none;
+}
+
+.cs-editor-cm .cm-scroller {
+  overflow: auto;
+  font-family: inherit;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.cs-editor-cm .cm-gutters {
+  border-right: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.cs-editor-cm .cm-activeLine,
+.cs-editor-cm .cm-activeLineGutter {
+  background: color-mix(in oklab, var(--brass) 8%, transparent);
+}
+
+.cs-editor-cm .cm-cursor {
+  border-left-color: var(--brass);
+}
+
+.cs-editor-cm .cm-selectionBackground,
+.cs-editor-cm ::selection {
+  background: color-mix(in oklab, var(--brass) 28%, transparent) !important;
+}
+
+.cs-editor-cm .cm-content {
+  padding: 18px 20px 40px 14px;
+  caret-color: var(--brass);
+}
+
+@media (max-width: 700px) {
+  .editor-topbar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 14px;
+  }
+
+  .editor-meta {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
