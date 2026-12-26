@@ -114,6 +114,11 @@ input {
   font: inherit;
 }
 
+.cs-drawer-overlay {
+  padding-top: 3rem;
+  background: linear-gradient(to bottom, transparent 0, transparent 3rem, var(--surface) 3rem);
+}
+
 .cs-model-filter,
 .cs-model-filter:focus,
 .cs-model-filter:focus-visible {

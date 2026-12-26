@@ -325,11 +325,20 @@ export function SessionDrawer({
     const onMove = (event: globalThis.PointerEvent) => {
       const root = rootRef.current;
       if (!root) return;
-      const inside = event.target instanceof Node && root.contains(event.target);
-      if (inside === pointerInsideRef.current) return;
-      pointerInsideRef.current = inside;
-      if (inside) onHoverEnter?.();
-      else if (!interactionHold && !dragRef.current) onHoverLeave?.();
+      const rect = root.getBoundingClientRect();
+      const inside =
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom;
+      if (inside) {
+        pointerInsideRef.current = true;
+        onHoverEnter?.();
+        return;
+      }
+      if (!pointerInsideRef.current) return;
+      pointerInsideRef.current = false;
+      if (!interactionHold && !dragRef.current) onHoverLeave?.();
     };
     window.addEventListener("pointermove", onMove);
     return () => window.removeEventListener("pointermove", onMove);
@@ -348,15 +357,26 @@ export function SessionDrawer({
       onPointerEnter={() => {
         if (variant === "overlay") onHoverEnter?.();
       }}
-      onPointerLeave={() => {
-        if (variant === "overlay" && !interactionHold && !dragRef.current) onHoverLeave?.();
+      onPointerLeave={(event) => {
+        if (variant !== "overlay" || interactionHold || dragRef.current) return;
+        const root = rootRef.current;
+        if (root) {
+          const rect = root.getBoundingClientRect();
+          const inside =
+            event.clientX >= rect.left &&
+            event.clientX <= rect.right &&
+            event.clientY >= rect.top &&
+            event.clientY <= rect.bottom;
+          if (inside) return;
+        }
+        onHoverLeave?.();
       }}
-      className={`flex h-full min-h-0 flex-col bg-[var(--surface)] ${
+      className={`flex h-full min-h-0 flex-col ${
         variant === "overlay"
-          ? `absolute inset-y-0 left-0 z-30 max-w-[calc(100%-16px)] shadow-2xl [transition:translate_300ms_ease-out,opacity_300ms_ease-out] ${
+          ? `cs-drawer-overlay fixed inset-y-0 left-0 z-30 max-w-[calc(100%-60px)] shadow-2xl [transition:translate_300ms_ease-out,opacity_300ms_ease-out] ${
               open ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none -translate-x-full opacity-0"
             }`
-          : `relative z-20 shrink-0 translate-x-0 ${
+          : `relative z-20 shrink-0 translate-x-0 bg-[var(--surface)] ${
               dragging
                 ? "[transition:translate_300ms_ease-out]"
                 : "[transition:translate_300ms_ease-out,width_150ms_ease-out]"
