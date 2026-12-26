@@ -430,6 +430,7 @@ function CronFormModal({
         <Field label={text.name}>
           <input
             value={form.name}
+            placeholder={text.cronNamePlaceholder}
             onChange={(event) => setForm({ ...form, name: event.target.value })}
             className={inputCls}
           />
@@ -742,6 +743,7 @@ function QuickFormModal({
             <Hash size={13} className="shrink-0 text-[var(--muted)]" />
             <input
               value={form.name}
+              placeholder={text.quickNamePlaceholder}
               onChange={(event) => setForm({ ...form, name: event.target.value })}
               className={inputCls}
             />
