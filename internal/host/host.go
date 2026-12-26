@@ -1406,6 +1406,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	case "automation.run.get":
 		h.handleAutomationRunGet(msg)
 		return nil
+	case "automation.run.stop":
+		h.handleAutomationRunStop(msg)
+		return nil
 	case "automation.quick.save":
 		h.handleAutomationQuickSave(msg)
 		return nil

@@ -23,6 +23,10 @@ func RunDir(jobID string) string { return filepath.Join(RunsDir(), safeID(jobID)
 func RunPath(jobID, runID string) string {
 	return filepath.Join(RunDir(jobID), safeID(runID)+".json")
 }
+
+func runCancelPath(jobID, runID string) string {
+	return filepath.Join(LocksDir(), "cancel-"+safeID(jobID)+"-"+safeID(runID))
+}
 func LocksDir() string          { return filepath.Join(Dir(), "locks") }
 func LastSelectionPath() string { return filepath.Join(Dir(), "last-selection.json") }
 

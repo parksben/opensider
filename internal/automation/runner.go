@@ -476,6 +476,9 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	if err != nil {
 		return RunRecord{}, err
 	}
+	cancelPath := runCancelPath(jobID, rec.ID)
+	_ = os.Remove(cancelPath)
+	defer os.Remove(cancelPath)
 
 	agent, err := resolveJobAgent(job.ProviderID)
 	if err != nil {
@@ -553,8 +556,42 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	}
 	prompt := buildRunPrompt(*job, handoff)
 
-	timedOut := false
 	var timerMu sync.Mutex
+	timedOut := false
+	stopped := false
+	stopCh := make(chan struct{})
+	var stopOnce sync.Once
+	cancelRun := func() {
+		stopOnce.Do(func() {
+			timerMu.Lock()
+			stopped = true
+			timerMu.Unlock()
+			client.Cancel()
+			time.AfterFunc(3*time.Second, func() { client.Stop() })
+		})
+	}
+	registerActiveRun(jobID, rec.ID, cancelRun)
+	defer unregisterActiveRun(jobID, rec.ID)
+	go func() {
+		ticker := time.NewTicker(200 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				if _, err := os.Stat(cancelPath); err == nil {
+					cancelRun()
+					return
+				}
+			}
+		}
+	}()
+	defer close(stopCh)
+	if _, err := os.Stat(cancelPath); err == nil {
+		cancelRun()
+	}
+
 	timer := time.AfterFunc(runTimeout(), func() {
 		timerMu.Lock()
 		timedOut = true
@@ -562,10 +599,19 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 		client.Cancel()
 		time.AfterFunc(3*time.Second, func() { client.Stop() })
 	})
-	_, promptErr := client.Prompt(prompt)
+	timerMu.Lock()
+	alreadyStopped := stopped
+	timerMu.Unlock()
+	var promptErr error
+	if alreadyStopped {
+		promptErr = errors.New("run interrupted")
+	} else {
+		_, promptErr = client.Prompt(prompt)
+	}
 	timer.Stop()
 	timerMu.Lock()
 	wasTimeout := timedOut
+	wasStopped := stopped
 	timerMu.Unlock()
 
 	snapshot := recorder.snapshot()
@@ -573,7 +619,10 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	snapshot.FinishedAt = time.Now().UnixMilli()
 	snapshot.DurationMs = snapshot.FinishedAt - snapshot.StartedAt
 	snapshot.FinalText = recorder.finalText()
-	if promptErr != nil {
+	if wasStopped {
+		snapshot.Error = "run interrupted"
+		snapshot.OK = false
+	} else if promptErr != nil {
 		if wasTimeout {
 			snapshot.Error = "execution timed out"
 		} else {
@@ -608,6 +657,65 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 		log.Log("automation run failed: " + snapshot.Error)
 	}
 	return snapshot, nil
+}
+
+
+type activeRunHandle struct {
+	runID string
+	stop  func()
+}
+
+var activeRuns = struct {
+	sync.Mutex
+	byJob map[string]*activeRunHandle
+}{byJob: map[string]*activeRunHandle{}}
+
+func registerActiveRun(jobID, runID string, stop func()) {
+	activeRuns.Lock()
+	activeRuns.byJob[jobID] = &activeRunHandle{runID: runID, stop: stop}
+	activeRuns.Unlock()
+}
+
+func unregisterActiveRun(jobID, runID string) {
+	activeRuns.Lock()
+	if handle := activeRuns.byJob[jobID]; handle != nil && handle.runID == runID {
+		delete(activeRuns.byJob, jobID)
+	}
+	activeRuns.Unlock()
+}
+
+// StopRun asks a running job to cancel. In-process runs are signalled directly; runs
+// started by the OS scheduler are stopped through a cancel marker polled by the runner.
+func StopRun(jobID, runID string) error {
+	jobID = strings.TrimSpace(jobID)
+	runID = strings.TrimSpace(runID)
+	if jobID == "" || runID == "" {
+		return fmt.Errorf("missing payload")
+	}
+	rec, err := ReadRun(jobID, runID)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !rec.Running {
+		return nil
+	}
+	activeRuns.Lock()
+	handle := activeRuns.byJob[jobID]
+	activeRuns.Unlock()
+	if handle != nil && handle.runID == runID {
+		handle.stop()
+	}
+	path := runCancelPath(jobID, runID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(time.Now().Format(time.RFC3339Nano)), 0o600); err != nil {
+		return err
+	}
+	return nil
 }
 
 // RunScheduled is the OS scheduler entry point; errors are logged and returned.

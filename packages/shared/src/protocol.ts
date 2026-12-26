@@ -593,6 +593,7 @@ export type ExtToHost =
   | { type: "automation.cron.setEnabled"; requestId?: string; id: string; enabled: boolean }
   | { type: "automation.cron.run"; requestId?: string; id: string }
   | { type: "automation.run.get"; requestId: string; jobId: string; runId: string }
+  | { type: "automation.run.stop"; requestId?: string; jobId: string; runId: string }
   | { type: "automation.quick.save"; requestId?: string; item: AutomationQuickInput }
   | { type: "automation.quick.delete"; requestId?: string; id: string }
   | { type: "automation.quick.setEnabled"; requestId?: string; id: string; enabled: boolean }

@@ -224,6 +224,15 @@ func (h *Host) handleAutomationCronRun(msg map[string]any) {
 	}()
 }
 
+func (h *Host) handleAutomationRunStop(msg map[string]any) {
+	requestID := str(msg["requestId"])
+	if err := automation.StopRun(str(msg["jobId"]), str(msg["runId"])); err != nil {
+		h.sendAutomationState(requestID, "", err.Error())
+		return
+	}
+	h.sendAutomationState(requestID, "", "")
+}
+
 func (h *Host) handleAutomationRunGet(msg map[string]any) {
 	requestID := str(msg["requestId"])
 	jobID := str(msg["jobId"])
