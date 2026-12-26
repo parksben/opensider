@@ -27,6 +27,9 @@
 // finishes, and the earlier process scrolling away when the next text arrives.
 //   FAKE_ACP_STEPS=1           stream the scripted multi-step turn instead of raw chunks
 //   FAKE_ACP_STEP_MS           delay between steps in ms (default 90)
+//   FAKE_ACP_OUTPUT_FILE       write this file during a matching prompt (automatic artifact checks)
+//   FAKE_ACP_OUTPUT_PROMPT     only write when the prompt contains this substring (optional)
+//   FAKE_ACP_OUTPUT_CONTENT    body written to FAKE_ACP_OUTPUT_FILE (default "fake output\n")
 //
 // Agent-mode advertising (used by scripts/verify-agent-modes.mjs). These decide what
 // `session/new|load|fork` advertises so one fake agent can stand in for the three real
@@ -68,7 +71,8 @@
 // and traces which session each one ran on (the whole point: it must NOT be the chat's):
 //   - a prompt starting with "Translate the text below into" -> "[translated] <text>"
 //   - a prompt starting with "Search the web for the query below" -> a small Markdown block
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 
 const chunks = Number(process.env.FAKE_ACP_CHUNKS ?? 20);
@@ -628,6 +632,13 @@ async function runPrompt(id, text) {
   turn += 1;
   const label = turn;
   cancelledAt = 0;
+  const outputFile = process.env.FAKE_ACP_OUTPUT_FILE ?? "";
+  const outputPrompt = process.env.FAKE_ACP_OUTPUT_PROMPT ?? "";
+  if (outputFile && (!outputPrompt || text.includes(outputPrompt))) {
+    mkdirSync(dirname(outputFile), { recursive: true });
+    writeFileSync(outputFile, process.env.FAKE_ACP_OUTPUT_CONTENT ?? "fake output\n");
+    trace({ event: "output_written", turn: label, path: outputFile });
+  }
   if (process.env.FAKE_ACP_SILENT_SELECTION === "1" && selectionKind(text)) {
     // 模拟「模型坏了」的真实形态：收下 prompt，一条 update 都不发，也不返回。
     // 划词通道的静默看门狗就是为这个场景写的（见 internal/host/selection.go）。
