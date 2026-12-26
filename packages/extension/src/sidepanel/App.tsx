@@ -266,13 +266,13 @@ export function App() {
   /** Values the Agent must not see: the user types them here, the SW fills the page. */
   const [formRequest, setFormRequest] = useState<FormRequestCardData>();
   const sendRef = useRef<(msg: ExtToHost) => void>(() => undefined);
-  const requestAutomation = useCallback<AutomationRequester>((msg) => {
+  const requestAutomation = useCallback<AutomationRequester>((msg, timeoutMs = 15_000) => {
     return new Promise((resolve, reject) => {
       const requestId = crypto.randomUUID();
       const timer = window.setTimeout(() => {
         automationPendingRef.current.delete(requestId);
         reject(new Error("timed out"));
-      }, 15_000);
+      }, timeoutMs);
       automationPendingRef.current.set(requestId, (reply) => {
         window.clearTimeout(timer);
         resolve(reply);
@@ -1330,6 +1330,10 @@ export function App() {
         defaults: msg.defaults,
         workspace: msg.workspace,
       });
+      return;
+    }
+    if (msg.type === "automation.models") {
+      settleAutomationRequest(msg.requestId, msg);
       return;
     }
     if (msg.type === "automation.run") {
@@ -3902,7 +3906,7 @@ export function App() {
       <AutomationModal
         locale={locale}
         automation={automation}
-        meta={automationMeta}
+        meta={{ ...automationMeta, modelByProvider: selectedModelByProvider }}
         dialog={automationDialog}
         onDialog={setAutomationDialog}
         onClose={() => setAutomationDialog(null)}

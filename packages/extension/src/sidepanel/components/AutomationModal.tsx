@@ -52,12 +52,16 @@ export type AutomationDialogState =
 export type AutomationMeta = {
   agents?: AgentInfo[];
   models?: AgentModel[];
+  modelByProvider?: Record<string, string>;
   currentProviderId?: string;
   defaults?: { providerId?: string; modelId?: string };
   workspace?: string;
 };
 
-export type AutomationRequester = (msg: { type: string; [key: string]: unknown }) => Promise<HostToExt>;
+export type AutomationRequester = (
+  msg: { type: string; [key: string]: unknown },
+  timeoutMs?: number,
+) => Promise<HostToExt>;
 
 type CronFormState = {
   name: string;

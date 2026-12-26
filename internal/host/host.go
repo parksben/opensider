@@ -1388,6 +1388,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	case "automation.list":
 		h.handleAutomationList(msg)
 		return nil
+	case "automation.models":
+		h.handleAutomationModels(msg)
+		return nil
 	case "automation.cron.save":
 		h.handleAutomationCronSave(msg)
 		return nil
