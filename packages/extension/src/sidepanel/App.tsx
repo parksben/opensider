@@ -204,6 +204,7 @@ export function App() {
   const [sawAgents, setSawAgents] = useState(false);
   const [progress, setProgress] = useState<AgentProgress>();
   const [activeTab, setActiveTab] = useState<MainTab>("sessions");
+  const [sessionsUnseen, setSessionsUnseen] = useState(false);
   const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
   const [automationMeta, setAutomationMeta] = useState<AutomationMeta>({});
   const [automationDialog, setAutomationDialog] = useState<AutomationDialogState | null>(null);
@@ -371,6 +372,8 @@ export function App() {
   const appliedAgentModeRef = useRef("");
   const elementPickId = useRef("");
   const runningIdsRef = useRef<Set<string>>(new Set());
+  const activeTabRef = useRef<MainTab>(activeTab);
+  activeTabRef.current = activeTab;
   const permissionsRequestRef = useRef("");
   const permissionsRequestSilentRef = useRef(false);
   const permissionsHostReadyRef = useRef(false);
@@ -924,6 +927,10 @@ export function App() {
       sendRef.current({ type: "automation.crons.markViewed" });
     }
   }, [activeTab, status, automation.hasUnseenRuns]);
+
+  useEffect(() => {
+    if (activeTab === "sessions") setSessionsUnseen(false);
+  }, [activeTab]);
 
   useEffect(() => {
     const hostReady = status === "ready" || status === "idle";
@@ -2037,7 +2044,9 @@ export function App() {
         // 该回合已结束，不会再收到这轮 prompt 的绑定修正回执，清掉悬挂项。
         bindRegistry.current.dropPrompts(localId);
         interruptReplacement.current.delete(localId);
+        const wasRunning = runningIdsRef.current.has(localId);
         finishTurn(localId);
+        if (wasRunning && activeTabRef.current !== "sessions") setSessionsUnseen(true);
         clearSteerAwaiting(localId);
         // 队列优先（队列模式的消息先到先发）；队列为空时再把引导模式下挂着的那条
         // 「等待中」消息作为新一轮发出。
@@ -3906,6 +3915,7 @@ export function App() {
         activeTab={activeTab}
         updateAvailable={updateAvailable}
         cronsUnseen={automation.hasUnseenRuns}
+        sessionsUnseen={sessionsUnseen}
         onSelect={(next) => {
           if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
           if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);

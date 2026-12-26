@@ -17,12 +17,14 @@ export function NavRail({
   activeTab,
   updateAvailable,
   cronsUnseen,
+  sessionsUnseen,
   onSelect,
 }: {
   locale: Locale;
   activeTab: MainTab;
   updateAvailable?: boolean;
   cronsUnseen?: boolean;
+  sessionsUnseen?: boolean;
   onSelect: (tab: MainTab) => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
@@ -35,7 +37,10 @@ export function NavRail({
         const Icon = item.icon;
         const active = activeTab === item.id;
         const settingsUpdate = item.id === "settings" && updateAvailable;
-        const showDot = settingsUpdate || (item.id === "crons" && cronsUnseen);
+        const showDot =
+          settingsUpdate ||
+          (item.id === "crons" && cronsUnseen) ||
+          (item.id === "sessions" && sessionsUnseen);
         const name = label(item.label);
         return (
           <IconButton
