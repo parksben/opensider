@@ -319,7 +319,17 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		custom, isCustom := payload["custom"].(map[string]any)
 		var view connectors.View
 		var err error
-		if isCustom {
+		toggleOnly := !isCustom && id != "" && enabled != nil &&
+			len(stringMapFromAny(payload["config"])) == 0 &&
+			len(stringMapFromAny(payload["secrets"])) == 0 &&
+			len(stringSliceFromAny(payload["clearSecrets"])) == 0
+		if toggleOnly {
+			var saved *connectors.Connector
+			saved, err = store.SetEnabled(id, *enabled)
+			if err == nil && saved != nil {
+				view = store.ViewOf(*saved)
+			}
+		} else if isCustom {
 			input := connectors.CustomInput{
 				ID:             id,
 				Name:           str(custom["name"]),

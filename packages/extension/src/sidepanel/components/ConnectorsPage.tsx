@@ -239,6 +239,14 @@ export function ConnectorsPage({
                     : view.description || t(locale, "connectorsCustom"),
                 );
                 const busy = busyId === view.id;
+                const openView = () => {
+                  if (view.kind === "custom") {
+                    setEditingCustom(view);
+                    setCreatingCustom(false);
+                  } else {
+                    setSelectedId(view.id);
+                  }
+                };
                 return (
                   <div
                     key={view.id}
@@ -247,7 +255,7 @@ export function ConnectorsPage({
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedId(view.id)}
+                      onClick={openView}
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
                       <ConnectorIcon
@@ -326,7 +334,7 @@ export function ConnectorsPage({
                           variant="primary"
                           hoverBg={false}
                           disabled={busy}
-                          onClick={() => setSelectedId(view.id)}
+                          onClick={openView}
                           className="inline-flex h-7 shrink-0 items-center justify-center rounded-md bg-[var(--brass)] px-4 text-[11.5px] font-medium text-[var(--on-brass)] transition-colors disabled:cursor-default disabled:opacity-50"
                         >
                           {t(locale, "connectorsConfigure")}
@@ -400,10 +408,8 @@ function ConnectorDetailModal({
           <FeishuDetail locale={locale} view={view} data={data} onCommand={onCommand} onOpenUrl={onOpenUrl} />
         ) : view.id === "meegle" ? (
           <MeegleDetail locale={locale} view={view} data={data} onCommand={onCommand} onOpenUrl={onOpenUrl} />
-        ) : view.kind === "builtin" ? (
-          <TokenDetail locale={locale} view={view} onCommand={onCommand} />
         ) : (
-          <CustomSummary locale={locale} view={view} />
+          <TokenDetail locale={locale} view={view} onCommand={onCommand} />
         )}
       </div>
     </ModalShell>
@@ -899,29 +905,6 @@ function TokenDetail({
         </p>
       ) : null}
       {error ? <p className="text-[11.5px] leading-relaxed text-[var(--bad)]">{error}</p> : null}
-    </div>
-  );
-}
-
-function CustomSummary({ locale, view }: { locale: Locale; view: ConnectorView }) {
-  return (
-    <div className="flex flex-col gap-2">
-      {view.description ? (
-        <p className="text-[11.5px] leading-relaxed text-[var(--muted)]">{view.description}</p>
-      ) : null}
-      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--line)] bg-[var(--panel-2)] p-2.5 text-[11px] leading-relaxed text-[var(--text)]">
-        {view.instructions}
-      </pre>
-      {(view.credentialKeys ?? []).length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          {(view.credentialKeys ?? []).map((key) => (
-            <span key={key} className="rounded-md border border-[var(--line)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]">
-              {key} {view.credentialSet?.[key] ? "✓" : ""}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      <p className="text-[11px] text-[var(--muted)]">{t(locale, "connectorsSecretStorage")}</p>
     </div>
   );
 }
