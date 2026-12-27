@@ -243,6 +243,32 @@ func TestAgentConnectorManagementAndSkill(t *testing.T) {
 	}
 }
 
+func TestFeishuConnectorSkillPrefersCLI(t *testing.T) {
+	setupTestHome(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed", "authorized": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	skill := ConnectorSkill("/tmp/opensider")
+	for _, want := range []string{
+		"Always use `lark-cli` through the wrapper for every Feishu operation",
+		"do not use `connectors request feishu` while `lark-cli` is available",
+		"Discover capabilities from the CLI before answering or claiming an operation is unsupported",
+		"lark-cli api DELETE /open-apis/im/v1/chats/<chat_id> --as bot",
+		"lark-cli im +chat-search --as bot --query <keyword>",
+	} {
+		if !strings.Contains(skill, want) {
+			t.Fatalf("Feishu skill missing %q:\n%s", want, skill)
+		}
+	}
+	if strings.Contains(skill, "REST fallback: `/tmp/opensider connectors request feishu") {
+		t.Fatalf("Feishu skill still recommends REST fallback:\n%s", skill)
+	}
+}
+
 func TestAgentSavePayloadValidation(t *testing.T) {
 	setupTestHome(t)
 	store := NewStore()
