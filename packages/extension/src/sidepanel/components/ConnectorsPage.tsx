@@ -16,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Unplug,
 } from "lucide-react";
@@ -351,7 +350,6 @@ export function ConnectorsPage({
                           }}
                           className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md bg-[var(--brass)] px-3 text-[11.5px] font-medium text-[var(--on-brass)] transition-colors disabled:cursor-default disabled:opacity-50"
                         >
-                          <Sparkles size={12} />
                           {t(locale, "connectorsAgentSetup")}
                         </RippleButton>
                       ) : (
@@ -789,7 +787,7 @@ function FeishuDetail({
             }
             className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
           >
-            {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={14} />}
+            {busy ? <LoaderCircle size={13} className="animate-spin" /> : null}
             {t(locale, "connectorsAgentSetup")}
           </RippleButton>
           <button
@@ -1010,7 +1008,7 @@ function MeegleDetail({
           }}
           className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
         >
-          {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={14} />}
+          {busy ? <LoaderCircle size={13} className="animate-spin" /> : null}
           {t(locale, "connectorsAgentSetup")}
         </RippleButton>
         {onAgentSetup ? (
@@ -1114,7 +1112,7 @@ function TokenDetail({
           onClick={() => void startAgentSetup()}
           className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
         >
-          <Sparkles size={14} />
+          {busy ? <LoaderCircle size={13} className="animate-spin" /> : null}
           {t(locale, "connectorsAgentSetup")}
         </RippleButton>
       ) : null}
