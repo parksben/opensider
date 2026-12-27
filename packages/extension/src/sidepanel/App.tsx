@@ -131,6 +131,7 @@ import {
   type MainTab,
   type Session,
 } from "./persist";
+import { isFeishuGroupWelcomeMessage } from "./feishu-welcome";
 
 /** 扩展自己的版本（manifest version）。模块级取一次：侧栏多处要拿它和最新 release 比。 */
 const EXTENSION_VERSION = chrome.runtime.getManifest().version;
@@ -1404,7 +1405,7 @@ export function App() {
     });
 
   const journalMessageToChat = (event: ConnectorJournalEvent): ChatMessage | undefined => {
-    if (event.type !== "message" || !event.id || !event.role) return undefined;
+    if (event.type !== "message" || !event.id || !event.role || isFeishuGroupWelcomeMessage(event.id)) return undefined;
     const attachments: AttachmentItem[] = (event.attachments ?? []).map((item) => ({
       path: item.path,
       name: item.name,

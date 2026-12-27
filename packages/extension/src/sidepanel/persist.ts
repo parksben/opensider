@@ -11,6 +11,7 @@ import { detectBrowserTheme, isThemePreference, readCachedTheme, type ThemePrefe
 import { normalizeOptionMemory, type AgentOptionMemory } from "./agent-option-memory";
 import { isPlaceholderTitle } from "./title";
 import { readStateCache, writeStateCache } from "./state-cache";
+import { omitFeishuGroupWelcome } from "./feishu-welcome";
 
 export const STATE_KEY = "opensider/state";
 
@@ -297,7 +298,7 @@ export function repairCollapsedMessages(messages: ChatMessage[]): ChatMessage[] 
 
 export function hydrateSession(session: PersistedState["sessions"][number]): Session {
   const messages = (session.recoveryPending ? (messages: ChatMessage[]) => messages : repairCollapsedMessages)(
-    session.messages.map((message) => {
+    omitFeishuGroupWelcome(session.messages).map((message) => {
       const next = {
         ...message,
         createdAt: new Date(message.createdAt),

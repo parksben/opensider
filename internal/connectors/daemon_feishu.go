@@ -829,15 +829,6 @@ func (d *Daemon) createGroup(ctx context.Context, sessionID, title, cwd, provide
 	card := BuildMarkdownCard("已连接 OpenSider", welcomeText)
 	if _, err := SendCard(profile, chat.ID, "", card, "group-welcome-"+chat.ID); err != nil {
 		log.Log("connectors: group welcome failed: " + err.Error())
-	} else {
-		message := JournalMessage{
-			ID:        "welcome-" + chat.ID,
-			Role:      "assistant",
-			Text:      welcomeText,
-			Source:    "feishu",
-			CreatedAt: time.Now().Format(time.RFC3339),
-		}
-		d.appendJournalMessage(sessionID, message)
 	}
 	return map[string]any{
 		"chatId":  chat.ID,

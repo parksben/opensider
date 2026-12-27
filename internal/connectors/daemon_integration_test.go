@@ -130,8 +130,13 @@ func TestDaemonCreateGroupAndInteractionCallback(t *testing.T) {
 		t.Fatalf("unexpected binding: %#v", binding)
 	}
 	events, err := ReadJournal("session-1")
-	if err != nil || len(events) < 2 {
-		t.Fatalf("expected binding + welcome journal events, got %#v err=%v", events, err)
+	if err != nil || len(events) == 0 {
+		t.Fatalf("expected binding journal event, got %#v err=%v", events, err)
+	}
+	for _, event := range events {
+		if strings.HasPrefix(event.ID, "welcome-") {
+			t.Fatalf("group welcome must not be journaled, got %#v", event)
+		}
 	}
 	rawLog, err := os.ReadFile(logPath)
 	if err != nil {
