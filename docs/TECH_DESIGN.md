@@ -1449,3 +1449,9 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Tilt connectors plug icon diagonally (2026-12-28 continued)
 
 - `nav-icons.tsx`: wrap the `ConnectorsNavIcon` paths in `<g transform="rotate(45 512 512)">` so the vertical plug reads as a diagonal plug/wiring connector (prongs toward upper-right, base toward lower-left); keep the same iconfont source, 28px rendering, and `currentColor`/`var(--brass)` palette.
+
+## Preserve and repair Feishu session group bindings (2026-12-28 continued)
+
+- Root cause: `createGroup` and other Feishu state mutations wrote the whole state without the `groupMu` used by `syncGroups`, and `syncGroups` removed bindings missing from a temporarily stale `ChatList`; a session-created group could be replaced by an `external` synthetic binding (`feishu-group-<chatId>`), so the UI lost `selectedBinding` and hid the push-to-Feishu and dissolve actions.
+- Serialize Feishu state mutations (`createGroup`, `handleP2PMessage`, `syncMainConfig`, `unbind`, `dissolveGroup`, `updateFeishuBinding`, `updateChatSessionID`, main task state updates) with `groupMu`; keep bindings whose `CreatedAt` is within a 2-minute grace window when missing from `ChatList`.
+- Add `repairExternalBindingsLocked`: scan session journals' `binding` events and migrate an external synthetic binding back to the journal's real session ID/origin session (`canDissolve=true`, backfill provider/model/ACP metadata); run on Feishu reload and in every `syncGroups`. Tests cover repair, metadata preservation, fresh-binding retention and stale removal.
