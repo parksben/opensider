@@ -1,5 +1,5 @@
 import type { AgentProgress, HostStatusState } from "@shared";
-import { RotateCw, Unplug } from "lucide-react";
+import { ChevronLeft, RotateCw, Unplug } from "lucide-react";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { isPlaceholderTitle, type MainTab } from "../persist";
@@ -34,6 +34,7 @@ export function Header({
   sessionTitle,
   count,
   drawerPinned,
+  detailHeader,
   onRetry,
   onToggleDrawerMode,
 }: {
@@ -45,13 +46,15 @@ export function Header({
   sessionTitle: string;
   count?: number;
   drawerPinned?: boolean;
+  detailHeader?: { title: string; backLabel: string; onBack: () => void };
   onRetry?: () => void;
   onToggleDrawerMode?: () => void;
 }) {
   const label = (key: Parameters<typeof t>[1]) => t(locale, key);
   const unnamed = isPlaceholderTitle(sessionTitle);
   const title =
-    tab === "sessions"
+    detailHeader?.title ??
+    (tab === "sessions"
       ? unnamed
         ? label("untitled")
         : sessionTitle.trim()
@@ -61,7 +64,7 @@ export function Header({
           ? label("navQuicks")
           : tab === "agent"
             ? label("navAgent")
-            : label("drawerTabSettings");
+            : label("drawerTabSettings"));
   // Agent 切换钮在输入框里；顶栏保留最小的连接状态提示与重试。
   const showStatus = status !== "ready";
 
@@ -108,18 +111,29 @@ export function Header({
       </IconButton>
     ) : null;
 
-  const hasDrawerToggle = Boolean(drawerButton);
+  const backButton = detailHeader ? (
+    <IconButton
+      label={detailHeader.backLabel}
+      onClick={detailHeader.onBack}
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--hover)]"
+    >
+      <ChevronLeft size={16} />
+    </IconButton>
+  ) : null;
+
+  const leftControl = backButton ?? drawerButton;
+  const hasLeftControl = Boolean(leftControl);
 
   return (
     <header className="relative z-40 bg-[var(--surface)] px-3 py-2.5">
       <div
         className={`grid min-h-7 min-w-0 items-center gap-2 ${
-          hasDrawerToggle
+          hasLeftControl
             ? "grid-cols-[1.75rem_minmax(0,1fr)_minmax(1.75rem,auto)]"
             : "grid-cols-[minmax(0,1fr)_auto]"
         }`}
       >
-        {hasDrawerToggle ? <div className="flex items-center justify-start">{drawerButton}</div> : null}
+        {hasLeftControl ? <div className="flex items-center justify-start">{leftControl}</div> : null}
         <div className="relative flex min-w-0 items-center justify-center px-5">
           <div className="flex min-w-0 max-w-full items-center justify-center gap-1.5">
             <div
@@ -128,7 +142,7 @@ export function Header({
             >
               {title}
             </div>
-            {typeof count === "number" ? (
+            {!detailHeader && typeof count === "number" ? (
               <span className="shrink-0 rounded-full bg-[var(--hover)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--muted)]">
                 {count}
               </span>

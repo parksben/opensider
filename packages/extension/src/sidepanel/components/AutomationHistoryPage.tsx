@@ -1,10 +1,9 @@
 import type { AutomationCronJob, AutomationRunRecord, AutomationRunSummary } from "@shared";
-import { ChevronLeft, Clock, LoaderCircle, Repeat, Square, TriangleAlert } from "lucide-react";
+import { Clock, LoaderCircle, Repeat, Square, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { automationText, formatAutomationTime, localizeAutomationError } from "../automation-copy";
 import { t, type Locale } from "../i18n";
 import type { AutomationRequester } from "./AutomationModal";
-import { IconButton } from "./IconButton";
 import { Markdown } from "./Markdown";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
@@ -53,12 +52,10 @@ export function CronHistoryPage({
   locale,
   job,
   request,
-  onBack,
 }: {
   locale: Locale;
   job: AutomationCronJob;
   request: AutomationRequester;
-  onBack: () => void;
 }) {
   const text = automationText(locale);
   const runs = useMemo(() => job.runs ?? [], [job.runs]);
@@ -176,18 +173,6 @@ export function CronHistoryPage({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--line)] px-2.5 py-2">
-        <IconButton
-          label={text.back}
-          ripple={false}
-          onClick={onBack}
-          className="-ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] hover:text-[var(--brass)] focus:outline-none focus-visible:text-[var(--brass)]"
-        >
-          <ChevronLeft size={16} />
-        </IconButton>
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text)]">{job.name}</span>
-      </div>
-
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(140px,42%)_minmax(0,1fr)]">
         <section aria-label={text.runHistory} className="flex min-h-0 min-w-0 flex-col border-r border-[var(--line)]">
           <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[var(--line)] px-2.5 py-2">

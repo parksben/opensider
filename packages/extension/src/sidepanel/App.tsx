@@ -63,6 +63,7 @@ import { SessionDrawer } from "./components/SessionDrawer";
 import { SettingsPage } from "./components/SettingsPage";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
+import { automationText } from "./automation-copy";
 import { applyLocale, detectBrowserLocale, readCachedLocale, t, type Locale } from "./i18n";
 import { settlePeerProbe } from "./peer-probe";
 import { displayMentionText, mentionsOf } from "./mentions";
@@ -3630,6 +3631,13 @@ export function App() {
   const automationHistoryJob = automationHistoryId
     ? automation.crons.find((entry) => entry.id === automationHistoryId)
     : undefined;
+  const automationHistoryHeader = automationHistoryJob
+    ? {
+        title: `${automationText(locale).cronsTitle}${locale === "zh" ? "：" : ": "}${automationHistoryJob.name}`,
+        backLabel: automationText(locale).back,
+        onBack: () => setAutomationHistoryId(null),
+      }
+    : undefined;
 
   return (
     <div className="flex h-full min-h-0">
@@ -3649,6 +3657,7 @@ export function App() {
                 : undefined
           }
           drawerPinned={drawerPinned}
+          detailHeader={automationHistoryHeader}
           onRetry={retryConnection}
           onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
@@ -3922,7 +3931,6 @@ export function App() {
                   locale={locale}
                   job={automationHistoryJob}
                   request={requestAutomation}
-                  onBack={() => setAutomationHistoryId(null)}
                 />
               ) : (
                 <CronListPage
