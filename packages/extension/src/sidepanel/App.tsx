@@ -56,7 +56,7 @@ import {
 import { AgentPage } from "./components/AgentPage";
 import { Header } from "./components/Header";
 import { NavRail } from "./components/NavRail";
-import { dockPanelToSidebar, isPanelWindow, openPanelWindow } from "./panel-host";
+import { consumeDockUnpinned, dockPanelToSidebar, isPanelWindow, openPanelWindow } from "./panel-host";
 import { COMPOSER_ACTION_FLAT_PX, ICON_ONLY_MAIN_PX, MODEL_NARROW_MAIN_PX } from "./layout";
 import { PermissionBar } from "./components/PermissionBar";
 import { SessionDrawer } from "./components/SessionDrawer";
@@ -2247,17 +2247,21 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void loadState().then((state) => {
+    const dockUnpinned = panelDetached ? Promise.resolve(false) : consumeDockUnpinned();
+    void Promise.all([loadState(), dockUnpinned]).then(([state, unpinned]) => {
       hydratedRef.current = true;
       const pendingHost = pendingHostStateRef.current;
       pendingHostStateRef.current = undefined;
+      let loaded = state;
       if (pendingHost !== undefined) {
         const host = parseHostState(pendingHost);
-        const loaded = host && preferHostState(state, host) ? host : state;
-        applyLoaded(host ? { ...loaded, sessions: mergeRecoveredSessions(loaded.sessions, host.sessions) } : loaded);
-      } else {
-        applyLoaded(state);
+        if (host) {
+          const chosen = preferHostState(state, host) ? host : state;
+          loaded = { ...chosen, sessions: mergeRecoveredSessions(chosen.sessions, host.sessions) };
+        }
       }
+      if (unpinned) loaded = { ...loaded, drawerPinned: false };
+      applyLoaded(loaded);
       setHydrated(true);
     });
   }, []);

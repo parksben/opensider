@@ -1,5 +1,6 @@
 const PANEL_QUERY = "panel";
 const ORIGIN_WINDOW_QUERY = "originWindowId";
+const DOCK_UNPINNED_KEY = "opensider/panel-dock-unpinned";
 
 export function isPanelWindow(): boolean {
   return new URLSearchParams(window.location.search).get(PANEL_QUERY) === "window";
@@ -45,14 +46,51 @@ export async function openPanelWindow(): Promise<void> {
   });
 }
 
+async function markDockUnpinned(): Promise<void> {
+  try {
+    await chrome.storage.session.set({ [DOCK_UNPINNED_KEY]: true });
+  } catch {
+    // storage.session unavailable; state persistence still covers the normal case.
+  }
+}
+
+async function clearDockUnpinned(): Promise<void> {
+  try {
+    await chrome.storage.session.remove(DOCK_UNPINNED_KEY);
+  } catch {
+    // ignore cleanup failure
+  }
+}
+
+export async function consumeDockUnpinned(): Promise<boolean> {
+  try {
+    const stored = await chrome.storage.session.get(DOCK_UNPINNED_KEY);
+    const flagged = stored?.[DOCK_UNPINNED_KEY] === true;
+    if (flagged) await clearDockUnpinned();
+    return flagged;
+  } catch {
+    return false;
+  }
+}
+
+async function openSidePanelAndClose(windowId: number): Promise<void> {
+  await markDockUnpinned();
+  try {
+    await chrome.sidePanel.open({ windowId });
+  } catch (error) {
+    await clearDockUnpinned();
+    throw error;
+  }
+  await chrome.windows.update(windowId, { focused: true }).catch(() => undefined);
+  await closeCurrentWindow();
+}
+
 export async function dockPanelToSidebar(): Promise<void> {
   const rawOrigin = new URLSearchParams(window.location.search).get(ORIGIN_WINDOW_QUERY);
   const originWindowId = rawOrigin ? Number(rawOrigin) : NaN;
   if (Number.isFinite(originWindowId) && originWindowId > 0) {
     try {
-      await chrome.sidePanel.open({ windowId: originWindowId });
-      await chrome.windows.update(originWindowId, { focused: true }).catch(() => undefined);
-      await closeCurrentWindow();
+      await openSidePanelAndClose(originWindowId);
       return;
     } catch {
       // The originating browser window may be gone; fall through to the focused normal window.
@@ -61,7 +99,5 @@ export async function dockPanelToSidebar(): Promise<void> {
   const normal = await chrome.windows.getAll({ windowTypes: ["normal"] });
   const target = normal.find((entry) => entry.focused) ?? normal[0];
   if (target?.id === undefined) throw new Error("No browser window available for the side panel");
-  await chrome.sidePanel.open({ windowId: target.id });
-  await chrome.windows.update(target.id, { focused: true }).catch(() => undefined);
-  await closeCurrentWindow();
+  await openSidePanelAndClose(target.id);
 }
