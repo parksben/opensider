@@ -143,6 +143,15 @@ input {
   background: linear-gradient(to bottom, transparent 0, transparent 3rem, var(--surface) 3rem);
 }
 
+.cs-drawer-overlay::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 4px;
+}
+
 .cs-model-filter,
 .cs-model-filter:focus,
 .cs-model-filter:focus-visible {

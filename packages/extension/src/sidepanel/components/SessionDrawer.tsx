@@ -9,6 +9,12 @@ import { IconButton } from "./IconButton";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
+const OVERLAY_HOVER_RIGHT_BLEED = 4;
+
+function insideOverlayHoverBounds(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right + OVERLAY_HOVER_RIGHT_BLEED && y >= rect.top && y <= rect.bottom;
+}
+
 const GROUP_KEYS = {
   pinned: "sessionGroupPinned",
   today: "sessionGroupToday",
@@ -326,11 +332,7 @@ export function SessionDrawer({
       const root = rootRef.current;
       if (!root) return;
       const rect = root.getBoundingClientRect();
-      const inside =
-        event.clientX >= rect.left &&
-        event.clientX <= rect.right &&
-        event.clientY >= rect.top &&
-        event.clientY <= rect.bottom;
+      const inside = insideOverlayHoverBounds(rect, event.clientX, event.clientY);
       if (inside) {
         pointerInsideRef.current = true;
         onHoverEnter?.();
@@ -360,15 +362,7 @@ export function SessionDrawer({
       onPointerLeave={(event) => {
         if (variant !== "overlay" || interactionHold || dragRef.current) return;
         const root = rootRef.current;
-        if (root) {
-          const rect = root.getBoundingClientRect();
-          const inside =
-            event.clientX >= rect.left &&
-            event.clientX <= rect.right &&
-            event.clientY >= rect.top &&
-            event.clientY <= rect.bottom;
-          if (inside) return;
-        }
+        if (root && insideOverlayHoverBounds(root.getBoundingClientRect(), event.clientX, event.clientY)) return;
         onHoverLeave?.();
       }}
       className={`flex h-full min-h-0 flex-col ${
@@ -402,11 +396,13 @@ export function SessionDrawer({
             onWidth(clampSessionDrawerWidth(width + 16));
           }
         }}
-        className="absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize touch-none before:absolute before:inset-y-0 before:right-[3px] before:w-px before:bg-transparent hover:before:bg-[var(--brass)]"
+        className={`absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize touch-none before:absolute before:inset-y-0 before:right-[3px] before:w-px before:bg-transparent ${
+          variant === "overlay" ? "hover:before:bg-[var(--brass)]" : ""
+        }`}
       />
       <div
         className={`pointer-events-none absolute inset-y-0 right-0 z-20 w-px ${
-          dragging ? "bg-[var(--brass)]" : "bg-transparent"
+          variant === "overlay" && dragging ? "bg-[var(--brass)]" : "bg-transparent"
         }`}
       />
       <div className="flex shrink-0 items-center px-2.5 pt-2">
