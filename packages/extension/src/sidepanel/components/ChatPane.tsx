@@ -869,7 +869,7 @@ export function ChatPane({
         : "sticky bottom-0 bg-gradient-to-t from-[var(--content-surface)] via-[var(--content-surface)] to-transparent px-6 pb-3"}>
         <div className={messages.length === 0 ? "my-auto w-full" : "relative"}>
           {messages.length === 0 ? (
-            <p className="mb-4 w-full text-center text-[20px] font-medium leading-snug tracking-tight text-[var(--text)]">
+            <p className="mb-6 w-full text-center text-[20px] font-medium leading-snug tracking-tight text-[var(--text)]">
               {label("emptyHint")}
             </p>
           ) : null}
