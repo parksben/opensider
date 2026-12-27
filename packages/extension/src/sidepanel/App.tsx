@@ -207,11 +207,6 @@ export function App() {
   const [progress, setProgress] = useState<AgentProgress>();
   const [activeTab, setActiveTab] = useState<MainTab>("sessions");
   const panelDetached = isPanelWindow();
-  const togglePanelWindow = useCallback(() => {
-    void (panelDetached ? dockPanelToSidebar() : openPanelWindow()).catch((err: unknown) => {
-      console.warn("opensider: panel window toggle failed", err);
-    });
-  }, [panelDetached]);
   const [sessionsUnseen, setSessionsUnseen] = useState(false);
   const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
   const [automationMeta, setAutomationMeta] = useState<AutomationMeta>({});
@@ -219,8 +214,21 @@ export function App() {
   const [automationHistoryId, setAutomationHistoryId] = useState<string | null>(null);
   const automationPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
   const agentPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
-  const [drawerPinned, setDrawerPinned] = useState(false);
+  const [drawerPinned, setDrawerPinned] = useState(panelDetached);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
+  const togglePanelWindow = useCallback(() => {
+    if (panelDetached) {
+      void dockPanelToSidebar().catch((err: unknown) => {
+        console.warn("opensider: panel window toggle failed", err);
+      });
+      return;
+    }
+    setDrawerPinned(true);
+    setDrawerOverlayOpen(false);
+    void openPanelWindow().catch((err: unknown) => {
+      console.warn("opensider: panel window toggle failed", err);
+    });
+  }, [panelDetached]);
   const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   // Bumped on a resend/edit (a replay turn): truncating the tail shrinks the transcript,
@@ -469,7 +477,7 @@ export function App() {
     setSelectedProviderId(state.selectedProviderId);
     setOnboardingCompleted(state.onboardingCompleted);
     setActiveTab(state.activeTab);
-    setDrawerPinned(state.drawerPinned);
+    setDrawerPinned(panelDetached || state.drawerPinned);
     setDrawerOverlayOpen(false);
     setDrawerWidth(state.sessionDrawerWidth);
     queuesRef.current = state.queues;

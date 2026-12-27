@@ -44,6 +44,7 @@ import {
   pickFailureCode,
   type PageApiMethod,
 } from "./page-pick";
+import { fitDetachedPanelWindow, type PanelWindowWorkArea } from "./panel-window";
 import { captureViewport } from "./screenshot";
 import { splitStateText, StateChunkSink } from "./state-transfer";
 import { runningAutomationCount } from "./automation-running";
@@ -2902,6 +2903,63 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
+function parsePanelWindowWorkArea(value: unknown): PanelWindowWorkArea | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { left, top, width, height } = value as Record<string, unknown>;
+  if (
+    typeof left !== "number" ||
+    !Number.isFinite(left) ||
+    typeof top !== "number" ||
+    !Number.isFinite(top) ||
+    typeof width !== "number" ||
+    !Number.isFinite(width) ||
+    width <= 0 ||
+    typeof height !== "number" ||
+    !Number.isFinite(height) ||
+    height <= 0
+  ) {
+    return undefined;
+  }
+  return { left, top, width, height };
+}
+
+async function detachedPanelWindowBounds(originWindowId?: number, fallbackWorkArea?: unknown) {
+  try {
+    const displayApi = chrome.system?.display;
+    if (displayApi?.getInfo) {
+      const displays = await displayApi.getInfo();
+      const active = displays.filter((entry) => entry.isEnabled !== false);
+      const candidates = active.length > 0 ? active : displays;
+      let target = candidates.find((entry) => entry.isPrimary) ?? candidates[0];
+      if (originWindowId !== undefined) {
+        const origin = await chrome.windows.get(originWindowId).catch(() => undefined);
+        if (
+          origin &&
+          typeof origin.left === "number" &&
+          typeof origin.top === "number" &&
+          typeof origin.width === "number" &&
+          typeof origin.height === "number"
+        ) {
+          const centerX = origin.left + origin.width / 2;
+          const centerY = origin.top + origin.height / 2;
+          const containing = candidates.find((entry) => {
+            const { left, top, width, height } = entry.bounds;
+            return centerX >= left && centerX <= left + width && centerY >= top && centerY <= top + height;
+          });
+          if (containing) target = containing;
+        }
+      }
+      const area = target?.workArea ?? target?.bounds;
+      if (area && area.width > 0 && area.height > 0) {
+        return fitDetachedPanelWindow({ left: area.left, top: area.top, width: area.width, height: area.height });
+      }
+    }
+  } catch {
+    // Fall back to the side panel's screen work area below.
+  }
+  return fitDetachedPanelWindow(parsePanelWindowWorkArea(fallbackWorkArea));
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "page.picked") {
     const tabId = pickTabId;
@@ -2968,29 +3026,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const originWindowId = typeof msg.originWindowId === "number" ? msg.originWindowId : undefined;
     const params = new URLSearchParams({ panel: "window" });
     if (originWindowId !== undefined) params.set("originWindowId", String(originWindowId));
-    void chrome.windows
-      .create({
+    void (async () => {
+      const { width, height, left, top } = await detachedPanelWindowBounds(originWindowId, msg.workArea);
+      const created = await chrome.windows.create({
         url: chrome.runtime.getURL(`src/sidepanel/index.html?${params.toString()}`),
         type: "popup",
-        width: 460,
-        height: 820,
+        width,
+        height,
+        ...(left !== undefined ? { left } : {}),
+        ...(top !== undefined ? { top } : {}),
         focused: true,
-      })
-      .then(async (created) => {
-        if (originWindowId !== undefined) {
-          const sidePanel = chrome.sidePanel as typeof chrome.sidePanel | undefined;
-          if (sidePanel && typeof sidePanel.close === "function") {
-            await sidePanel.close({ windowId: originWindowId }).catch(() => undefined);
-          }
+      });
+      if (originWindowId !== undefined) {
+        const sidePanel = chrome.sidePanel as typeof chrome.sidePanel | undefined;
+        if (sidePanel && typeof sidePanel.close === "function") {
+          await sidePanel.close({ windowId: originWindowId }).catch(() => undefined);
         }
-        if (created?.id !== undefined) {
-          // Closing the side panel can hand focus back to the browser window; focus the
-          // new popup once more afterwards so it is visible above (not always-on-top).
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          await chrome.windows.update(created.id, { focused: true }).catch(() => undefined);
-        }
-      })
-      .catch((error) => console.warn("opensider: panel window open failed", error));
+      }
+      if (created?.id !== undefined) {
+        // Closing the side panel can hand focus back to the browser window; focus the
+        // new popup once more afterwards so it is visible above (not always-on-top).
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chrome.windows.update(created.id, { focused: true }).catch(() => undefined);
+      }
+    })().catch((error) => console.warn("opensider: panel window open failed", error));
     sendResponse({ ok: true });
     return true;
   }

@@ -52,7 +52,7 @@ export default defineManifest({
       matches: ["http://*/*", "https://*/*"],
     },
   ],
-  permissions: ["sidePanel", "nativeMessaging", "tabs", "windows", "storage", "unlimitedStorage", "scripting", "favicon"],
+  permissions: ["sidePanel", "nativeMessaging", "tabs", "windows", "storage", "unlimitedStorage", "scripting", "favicon", "system.display"],
   // `<all_urls>` (not the http/https pair) is what `tabs.captureVisibleTab` accepts without an
   // activeTab grant — screenshots must work on the Agent's pinned tab while the user looks
   // elsewhere. Page abilities stay gated in code: only http(s) tabs are ever touched.

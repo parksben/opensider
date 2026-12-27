@@ -25,9 +25,24 @@ async function closeCurrentWindow(): Promise<void> {
   window.close();
 }
 
+function currentScreenWorkArea(): { left: number; top: number; width: number; height: number } | undefined {
+  const screen = window.screen as Screen & { availLeft?: number; availTop?: number };
+  if (!(screen.availWidth > 0) || !(screen.availHeight > 0)) return undefined;
+  return {
+    left: typeof screen.availLeft === "number" && Number.isFinite(screen.availLeft) ? screen.availLeft : 0,
+    top: typeof screen.availTop === "number" && Number.isFinite(screen.availTop) ? screen.availTop : 0,
+    width: screen.availWidth,
+    height: screen.availHeight,
+  };
+}
+
 export async function openPanelWindow(): Promise<void> {
   const originWindowId = await currentWindowId();
-  await chrome.runtime.sendMessage({ type: "panel.detach", originWindowId });
+  await chrome.runtime.sendMessage({
+    type: "panel.detach",
+    originWindowId,
+    workArea: currentScreenWorkArea(),
+  });
 }
 
 export async function dockPanelToSidebar(): Promise<void> {
