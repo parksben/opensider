@@ -727,7 +727,8 @@ export type ExtToHost =
     }
   | { type: "cursor.reply"; id: number; result: unknown }
   | { type: "ui.state.set"; state: Record<string, unknown> }
-  | { type: "ui.state.set"; index: number; total: number; data: string };
+  | { type: "ui.state.set"; index: number; total: number; data: string }
+  | { type: "sessions.commandResult"; id: string; ok: boolean; data?: unknown; error?: string };
 
 export type SystemPermission = "microphone" | "screen" | "accessibility" | "automation";
 export type SystemPermissionStatus =
@@ -1007,6 +1008,7 @@ export type HostToExt =
     }
   | { type: "connectors.onboarding"; onboarding: ConnectorOnboarding }
   | { type: "connectors.daemonEvent"; event: string; payload?: unknown }
+  | { type: "sessions.command"; id: string; action: string; args?: Record<string, unknown> }
   | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }
   | { type: "fs.revealed"; path: string; missing?: boolean; error?: string }
   // An older host replying to a command it does not implement: see internal/host/host.go.

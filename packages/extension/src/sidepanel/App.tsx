@@ -163,6 +163,7 @@ const SESSION_SCOPED_TYPES: ReadonlySet<string> = new Set([
   "browser.command",
   "browser.result",
   "artifacts",
+  "sessions.command",
 ]);
 /** 暂存上限，防止畸形流量把内存撑爆。 */
 const MAX_DEFERRED_MESSAGES = 3000;
@@ -227,6 +228,7 @@ export function App() {
   const connectorRequestsRef = useRef(
     new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>(),
   );
+  const sessionCommandHandlerRef = useRef<(msg: Extract<HostToExt, { type: "sessions.command" }>) => void>(() => undefined);
   const [feishuCreating, setFeishuCreating] = useState(false);
   const [feishuChatNotice, setFeishuChatNotice] = useState<{ kind: "group" | "main"; name: string } | null>(
     null,
@@ -1699,6 +1701,10 @@ export function App() {
       return;
     }
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
+    if (msg.type === "sessions.command") {
+      sessionCommandHandlerRef.current(msg);
+      return;
+    }
     if (msg.type === "permissions.report") {
       if (!msg.requestId || msg.requestId === permissionsRequestRef.current) {
         finishPermissionsRequest();
@@ -3769,17 +3775,19 @@ export function App() {
     if (doomed?.feishuMain) return;
     const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === id);
     if (binding) {
-      setConnectorsData((current) =>
-        current
-          ? {
-              ...current,
-              feishu: {
-                ...current.feishu,
-                bindings: current.feishu.bindings.filter((item) => item.chatId !== binding.chatId),
-              },
-            }
-          : current,
-      );
+      const updatedData = connectorsDataRef.current
+        ? {
+            ...connectorsDataRef.current,
+            feishu: {
+              ...connectorsDataRef.current.feishu,
+              bindings: connectorsDataRef.current.feishu.bindings.filter((item) => item.chatId !== binding.chatId),
+            },
+          }
+        : null;
+      if (updatedData) {
+        connectorsDataRef.current = updatedData;
+        setConnectorsData(updatedData);
+      }
       void connectorCommand("feishu.unbind", { sessionId: id, chatId: binding.chatId }).catch(() => undefined);
     }
     if (doomed && runningIdsRef.current.has(id)) {
@@ -3801,6 +3809,7 @@ export function App() {
     cancelTitleJob(id);
     const remaining = sessionsRef.current.filter((session) => session.id !== id);
     if (remaining.some((session) => !session.feishuMain)) {
+      sessionsRef.current = remaining;
       setSessions(remaining);
       if (selectedIdRef.current === id) {
         const next = remaining.find((session) => !session.feishuMain);
@@ -3810,7 +3819,9 @@ export function App() {
     }
     const created = emptySession();
     const main = remaining.find((session) => session.feishuMain);
-    setSessions(main ? [main, created] : [created]);
+    const nextSessions = main ? [main, created] : [created];
+    sessionsRef.current = nextSessions;
+    setSessions(nextSessions);
     setSelectedId(created.id);
     if (statusRef.current === "ready") {
       requestSession("new", created.id);
@@ -3857,6 +3868,201 @@ export function App() {
     setActiveTab("sessions");
     requestSession("new", created.id);
   };
+
+  const handleSessionCommand = async (msg: Extract<HostToExt, { type: "sessions.command" }>) => {
+    let replied = false;
+    const reply = (ok: boolean, data?: unknown, error?: string) => {
+      if (replied) return;
+      replied = true;
+      sendRef.current({ type: "sessions.commandResult", id: msg.id, ok, data, error });
+    };
+    if (!hydratedRef.current) {
+      reply(false, undefined, "OpenSider panel is still loading");
+      return;
+    }
+    const action = msg.action;
+    const args = (msg.args ?? {}) as Record<string, unknown>;
+    const argText = (key: string) => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
+    const readBinding = (sessionId: string) => {
+      const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === sessionId);
+      return binding ? { chatId: binding.chatId, name: binding.name } : null;
+    };
+    const metadata = (session: Session) => ({
+      id: session.id,
+      title: session.title.trim() || t(localeRef.current, "untitled"),
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      pinnedAt: session.pinnedAt,
+      archivedAt: session.archivedAt,
+      messageCount: session.messages.length,
+      feishu: readBinding(session.id),
+    });
+    try {
+      if (action === "list") {
+        reply(true, {
+          sessions: sessionsRef.current
+            .filter((session) => !session.feishuMain && session.id !== "feishu-main")
+            .map(metadata),
+        });
+        return;
+      }
+      if (action === "get") {
+        const id = argText("id");
+        if (!id) {
+          reply(false, undefined, "session id is required");
+          return;
+        }
+        const session = sessionsRef.current.find((item) => item.id === id);
+        if (!session) {
+          reply(false, undefined, `session not found: ${id}`);
+          return;
+        }
+        if (session.feishuMain || session.id === "feishu-main") {
+          reply(false, undefined, "the Feishu main session is read-only");
+          return;
+        }
+        reply(true, {
+          session: {
+            ...metadata(session),
+            messages: session.archivedAt
+              ? []
+              : session.messages.map((message) => ({
+                  id: message.id,
+                  role: message.role,
+                  text: textOf(message.content).trim(),
+                  createdAt:
+                    message.createdAt instanceof Date ? message.createdAt.toISOString() : String(message.createdAt),
+                })),
+            ...(session.archivedAt ? { messagesUnavailable: true } : {}),
+          },
+        });
+        return;
+      }
+      if (action === "create") {
+        const title = argText("title");
+        const shouldCreateFeishu = args.createFeishuGroup !== false;
+        const created = emptySession({ title, titleManual: Boolean(title) });
+        const current = sessionsRef.current;
+        const next = [
+          ...current.filter((session) => session.feishuMain),
+          created,
+          ...current.filter((session) => !session.feishuMain),
+        ];
+        sessionsRef.current = next;
+        setSessions(next);
+        let feishu: Record<string, unknown> | null = null;
+        if (shouldCreateFeishu) {
+          if (connectorsDataRef.current?.feishu.enabled) {
+            try {
+              const data = (await connectorCommand("feishu.createGroup", {
+                sessionId: created.id,
+                title: title || t(localeRef.current, "untitled"),
+                cwd: "",
+                providerId: selectedProviderRef.current,
+                modelId: selectedModelRef.current,
+                acpSessionId: "",
+                acpSessionProvider: selectedProviderRef.current,
+                origin: "session",
+              })) as { chatId?: string; name?: string; appLink?: string; binding?: FeishuBinding } | undefined;
+              const binding: FeishuBinding | undefined =
+                data?.binding ??
+                (data?.chatId
+                  ? {
+                      chatId: data.chatId,
+                      name: data.name?.trim() || title || t(localeRef.current, "untitled"),
+                      sessionId: created.id,
+                      origin: "session",
+                      respondToAll: false,
+                      memberCount: 0,
+                      createdAt: Date.now(),
+                    }
+                  : undefined);
+              if (binding) {
+                const currentData = connectorsDataRef.current;
+                if (currentData) {
+                  const nextData: ConnectorsData = {
+                    ...currentData,
+                    feishu: {
+                      ...currentData.feishu,
+                      bindings: [
+                        ...currentData.feishu.bindings.filter((item) => item.chatId !== binding.chatId),
+                        binding,
+                      ],
+                    },
+                  };
+                  connectorsDataRef.current = nextData;
+                  setConnectorsData(nextData);
+                }
+                feishu = { ok: true, chatId: binding.chatId, name: binding.name, appLink: data?.appLink };
+              } else {
+                feishu = { ok: false, error: "Feishu group binding was not returned" };
+              }
+            } catch (err) {
+              feishu = { ok: false, error: err instanceof Error ? err.message : String(err) };
+            }
+          } else {
+            feishu = { ok: false, skipped: true, error: "Feishu connector is not enabled" };
+          }
+        }
+        reply(true, { session: metadata(created), feishu });
+        return;
+      }
+      if (action === "update") {
+        const id = argText("id");
+        const title = argText("title");
+        if (!id) {
+          reply(false, undefined, "session id is required");
+          return;
+        }
+        if (!title) {
+          reply(false, undefined, "title is required");
+          return;
+        }
+        const session = sessionsRef.current.find((item) => item.id === id);
+        if (!session) {
+          reply(false, undefined, `session not found: ${id}`);
+          return;
+        }
+        if (session.feishuMain || session.id === "feishu-main") {
+          reply(false, undefined, "the Feishu main session is read-only");
+          return;
+        }
+        cancelTitleJob(id);
+        const updatedAt = new Date().toISOString();
+        const next = sessionsRef.current.map((item) =>
+          item.id === id ? { ...item, title, titleManual: true, updatedAt } : item,
+        );
+        sessionsRef.current = next;
+        setSessions(next);
+        const updated = next.find((item) => item.id === id);
+        reply(true, { session: updated ? metadata(updated) : { id, title, updatedAt } });
+        return;
+      }
+      if (action === "delete") {
+        const id = argText("id");
+        if (!id) {
+          reply(false, undefined, "session id is required");
+          return;
+        }
+        const session = sessionsRef.current.find((item) => item.id === id);
+        if (!session) {
+          reply(false, undefined, `session not found: ${id}`);
+          return;
+        }
+        if (session.feishuMain || session.id === "feishu-main") {
+          reply(false, undefined, "the Feishu main session is read-only");
+          return;
+        }
+        deleteSession(id);
+        reply(true, { deleted: id });
+        return;
+      }
+      reply(false, undefined, `unknown session action: ${action}`);
+    } catch (err) {
+      reply(false, undefined, err instanceof Error ? err.message : String(err));
+    }
+  };
+  sessionCommandHandlerRef.current = handleSessionCommand;
 
   const pinSession = (id: string) => {
     if (sessionsRef.current.find((item) => item.id === id)?.feishuMain) return;
