@@ -51,6 +51,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { ContinueDialog } from "./ContinueDialog";
 import { IconButton } from "./IconButton";
 import { FeishuIcon } from "./brand-icons";
+import { FeishuChatButton } from "./FeishuChatButton";
 import { kindIcon, UserRichText } from "./MentionChip";
 import { Markdown } from "./Markdown";
 import { ImagePreview } from "./ImagePreview";
@@ -129,6 +130,7 @@ export function ChatPane({
   onPreviewArtifact,
   canPreviewArtifact,
   contextUsage,
+  feishuChat,
   notice,
   onDismissNotice,
   queue,
@@ -174,6 +176,7 @@ export function ChatPane({
   connecting?: boolean;
   progress?: AgentProgress;
   onCancelConnect?: () => void;
+  feishuChat?: { label: string; active?: boolean; busy?: boolean; onChat: () => void };
   /** Something the user just tried did not work (a drop, a paste, a stale bridge). */
   notice?: string;
   onDismissNotice?: () => void;
@@ -209,7 +212,7 @@ export function ChatPane({
   agentModes?: AgentModeOption[];
   agentModeId?: string;
   onAgentModeId?: (modeId: string) => void;
-  /** ≤448px：两个下拉收成纯图标（隐藏文案，tooltip 里给全）。 */
+  /** ≤448px：底部操作栏按钮收成纯图标（隐藏文案，tooltip 里给全）。 */
   iconOnly?: boolean;
   /** ≥600px：四个功能钮（附件 / 拾取 / @ / 斜杠）平铺；否则收成一个加号钮。 */
   flatActions?: boolean;
@@ -1244,6 +1247,15 @@ export function ChatPane({
                   mode={sendMode}
                   iconOnly={iconOnly === true}
                   onMode={setSendMode}
+                />
+              ) : null}
+              {feishuChat ? (
+                <FeishuChatButton
+                  label={feishuChat.label}
+                  active={feishuChat.active}
+                  busy={feishuChat.busy}
+                  iconOnly={iconOnly === true}
+                  onChat={feishuChat.onChat}
                 />
               ) : null}
             </div>

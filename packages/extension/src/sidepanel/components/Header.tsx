@@ -3,7 +3,6 @@ import { ChevronLeft, RotateCw, Unplug } from "lucide-react";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { isPlaceholderTitle, type MainTab } from "../persist";
-import { FeishuIcon } from "./brand-icons";
 import { IconButton } from "./IconButton";
 import { RippleButton } from "./RippleButton";
 
@@ -36,11 +35,9 @@ export function Header({
   count,
   drawerPinned,
   detailHeader,
-  feishuChat,
   onRetry,
   onToggleDrawerMode,
 }: {
-  feishuChat?: { label: string; active?: boolean; busy?: boolean; onChat: () => void };
   locale: Locale;
   tab: MainTab;
   status: HostStatusState;
@@ -151,19 +148,6 @@ export function Header({
               <span className="shrink-0 rounded-full bg-[var(--hover)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--muted)]">
                 {count}
               </span>
-            ) : null}
-            {!detailHeader && feishuChat ? (
-              <IconButton
-                label={feishuChat.label}
-                tooltip={feishuChat.label}
-                disabled={feishuChat.busy}
-                onClick={feishuChat.onChat}
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--hover)] ${
-                  feishuChat.active ? "text-[var(--brass)]" : ""
-                } disabled:opacity-50`}
-              >
-                <FeishuIcon size={14} />
-              </IconButton>
             ) : null}
           </div>
         </div>

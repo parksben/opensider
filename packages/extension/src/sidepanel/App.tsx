@@ -229,7 +229,8 @@ export function App() {
     new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>(),
   );
   const sessionCommandHandlerRef = useRef<(msg: Extract<HostToExt, { type: "sessions.command" }>) => void>(() => undefined);
-  const [feishuCreating, setFeishuCreating] = useState(false);
+  const feishuCreatingRef = useRef<Set<string>>(new Set());
+  const [feishuCreatingIds, setFeishuCreatingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [feishuChatNotice, setFeishuChatNotice] = useState<{ kind: "group" | "main"; name: string } | null>(
     null,
   );
@@ -4453,36 +4454,51 @@ export function App() {
     }
   };
 
-  const handleFeishuChat = async () => {
-    if (!selected || !connectorsDataRef.current?.feishu.enabled) return;
-    if (selected.feishuMain) {
-      const mainChatId = connectorsDataRef.current.feishu.state?.mainChatId?.trim();
+  const markFeishuCreating = (sessionId: string, busy: boolean) => {
+    const next = new Set(feishuCreatingRef.current);
+    if (busy) next.add(sessionId);
+    else next.delete(sessionId);
+    feishuCreatingRef.current = next;
+    setFeishuCreatingIds(next);
+  };
+
+  const handleFeishuChat = async (sessionId: string) => {
+    const connectors = connectorsDataRef.current;
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    if (!session || !connectors?.feishu.enabled) return;
+    if (session.feishuMain) {
+      const mainChatId = connectors.feishu.state?.mainChatId?.trim();
       if (!mainChatId) {
-        setError(t(locale, "connectorsFeishuUnavailable"));
+        setError(t(localeRef.current, "connectorsFeishuUnavailable"));
         return;
       }
       openExternalUrl(
         `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(mainChatId)}`,
       );
-      const botName = connectorsDataRef.current.daemon?.feishu?.botName?.trim() || "OpenSider";
+      const botName = connectors.daemon?.feishu?.botName?.trim() || "OpenSider";
       setFeishuChatNotice({ kind: "main", name: botName });
       return;
     }
-    const groupName = selected.title.trim() || t(locale, "untitled");
-    setFeishuCreating(true);
+    if (feishuCreatingRef.current.has(sessionId)) return;
+    const binding = connectors.feishu.bindings.find((item) => item.sessionId === sessionId);
+    const groupName = session.title.trim() || t(localeRef.current, "untitled");
+    const providerId = selectedProviderRef.current;
+    const modelId = selectedModelRef.current;
+    const acpSessionId = session.acpSessionId;
+    markFeishuCreating(sessionId, true);
     setError(undefined);
     try {
       const data = (await connectorCommand("feishu.createGroup", {
-        sessionId: selected.id,
+        sessionId,
         title: groupName,
         cwd: "",
-        providerId: selectedProviderId,
-        modelId: selectedModelId,
-        acpSessionId: selected.acpSessionId,
-        acpSessionProvider: selectedProviderId,
+        providerId,
+        modelId,
+        acpSessionId,
+        acpSessionProvider: providerId,
         origin: "session",
       })) as { appLink?: string; chatId?: string; name?: string } | undefined;
-      const resolvedName = data?.name?.trim() || selectedBinding?.name?.trim() || groupName;
+      const resolvedName = data?.name?.trim() || binding?.name?.trim() || groupName;
       const url =
         data?.appLink ||
         (data?.chatId
@@ -4491,16 +4507,16 @@ export function App() {
       if (url) openExternalUrl(url);
       setFeishuChatNotice({ kind: "group", name: resolvedName });
     } catch (err) {
-      if (selectedBinding) {
+      if (binding) {
         openExternalUrl(
-          `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(selectedBinding.chatId)}`,
+          `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`,
         );
-        setFeishuChatNotice({ kind: "group", name: selectedBinding.name?.trim() || groupName });
+        setFeishuChatNotice({ kind: "group", name: binding.name?.trim() || groupName });
       } else {
-        setError(err instanceof Error ? err.message : t(locale, "connectorsGroupCreateFailed"));
+        setError(err instanceof Error ? err.message : t(localeRef.current, "connectorsGroupCreateFailed"));
       }
     } finally {
-      setFeishuCreating(false);
+      markFeishuCreating(sessionId, false);
     }
   };
 
@@ -4545,18 +4561,6 @@ export function App() {
           }
           drawerPinned={drawerPinned}
           detailHeader={automationHistoryHeader}
-          feishuChat={
-            activeTab === "sessions" && selected && connectorsData?.feishu.enabled
-              ? {
-                  label: t(locale, "connectorsOpenInFeishu"),
-                  active: selected.feishuMain
-                    ? Boolean(connectorsData?.feishu.state?.mainChatId)
-                    : Boolean(selectedBinding),
-                  busy: feishuCreating,
-                  onChat: () => void handleFeishuChat(),
-                }
-              : undefined
-          }
           onRetry={retryConnection}
           onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
@@ -4637,6 +4641,18 @@ export function App() {
               onRegenerate={regenerateFromMessage}
               onRestoreCheckpoint={restoreCheckpointFromMessage}
               canPushFeishu={canPushFeishu}
+              feishuChat={
+                activeTab === "sessions" && connectorsData?.feishu.enabled
+                  ? {
+                      label: t(locale, "connectorsOpenInFeishu"),
+                      active: selected.feishuMain
+                        ? Boolean(connectorsData?.feishu.state?.mainChatId)
+                        : Boolean(selectedBinding),
+                      busy: feishuCreatingIds.has(selected.id),
+                      onChat: () => void handleFeishuChat(selectedIdRef.current),
+                    }
+                  : undefined
+              }
               onPushFeishu={(_messageId, markdown) => pushMessageToFeishu(selectedIdRef.current, markdown)}
               onPickAttachments={onPickAttachments}
               onPasteImages={onPasteImages}
