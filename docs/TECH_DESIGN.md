@@ -1283,3 +1283,4 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - **列表筛选吸顶（2026-12-27）**：`AgentPage` 增加与 `ConnectorsPage` 相同的固定工具栏筛选框（无新增按钮），筛选按 name/id/command，列表空结果复用 `notFound`；筛选/工具栏行放在 `OverlayScrollArea` 之外（`shrink-0`），保证会话抽屉、定时任务、快捷指令、连接器、Agents 与模型菜单等所有列表滚动时输入行不随内容滚动。
 - **移除 Agent 当前标签（2026-12-27）**：`AgentPage` 不再渲染名称右侧的 `agentActive` 标签（`data-agent-current-tag` 节点与对应 i18n key 一并移除），保留 `data-agent-active` 供现有定位使用。
 - **连接器描述句号（2026-12-27）**：`ConnectorsPage` 列表卡片渲染描述时通过 `withoutTrailingPeriod` 去除末尾 `。` / `.`（同时兼容全角句点），不改变存储或筛选用的原始描述，也不影响详情页文案。
+- **连接器卡片交互修复（2026-12-27）**：自定义连接器卡片、未配置卡片的「配置」按钮直接打开 `CustomConnectorModal` 编辑弹窗（移除只读 `CustomSummary` 路径）；`handleConnectorCommand` 的 `save` 对仅传 `id`+`enabled` 的开关切换调用 `store.SetEnabled`，修复自定义连接器开关被误走内置保存而报 unsupported connector 的问题，同时保留已有配置与密钥。
