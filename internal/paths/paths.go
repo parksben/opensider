@@ -55,7 +55,19 @@ func AgentsMDPath() string { return filepath.Join(WorkspaceDir(), "AGENTS.md") }
 func ClaudeMDPath() string { return filepath.Join(WorkspaceDir(), "CLAUDE.md") }
 func SessionPath() string  { return filepath.Join(SidebarHome(), "session.json") }
 func UIStatePath() string  { return filepath.Join(SidebarHome(), "ui-state.json") }
-func HostLogPath() string  { return filepath.Join(SidebarHome(), "host.log") }
+
+// SessionControlRoot is the root for session command/result files shared with Agent-run CLIs.
+func SessionControlRoot() string {
+	if dir := strings.TrimSpace(os.Getenv("OPENSIDER_SESSION_CONTROL_DIR")); dir != "" {
+		return dir
+	}
+	return SidebarHome()
+}
+
+func SessionControlRoots() []string {
+	return []string{SessionControlRoot()}
+}
+func HostLogPath() string { return filepath.Join(SidebarHome(), "host.log") }
 
 // ReleaseCheckPath 缓存「最新 Release 的 tag」，见 internal/release。
 func ReleaseCheckPath() string { return filepath.Join(SidebarHome(), "release-check.json") }

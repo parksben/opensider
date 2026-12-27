@@ -15,6 +15,7 @@ import (
 	"github.com/parksben/opensider/internal/install"
 	"github.com/parksben/opensider/internal/paths"
 	"github.com/parksben/opensider/internal/pick"
+	"github.com/parksben/opensider/internal/sessionctl"
 	"github.com/parksben/opensider/internal/sysperm"
 	"github.com/parksben/opensider/internal/version"
 )
@@ -80,6 +81,8 @@ func main() {
 		os.Exit(automation.RunCLI(args[1:]))
 	case "connectors":
 		os.Exit(connectors.RunCLI(args[1:]))
+	case "sessions":
+		os.Exit(sessionctl.RunCLI(args[1:]))
 	case "result":
 		// `opensider result <id> [--timeout 120]`：等 browser/results/<id>.json 出现并打印它。
 		// Agent 用它代替 `sleep 5; cat ...` 这类轮询（那种写法的代价是每个命令白等几秒，
@@ -98,7 +101,7 @@ func main() {
 
 func isSubcommand(arg string) bool {
 	switch arg {
-	case "install", "uninstall", "version", "--version", "extension-dir", "pick", "result", "permissions", "automation", "connectors":
+	case "install", "uninstall", "version", "--version", "extension-dir", "pick", "result", "permissions", "automation", "connectors", "sessions":
 		return true
 	}
 	return false

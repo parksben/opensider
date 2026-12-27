@@ -25,6 +25,7 @@ import (
 	"github.com/parksben/opensider/internal/release"
 	"github.com/parksben/opensider/internal/reveal"
 	"github.com/parksben/opensider/internal/sessioncfg"
+	"github.com/parksben/opensider/internal/sessionctl"
 	"github.com/parksben/opensider/internal/skills"
 	"github.com/parksben/opensider/internal/sysperm"
 	"github.com/parksben/opensider/internal/uistate"
@@ -142,6 +143,9 @@ type Host struct {
 	connectorOnboarding       map[string]any
 	connectorOnboardingCancel context.CancelFunc
 	connectorClientConfig     map[string]string
+
+	sessionCmdMu sync.Mutex
+	sessionCmds  map[string]chan sessionctl.Result
 }
 
 func Run() {
@@ -180,6 +184,7 @@ func (h *Host) main() {
 	}); err != nil {
 		log.Log("watch commands: " + err.Error())
 	}
+	h.startSessionCommands()
 }
 
 func (h *Host) scanAndIdle() {
@@ -826,7 +831,7 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 		Command: agent.Command,
 		Args:    agent.Args,
 		Cwd:     paths.WorkspaceDir(),
-		Env:     agent.Profile.Env,
+		Env:     sessionControlEnv(agent.Profile.Env),
 		Auth:    agent.Profile.Auth,
 		Profile: agent.Profile,
 	}, acp.Handlers{
@@ -1135,6 +1140,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	switch typ {
 	case "ui.state.set":
 		h.acceptStateSet(msg)
+		return nil
+	case "sessions.commandResult":
+		h.resolveSessionCommand(msg)
 		return nil
 	case "hello":
 		h.sendHello()

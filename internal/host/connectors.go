@@ -958,8 +958,14 @@ func (h *Host) connectorPromptPreamble() string {
 		modelName = h.catalog.CurrentID
 	}
 	h.mu.Unlock()
-	preamble := connectors.PromptPreamble(paths.RuntimeBinaryPath(), driverName, modelName)
-	if strings.TrimSpace(preamble) == "" {
+	preamble := strings.TrimSpace(connectors.PromptPreamble(paths.RuntimeBinaryPath(), driverName, modelName))
+	if extra := sessionPromptPreamble(); extra != "" {
+		if preamble != "" {
+			preamble += "\n\n"
+		}
+		preamble += extra
+	}
+	if preamble == "" {
 		return ""
 	}
 	return preamble + "\n\n"
