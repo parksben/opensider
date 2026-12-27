@@ -40,7 +40,9 @@ function clearResizeBodyStyles(): void {
 }
 
 function displayTitle(session: Session, locale: Locale): string {
-  if (session.feishuMain) return t(locale, "feishuMainTitle");
+  if (session.feishuMain) {
+    return isPlaceholderTitle(session.title) ? t(locale, "feishuMainTitle") : session.title.trim();
+  }
   return isPlaceholderTitle(session.title) ? t(locale, "untitled") : session.title.trim();
 }
 
@@ -465,7 +467,7 @@ export function SessionDrawer({
                 {group.sessions.map((session) => {
                   const active = session.id === selectedId;
                   const highlighted = session.id === highlightId;
-                  const editing = editingId === session.id && !session.feishuMain;
+                  const editing = editingId === session.id;
                   const running = runningIds.includes(session.id);
                   const pinned = Boolean(session.pinnedAt);
                   const archived = Boolean(session.archivedAt);
@@ -495,7 +497,7 @@ export function SessionDrawer({
                             <div className="flex h-6 min-w-0 items-center">
                               <SessionTitleInput
                                 initial={isPlaceholderTitle(session.title) ? "" : session.title}
-                                placeholder={label("untitled")}
+                                placeholder={session.feishuMain ? label("feishuMainTitle") : label("untitled")}
                                 onCancel={() => setEditingId(undefined)}
                                 onCommit={(title) => {
                                   onRename(session.id, title);
@@ -519,13 +521,21 @@ export function SessionDrawer({
                                 </span>
                                 <SessionMeta locale={locale} running={running} session={session} />
                               </button>
-                              {!session.feishuMain ? (
                               <div
                                 className={`h-6 shrink-0 items-center ${
                                   confirmDelete?.id === session.id ? "flex" : "hidden group-hover/session:flex"
                                 }`}
                               >
-                                {archived ? (
+                                {session.feishuMain ? (
+                                  <IconButton
+                                    side="top"
+                                    label={label("rename")}
+                                    onClick={() => setEditingId(session.id)}
+                                    className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] disabled:opacity-40"
+                                  >
+                                    <Pencil size={12} />
+                                  </IconButton>
+                                ) : archived ? (
                                   <IconButton
                                     side="top"
                                     label={label("restoreSession")}
@@ -554,27 +564,28 @@ export function SessionDrawer({
                                     </IconButton>
                                   </>
                                 )}
-                                <span data-delete-anchor={session.id}>
-                                  <IconButton
-                                    side="top"
-                                    label={label("deleteSession")}
-                                    aria-haspopup="dialog"
-                                    aria-expanded={confirmDelete?.id === session.id}
-                                    onClick={(event) => {
-                                      event.currentTarget.blur();
-                                      setConfirmDelete((current) =>
-                                        current?.id === session.id
-                                          ? undefined
-                                          : { id: session.id, title: displayTitle(session, locale) },
-                                      );
-                                    }}
-                                    className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--bad)] disabled:opacity-40"
-                                  >
-                                    <Trash2 size={12} />
-                                  </IconButton>
-                                </span>
+                                {session.feishuMain ? null : (
+                                  <span data-delete-anchor={session.id}>
+                                    <IconButton
+                                      side="top"
+                                      label={label("deleteSession")}
+                                      aria-haspopup="dialog"
+                                      aria-expanded={confirmDelete?.id === session.id}
+                                      onClick={(event) => {
+                                        event.currentTarget.blur();
+                                        setConfirmDelete((current) =>
+                                          current?.id === session.id
+                                            ? undefined
+                                            : { id: session.id, title: displayTitle(session, locale) },
+                                        );
+                                      }}
+                                      className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--bad)] disabled:opacity-40"
+                                    >
+                                      <Trash2 size={12} />
+                                    </IconButton>
+                                  </span>
+                                )}
                               </div>
-                              ) : null}
                             </div>
                           )}
                           {editing ? <SessionMeta locale={locale} running={running} session={session} /> : null}

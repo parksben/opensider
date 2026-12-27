@@ -56,6 +56,12 @@ type chatQueue struct {
 	items   []*chatTask
 }
 
+type activeChatTask struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	silent bool
+}
+
 type Daemon struct {
 	store  *Store
 	server *IPCServer
@@ -75,6 +81,10 @@ type Daemon struct {
 	queuesMu sync.Mutex
 	queues   map[string]*chatQueue
 
+	mainMu   sync.Mutex
+	activeMu sync.Mutex
+	active   map[string]*activeChatTask
+
 	pendingMu        sync.Mutex
 	pending          map[string]*pendingInteraction
 	pendingByMessage map[string]string
@@ -91,6 +101,7 @@ func NewDaemon() *Daemon {
 		cancel:           cancel,
 		ready:            map[string]bool{},
 		queues:           map[string]*chatQueue{},
+		active:           map[string]*activeChatTask{},
 		pending:          map[string]*pendingInteraction{},
 		pendingByMessage: map[string]string{},
 		startedAt:        time.Now(),
@@ -501,6 +512,30 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 			return IPCMessage{Error: err.Error()}
 		}
 		return IPCMessage{OK: true, Data: encodeData(map[string]any{"queued": true})}
+	case "feishu.mainCancel":
+		var payload struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = decodeData(req.Payload, &payload)
+		key := FeishuMainSessionID
+		if sessionID := strings.TrimSpace(payload.SessionID); sessionID != "" {
+			key = sessionID
+		}
+		active := d.cancelActiveTask(key, false)
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{"cancelled": active != nil})}
+	case "feishu.mainRewind":
+		var payload struct {
+			SessionID     string `json:"sessionId"`
+			FromMessageID string `json:"fromMessageId"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		result, err := d.rewindMainSession(payload.SessionID, payload.FromMessageID)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(result)}
 	case "feishu.mainConfig":
 		var payload struct {
 			ProviderID string `json:"providerId"`
@@ -553,6 +588,9 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 		state.MainProviderID = trimmedProvider
 		state.MainACPSessionID = ""
 		state.MainACPSessionProvider = ""
+		if events, err := ReadJournal(FeishuMainSessionID); err == nil && BuildJournalContext(events, "") != "" {
+			state.MainNeedsContext = true
+		}
 		if trimmedModel == "" {
 			state.MainModelID = ""
 		}
@@ -770,6 +808,14 @@ func (d *Daemon) queueFor(chatID string) *chatQueue {
 }
 
 func (d *Daemon) enqueueTask(task *chatTask) {
+	if task != nil && task.Kind == "main" {
+		d.mainMu.Lock()
+		defer d.mainMu.Unlock()
+	}
+	d.enqueueTaskLocked(task)
+}
+
+func (d *Daemon) enqueueTaskLocked(task *chatTask) {
 	q := d.queueFor(task.ChatID)
 	q.mu.Lock()
 	q.items = append(q.items, task)
@@ -781,6 +827,59 @@ func (d *Daemon) enqueueTask(task *chatTask) {
 	if start {
 		go d.drainQueue(task.ChatID, q)
 	}
+}
+
+func (d *Daemon) beginActiveTask(key string, parent context.Context) (context.Context, *activeChatTask) {
+	ctx, cancel := context.WithCancel(parent)
+	task := &activeChatTask{cancel: cancel, done: make(chan struct{})}
+	d.activeMu.Lock()
+	d.active[key] = task
+	d.activeMu.Unlock()
+	return ctx, task
+}
+
+func (d *Daemon) endActiveTask(key string, task *activeChatTask) {
+	if task == nil {
+		return
+	}
+	d.activeMu.Lock()
+	if d.active[key] == task {
+		delete(d.active, key)
+	}
+	d.activeMu.Unlock()
+	task.cancel()
+	close(task.done)
+}
+
+func (d *Daemon) cancelActiveTask(key string, silent bool) *activeChatTask {
+	d.activeMu.Lock()
+	task := d.active[key]
+	if task != nil && silent {
+		task.silent = true
+	}
+	d.activeMu.Unlock()
+	if task != nil {
+		task.cancel()
+	}
+	return task
+}
+
+func (d *Daemon) activeTaskSilent(task *activeChatTask) bool {
+	if task == nil {
+		return false
+	}
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	return task.silent
+}
+
+func (d *Daemon) dropQueuedTasks(key string) []*chatTask {
+	q := d.queueFor(key)
+	q.mu.Lock()
+	items := q.items
+	q.items = nil
+	q.mu.Unlock()
+	return items
 }
 
 func (d *Daemon) drainQueue(chatID string, q *chatQueue) {

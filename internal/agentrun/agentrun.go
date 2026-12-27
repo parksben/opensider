@@ -41,6 +41,17 @@ type tailRecorder struct {
 	mu        sync.Mutex
 	tail      strings.Builder
 	seenTools map[string]bool
+	active    bool
+}
+
+// start enables recording for the current prompt. Update replay from
+// session/load or session/new before this point must not leak into the reply.
+func (r *tailRecorder) start() {
+	r.mu.Lock()
+	r.tail.Reset()
+	r.seenTools = map[string]bool{}
+	r.active = true
+	r.mu.Unlock()
 }
 
 func (r *tailRecorder) appendText(text string) {
@@ -48,7 +59,9 @@ func (r *tailRecorder) appendText(text string) {
 		return
 	}
 	r.mu.Lock()
-	r.tail.WriteString(text)
+	if r.active {
+		r.tail.WriteString(text)
+	}
 	r.mu.Unlock()
 }
 
@@ -59,6 +72,9 @@ func (r *tailRecorder) noteTool(update map[string]any) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !r.active {
+		return
+	}
 	if toolID != "" && r.seenTools[toolID] {
 		return
 	}
@@ -322,6 +338,7 @@ func Run(parent context.Context, opts Options) Result {
 			log.Log("connector model not applied: " + err.Error())
 		}
 	}
+	recorder.start()
 	type promptResult struct {
 		stop string
 		err  error

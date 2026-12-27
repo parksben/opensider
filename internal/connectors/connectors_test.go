@@ -838,3 +838,22 @@ func TestFeishuLauncherURLIncludesAutoConfigScopes(t *testing.T) {
 		t.Fatalf("missing user document scopes in %v", manifest.Scopes.User)
 	}
 }
+
+func TestBuildReplyCardHasNoHeader(t *testing.T) {
+	card := BuildReplyCard("hello **world**")
+	if card["schema"] != "2.0" {
+		t.Fatalf("schema = %#v", card["schema"])
+	}
+	if _, hasHeader := card["header"]; hasHeader {
+		t.Fatalf("reply card must not include header: %#v", card)
+	}
+	body, _ := card["body"].(map[string]any)
+	elements, _ := body["elements"].([]any)
+	if len(elements) != 1 {
+		t.Fatalf("unexpected body elements: %#v", body)
+	}
+	block, _ := elements[0].(map[string]any)
+	if block["tag"] != "markdown" || block["content"] != "hello **world**" {
+		t.Fatalf("unexpected markdown block: %#v", block)
+	}
+}

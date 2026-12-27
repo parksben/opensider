@@ -549,6 +549,17 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		data, err := h.connectorDaemonCall("feishu.mainPrompt", payload, 10*time.Second)
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
+	case "feishu.mainRewind":
+		data, err := h.connectorDaemonCall("feishu.mainRewind", payload, 45*time.Second)
+		if err == nil {
+			h.sendConnectorsState()
+		}
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
+	case "feishu.mainCancel":
+		data, err := h.connectorDaemonCall("feishu.mainCancel", payload, 10*time.Second)
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
 	default:
 		h.sendConnectorResult(requestID, command, nil, fmt.Errorf("unknown connector command %q", command))
 		return nil

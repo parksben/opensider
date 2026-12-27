@@ -287,3 +287,154 @@ func TestResolveAgentForChatSkipsDisabledAgents(t *testing.T) {
 		t.Fatalf("explicit enabled provider/model should be honored, got agent=%#v model=%q", agent, model)
 	}
 }
+
+func TestRewindJournalFromMessage(t *testing.T) {
+	setupTestHome(t)
+	for _, event := range []JournalEvent{
+		{Type: "message", ID: "welcome-main", Role: "assistant", Text: "welcome"},
+		{Type: "message", ID: "u1", Role: "user", Text: "hello"},
+		{Type: "message", ID: "a1", Role: "assistant", Text: "hi"},
+		{Type: "message", ID: "u2", Role: "user", Text: "second"},
+		{Type: "message", ID: "a2", Role: "assistant", Text: "second reply"},
+	} {
+		if err := AppendJournal(FeishuMainSessionID, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept, err := RewindJournal(FeishuMainSessionID, "u2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 3 || kept[0].ID != "welcome-main" || kept[2].ID != "a1" {
+		t.Fatalf("unexpected kept events: %#v", kept)
+	}
+	events, err := ReadJournal(FeishuMainSessionID)
+	if err != nil || len(events) != 3 {
+		t.Fatalf("unexpected journal after rewind: %#v err=%v", events, err)
+	}
+	contextText := BuildJournalContext(events, "")
+	if !strings.Contains(contextText, "User: hello") || !strings.Contains(contextText, "Assistant: hi") {
+		t.Fatalf("missing retained context: %q", contextText)
+	}
+	if strings.Contains(contextText, "second") || strings.Contains(contextText, "welcome") {
+		t.Fatalf("removed messages leaked into context: %q", contextText)
+	}
+	if _, err := RewindJournal(FeishuMainSessionID, "missing"); err == nil {
+		t.Fatal("expected rewind for a missing message to fail")
+	}
+}
+
+func TestRewindMainSessionResetsACPState(t *testing.T) {
+	setupTestHome(t)
+	if err := SaveFeishuState(&FeishuState{
+		MainProviderID:         "opencode",
+		MainACPSessionID:       "acp-1",
+		MainACPSessionProvider: "opencode",
+		Bindings:               map[string]*FeishuBinding{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []JournalEvent{
+		{Type: "message", ID: "u1", Role: "user", Text: "hello"},
+		{Type: "message", ID: "a1", Role: "assistant", Text: "world"},
+		{Type: "message", ID: "u2", Role: "user", Text: "second"},
+	} {
+		if err := AppendJournal(FeishuMainSessionID, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := NewDaemon()
+	payload, err := d.rewindMainSession(FeishuMainSessionID, "u2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload["fromMessageId"] != "u2" || payload["mainNeedsContext"] != true {
+		t.Fatalf("unexpected rewind payload: %#v", payload)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.MainACPSessionID != "" || state.MainACPSessionProvider != "" || !state.MainNeedsContext {
+		t.Fatalf("ACP state was not reset for context rebuild: %#v", state)
+	}
+	events, err := ReadJournal(FeishuMainSessionID)
+	if err != nil || len(events) != 2 || events[1].ID != "a1" {
+		t.Fatalf("unexpected journal after main rewind: %#v err=%v", events, err)
+	}
+	if contextText := BuildJournalContext(events, "u2"); !strings.Contains(contextText, "hello") {
+		t.Fatalf("expected retained history in context: %q", contextText)
+	}
+}
+
+func TestCreateGroupReusesExistingBinding(t *testing.T) {
+	setupTestHome(t)
+	logPath, _ := installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{OwnerOpenID: "ou_owner", OwnerName: "Owner", Bindings: map[string]*FeishuBinding{}}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	first, err := d.createGroup(context.Background(), "session-reuse", "Original Name", "/tmp", "opencode", "auto", "", "", "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := d.createGroup(context.Background(), "session-reuse", "Renamed Session", "/tmp", "opencode", "auto", "", "", "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first["chatId"] != second["chatId"] || second["name"] != "Original Name" {
+		t.Fatalf("existing group should be reused: first=%#v second=%#v", first, second)
+	}
+	rawLog, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(rawLog), "+chat-create") != 1 {
+		t.Fatalf("expected exactly one group creation, log:\n%s", rawLog)
+	}
+}
+
+func TestRewindMainSessionCancelsActiveTaskSilently(t *testing.T) {
+	setupTestHome(t)
+	for _, event := range []JournalEvent{
+		{Type: "message", ID: "u1", Role: "user", Text: "hello"},
+		{Type: "message", ID: "u2", Role: "user", Text: "second"},
+	} {
+		if err := AppendJournal(FeishuMainSessionID, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := NewDaemon()
+	ctx, active := d.beginActiveTask(FeishuMainSessionID, d.ctx)
+	go func() {
+		<-ctx.Done()
+		d.endActiveTask(FeishuMainSessionID, active)
+	}()
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.rewindMainSession(FeishuMainSessionID, "u2")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("rewind did not cancel and wait for the active task")
+	}
+	if ctx.Err() == nil {
+		t.Fatal("active task context was not cancelled")
+	}
+	if !d.activeTaskSilent(active) {
+		t.Fatal("rewind should mark the cancelled task silent")
+	}
+}

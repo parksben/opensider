@@ -2,10 +2,12 @@ package connectors
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,6 +47,7 @@ type FeishuState struct {
 	MainModelID            string                    `json:"mainModelId,omitempty"`
 	MainACPSessionID       string                    `json:"mainAcpSessionId,omitempty"`
 	MainACPSessionProvider string                    `json:"mainAcpSessionProvider,omitempty"`
+	MainNeedsContext       bool                      `json:"mainNeedsContext,omitempty"`
 	MainCwd                string                    `json:"mainCwd,omitempty"`
 	Bindings               map[string]*FeishuBinding `json:"bindings"`
 }
@@ -222,6 +225,145 @@ func ClearJournal(sessionID string) error {
 		return nil
 	}
 	return err
+}
+
+// RewindJournal removes fromMessageID and every journal event after it, keeping
+// earlier events intact. It returns the events that remain.
+func RewindJournal(sessionID, fromMessageID string) ([]JournalEvent, error) {
+	if strings.TrimSpace(fromMessageID) == "" {
+		return nil, errors.New("message id is required")
+	}
+	journalMu.Lock()
+	defer journalMu.Unlock()
+	path := journalPath(sessionID)
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("message not found in journal")
+		}
+		return nil, err
+	}
+	var kept []JournalEvent
+	found := false
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 8<<20)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var event JournalEvent
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			continue
+		}
+		if event.Type == "message" && event.ID == fromMessageID {
+			found = true
+			break
+		}
+		kept = append(kept, event)
+	}
+	scanErr := scanner.Err()
+	_ = file.Close()
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	if !found {
+		return nil, errors.New("message not found in journal")
+	}
+	var buf bytes.Buffer
+	for _, event := range kept {
+		raw, err := json.Marshal(event)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(raw)
+		buf.WriteByte('\n')
+	}
+	if err := os.MkdirAll(paths.ConnectorJournalDir(), 0o700); err != nil {
+		return nil, err
+	}
+	if err := writeAtomic(path, buf.Bytes(), 0o600); err != nil {
+		return nil, err
+	}
+	return kept, nil
+}
+
+const (
+	journalContextMaxChars     = 20000
+	journalContextMessageChars = 4000
+)
+
+// BuildJournalContext renders retained journal messages into a compact
+// User/Assistant transcript for a fresh ACP session after a checkpoint rewind.
+func BuildJournalContext(events []JournalEvent, excludeMessageID string) string {
+	exclude := map[string]bool{}
+	if trimmed := strings.TrimSpace(excludeMessageID); trimmed != "" {
+		exclude[trimmed] = true
+		exclude[trimmed+"-assistant"] = true
+	}
+	blocks := make([]string, 0, len(events))
+	for _, event := range events {
+		if event.Type != "message" {
+			continue
+		}
+		if event.Role != "user" && event.Role != "assistant" {
+			continue
+		}
+		if strings.HasPrefix(event.ID, "welcome-") || exclude[event.ID] {
+			continue
+		}
+		text := strings.TrimSpace(event.Text)
+		if len(event.Attachments) > 0 {
+			lines := make([]string, 0, len(event.Attachments))
+			for _, item := range event.Attachments {
+				lines = append(lines, fmt.Sprintf("%s (%s)", item.Name, item.Path))
+			}
+			if text != "" {
+				text += "\n"
+			}
+			text += "[Attachments]\n- " + strings.Join(lines, "\n- ")
+		}
+		if text == "" {
+			continue
+		}
+		label := "User"
+		if event.Role == "assistant" {
+			label = "Assistant"
+		}
+		blocks = append(blocks, label+": "+truncateRunes(text, journalContextMessageChars))
+	}
+	if len(blocks) == 0 {
+		return ""
+	}
+	kept := make([]string, 0, len(blocks))
+	used := 0
+	for index := len(blocks) - 1; index >= 0; index-- {
+		block := blocks[index]
+		extra := 0
+		if len(kept) > 0 {
+			extra = 2
+		}
+		if len(kept) > 0 && used+extra+len(block) > journalContextMaxChars {
+			break
+		}
+		kept = append(kept, block)
+		used += extra + len(block)
+	}
+	for left, right := 0, len(kept)-1; left < right; left, right = left+1, right-1 {
+		kept[left], kept[right] = kept[right], kept[left]
+	}
+	return strings.Join(kept, "\n\n")
+}
+
+func truncateRunes(text string, limit int) string {
+	if limit <= 0 {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit]) + "…"
 }
 
 func newJournalID() string {

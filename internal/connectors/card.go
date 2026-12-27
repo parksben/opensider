@@ -78,6 +78,10 @@ func BuildMarkdownCard(title, markdown string) map[string]any {
 	return cardWith(title, "blue", elements)
 }
 
+func BuildReplyCard(markdown string) map[string]any {
+	return cardWith("", "blue", []any{markdownBlock(markdown)})
+}
+
 func BuildResolvedCard(title, summary string) map[string]any {
 	return cardWith(title, "grey", []any{markdownBlock(summary)})
 }

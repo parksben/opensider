@@ -877,7 +877,6 @@ func (d *Daemon) enqueueMainPrompt(text, messageID, providerID, modelID, cwd str
 		Source:    "plugin",
 		CreatedAt: time.Now().Format(time.RFC3339),
 	}
-	d.appendJournalMessage(FeishuMainSessionID, message)
 	task := &chatTask{
 		Kind:             "main",
 		ChatID:           FeishuMainSessionID,
@@ -894,8 +893,54 @@ func (d *Daemon) enqueueMainPrompt(text, messageID, providerID, modelID, cwd str
 		Cwd:              cwd,
 		Allowed:          allowed,
 	}
-	d.enqueueTask(task)
+	d.mainMu.Lock()
+	defer d.mainMu.Unlock()
+	d.appendJournalMessage(FeishuMainSessionID, message)
+	d.enqueueTaskLocked(task)
 	return nil
+}
+
+func (d *Daemon) rewindMainSession(sessionID, fromMessageID string) (map[string]any, error) {
+	if trimmed := strings.TrimSpace(sessionID); trimmed != "" && trimmed != FeishuMainSessionID {
+		return nil, errors.New("only the Feishu main session supports rewind")
+	}
+	from := strings.TrimSpace(fromMessageID)
+	if from == "" {
+		return nil, errors.New("fromMessageId is required")
+	}
+	d.mainMu.Lock()
+	defer d.mainMu.Unlock()
+	for _, queued := range d.dropQueuedTasks(FeishuMainSessionID) {
+		d.removeTaskReaction("", queued)
+	}
+	if active := d.cancelActiveTask(FeishuMainSessionID, true); active != nil {
+		select {
+		case <-active.done:
+		case <-time.After(15 * time.Second):
+			return nil, errors.New("timed out waiting for the running turn to stop")
+		}
+	}
+	kept, err := RewindJournal(FeishuMainSessionID, from)
+	if err != nil {
+		return nil, err
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		return nil, err
+	}
+	state.MainACPSessionID = ""
+	state.MainACPSessionProvider = ""
+	state.MainNeedsContext = BuildJournalContext(kept, "") != ""
+	if err := SaveFeishuState(state); err != nil {
+		return nil, err
+	}
+	payload := map[string]any{
+		"sessionId":        FeishuMainSessionID,
+		"fromMessageId":    from,
+		"mainNeedsContext": state.MainNeedsContext,
+	}
+	d.broadcastEvent("feishu.mainRewound", payload)
+	return payload, nil
 }
 
 func (d *Daemon) resolveAgentForChat(providerID, modelID string) (*detect.ResolvedAgent, string, string) {
@@ -935,6 +980,8 @@ func (d *Daemon) processTask(task *chatTask) {
 	if task == nil {
 		return
 	}
+	taskCtx, active := d.beginActiveTask(task.ChatID, d.ctx)
+	defer d.endActiveTask(task.ChatID, active)
 	_, profile, err := d.feishuConnector()
 	if err != nil {
 		d.removeTaskReaction("", task)
@@ -967,6 +1014,10 @@ func (d *Daemon) processTask(task *chatTask) {
 		task.Cwd = firstNonEmpty(task.Cwd, state.MainCwd)
 	}
 
+	sessionID := task.SessionID
+	d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": true})
+	defer d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": false})
+
 	// Download attachments and append the user message to the journal.
 	attachments := d.downloadAttachments(profile, task)
 	task.Attachments = attachments
@@ -996,6 +1047,9 @@ func (d *Daemon) processTask(task *chatTask) {
 	if strings.TrimSpace(task.ReactionID) != "" {
 		defer d.removeTaskReaction(profile, task)
 	}
+	if taskCtx.Err() != nil {
+		return
+	}
 
 	agent, modelID, driverName := d.resolveAgentForChat(task.ProviderID, task.ModelID)
 	if agent == nil {
@@ -1007,14 +1061,15 @@ func (d *Daemon) processTask(task *chatTask) {
 	if strings.EqualFold(modelName, "auto") {
 		modelName = ""
 	}
-	preamble := PromptPreamble(paths.RuntimeBinaryPath(), driverName, modelName)
-	prompt := preamble + "\n\n" + strings.TrimSpace(task.PromptText)
+	userPrompt := strings.TrimSpace(task.PromptText)
 	if len(attachments) > 0 {
-		prompt += "\n\n[Attachments]\n"
+		userPrompt += "\n\n[Attachments]\n"
 		for _, item := range attachments {
-			prompt += fmt.Sprintf("- %s (%s)\n", item.Path, item.Name)
+			userPrompt += fmt.Sprintf("- %s (%s)\n", item.Path, item.Name)
 		}
 	}
+	preamble := PromptPreamble(paths.RuntimeBinaryPath(), driverName, modelName)
+	prompt := preamble + "\n\n" + userPrompt
 	cwd := strings.TrimSpace(task.Cwd)
 	if cwd == "" {
 		cwd = paths.WorkspaceDir()
@@ -1036,10 +1091,20 @@ func (d *Daemon) processTask(task *chatTask) {
 			acpSessionID = state.MainACPSessionID
 		}
 	}
-	sessionID := task.SessionID
-	d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": true})
+	injectedMainContext := false
+	if task.Kind == "main" && acpSessionID == "" && state != nil && state.MainNeedsContext {
+		injectedMainContext = true
+		if events, readErr := ReadJournal(FeishuMainSessionID); readErr == nil {
+			if contextText := BuildJournalContext(events, task.MessageID); contextText != "" {
+				prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + userPrompt
+			}
+		}
+	}
+	if taskCtx.Err() != nil {
+		return
+	}
 	interactive := d.makeInteractionHook(profile, task.ReplyChatID, task.UserID, task.Kind, task.Allowed)
-	result := agentrun.Run(d.ctx, agentrun.Options{
+	result := agentrun.Run(taskCtx, agentrun.Options{
 		ProviderID:  agent.Profile.ID,
 		Agent:       agent,
 		Cwd:         cwd,
@@ -1048,10 +1113,18 @@ func (d *Daemon) processTask(task *chatTask) {
 		Prompt:      prompt,
 		Interactive: interactive,
 	})
-	d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": false})
+	if d.activeTaskSilent(active) {
+		return
+	}
 	d.finishTask(task, profile, "", result)
 	if result.SessionID != "" && result.SessionID != acpSessionID {
 		d.updateChatSessionID(task, agent.Profile.ID, modelID, cwd, result.SessionID)
+	}
+	if injectedMainContext && result.SessionID != "" {
+		if latest, loadErr := LoadFeishuState(); loadErr == nil && latest.MainNeedsContext {
+			latest.MainNeedsContext = false
+			_ = SaveFeishuState(latest)
+		}
 	}
 }
 
@@ -1097,7 +1170,11 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 	}
 	if finalText == "" {
 		if result.Err != nil {
-			finalText = "执行失败：" + result.Err.Error()
+			if errors.Is(result.Err, context.Canceled) {
+				finalText = "已停止本轮执行"
+			} else {
+				finalText = "执行失败：" + result.Err.Error()
+			}
 		} else {
 			finalText = "（没有返回内容）"
 		}
@@ -1114,7 +1191,7 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 		CreatedAt: time.Now().Format(time.RFC3339),
 	}
 	d.appendJournalMessage(task.SessionID, assistant)
-	card := BuildMarkdownCard("OpenSider", display)
+	card := BuildReplyCard(display)
 	var sendErr error
 	if task.Kind == "main" {
 		_, sendErr = SendCard(profile, task.ReplyChatID, task.UserID, card, "result-"+task.MessageID)

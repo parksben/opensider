@@ -508,6 +508,7 @@ export type FeishuState = {
   mainModelId?: string;
   mainAcpSessionId?: string;
   mainAcpSessionProvider?: string;
+  mainNeedsContext?: boolean;
   bindings?: Record<string, FeishuBinding>;
 };
 
