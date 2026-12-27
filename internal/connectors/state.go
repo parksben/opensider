@@ -32,8 +32,9 @@ type FeishuBinding struct {
 	RespondToAll       bool     `json:"respondToAll"`
 	RespondToOthers    bool     `json:"respondToOthers"`
 	MemberCount        int      `json:"memberCount"`
-	Humans             []string `json:"humans,omitempty"`
-	Bots               []string `json:"bots,omitempty"`
+	Humans             []string          `json:"humans,omitempty"`
+	HumanNames         map[string]string `json:"humanNames,omitempty"`
+	Bots               []string          `json:"bots,omitempty"`
 	MultiUserNotified  bool     `json:"multiUserNotified"`
 	MembersCheckedAt   int64    `json:"membersCheckedAt"`
 	CreatedAt          int64    `json:"createdAt"`

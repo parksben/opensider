@@ -21,6 +21,7 @@ export type StoredMessage = {
   content: ChatPart[];
   createdAt: string;
   attachments?: ChatMessage["attachments"];
+  sender?: string;
   modelId?: string;
   modelName?: string;
   durationMs?: number;

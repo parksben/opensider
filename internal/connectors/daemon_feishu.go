@@ -467,7 +467,10 @@ func (d *Daemon) handleGroupMessage(profile string, event map[string]any, messag
 	}
 	binding := BindingByChat(state, chatID)
 	if binding == nil {
-		return
+		binding, err = d.ensureExternalBinding(profile, state, chatID, bot)
+		if err != nil || binding == nil {
+			return
+		}
 	}
 	mentionsBot, atAll := mentionsBotAndAll(event, bot.Name, bot.OpenID)
 	ownerID, ownerName := d.feishuOwner(state)
@@ -511,6 +514,10 @@ func (d *Daemon) handleGroupMessage(profile string, event map[string]any, messag
 	if senderID != "" {
 		allowed[senderID] = true
 	}
+	senderName := ""
+	if binding.Origin == "external" && senderID != "" {
+		senderName = d.externalGroupSenderName(state, binding, profile, senderID, ownerID, ownerName)
+	}
 	task := &chatTask{
 		Kind:           "group",
 		ChatID:         chatID,
@@ -523,6 +530,7 @@ func (d *Daemon) handleGroupMessage(profile string, event map[string]any, messag
 		PromptText:     parsed.Text,
 		Media:          parsed.Media,
 		SenderID:       senderID,
+		SenderName:     senderName,
 		Profile:        profile,
 		ProviderID:     binding.ProviderID,
 		ModelID:        binding.ModelID,
@@ -533,6 +541,23 @@ func (d *Daemon) handleGroupMessage(profile string, event map[string]any, messag
 	}
 	d.startTaskReaction(profile, task)
 	d.enqueueTask(task)
+}
+
+func (d *Daemon) externalGroupSenderName(state *FeishuState, binding *FeishuBinding, profile, senderID, ownerID, ownerName string) string {
+	name := strings.TrimSpace(binding.HumanNames[senderID])
+	if name == "" {
+		if err := d.refreshBindingMembersLocked(state, binding, profile, false); err == nil {
+			_ = SaveFeishuState(state)
+			name = strings.TrimSpace(binding.HumanNames[senderID])
+		}
+	}
+	if name == "" && senderID == ownerID {
+		name = ownerName
+	}
+	if name == "" {
+		name = senderID
+	}
+	return name
 }
 
 func shouldRespondGroup(binding *FeishuBinding, mentionsBot, atAll bool) bool {
@@ -595,8 +620,12 @@ func (d *Daemon) refreshBindingMembersLocked(state *FeishuState, binding *Feishu
 	}
 	wasMulti := binding.MemberCount > 1
 	binding.Humans = make([]string, 0, len(members.Users))
+	binding.HumanNames = make(map[string]string, len(members.Users))
 	for _, member := range members.Users {
 		binding.Humans = append(binding.Humans, member.ID)
+		if name := strings.TrimSpace(member.Name); name != "" {
+			binding.HumanNames[member.ID] = name
+		}
 	}
 	binding.Bots = make([]string, 0, len(members.Bots))
 	for _, member := range members.Bots {
@@ -678,6 +707,48 @@ func (d *Daemon) groupPollLoop(ctx context.Context, profile string) {
 	}
 }
 
+func newExternalFeishuBinding(chatID string, chat ChatInfo, bot BotIdentity) *FeishuBinding {
+	now := time.Now().UnixMilli()
+	return &FeishuBinding{
+		ChatID:            chatID,
+		Name:              chat.Name,
+		SessionID:         feishuGroupSessionID(chatID),
+		Origin:            "external",
+		CanDissolve:       bot.OpenID != "" && strings.TrimSpace(chat.OwnerID) == bot.OpenID,
+		MultiUserNotified: true,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+	}
+}
+
+func (d *Daemon) ensureExternalBinding(profile string, state *FeishuState, chatID string, bot BotIdentity) (*FeishuBinding, error) {
+	if binding := BindingByChat(state, chatID); binding != nil {
+		return binding, nil
+	}
+	chat := ChatInfo{ID: chatID}
+	if info, err := GetChatInfo(profile, chatID); err == nil {
+		chat = info
+	}
+	if strings.EqualFold(strings.TrimSpace(chat.Mode), "p2p") {
+		return nil, errors.New("p2p chat is not a group")
+	}
+	binding := newExternalFeishuBinding(chatID, chat, bot)
+	state.Bindings[chatID] = binding
+	if err := d.refreshBindingMembersLocked(state, binding, profile, false); err != nil {
+		log.Log("connectors: refresh members failed: " + err.Error())
+	}
+	if err := SaveFeishuState(state); err != nil {
+		delete(state.Bindings, chatID)
+		return nil, err
+	}
+	d.broadcastEvent("feishu.binding", map[string]any{
+		"chatId":    binding.ChatID,
+		"sessionId": binding.SessionID,
+		"binding":   binding,
+	})
+	return binding, nil
+}
+
 func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bool) ([]map[string]any, error) {
 	d.groupMu.Lock()
 	defer d.groupMu.Unlock()
@@ -726,15 +797,7 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 			if strings.EqualFold(strings.TrimSpace(chat.Mode), "p2p") {
 				continue
 			}
-			binding = &FeishuBinding{
-				ChatID:            chatID,
-				Name:              chat.Name,
-				SessionID:         feishuGroupSessionID(chatID),
-				Origin:            "external",
-				MultiUserNotified: true,
-				CreatedAt:         now,
-				UpdatedAt:         now,
-			}
+			binding = newExternalFeishuBinding(chatID, chat, bot)
 			state.Bindings[chatID] = binding
 			changed = true
 		}
@@ -886,8 +949,12 @@ func (d *Daemon) createGroup(ctx context.Context, sessionID, title, cwd, provide
 	}
 	if members, err := ChatMembersList(profile, chat.ID); err == nil {
 		binding.Humans = nil
+		binding.HumanNames = make(map[string]string, len(members.Users))
 		for _, u := range members.Users {
 			binding.Humans = append(binding.Humans, u.ID)
+			if name := strings.TrimSpace(u.Name); name != "" {
+				binding.HumanNames[u.ID] = name
+			}
 		}
 		binding.MemberCount = len(binding.Humans)
 		for _, b := range members.Bots {

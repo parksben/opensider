@@ -1405,19 +1405,24 @@ export function App() {
       sendRef.current({ type: "connectors.command", requestId, command, payload });
     });
 
-  const journalMessageToChat = (event: ConnectorJournalEvent): ChatMessage | undefined => {
+  const journalMessageToChat = (
+    event: ConnectorJournalEvent,
+    includeSender = false,
+  ): ChatMessage | undefined => {
     if (event.type !== "message" || !event.id || !event.role || isFeishuGroupWelcomeMessage(event.id)) return undefined;
     const attachments: AttachmentItem[] = (event.attachments ?? []).map((item) => ({
       path: item.path,
       name: item.name,
       kind: /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(item.path) ? "image" : "file",
     }));
+    const sender = event.sender?.trim();
     return {
       id: event.id,
       role: event.role,
       content: [{ type: "text", text: event.text ?? "" }],
       createdAt: new Date(event.createdAt ?? Date.now()),
       attachments: attachments.length ? attachments : undefined,
+      sender: includeSender && sender ? sender : undefined,
     };
   };
 
@@ -1439,7 +1444,7 @@ export function App() {
   const buildFeishuMainSession = (events: ConnectorJournalEvent[], previous?: Session): Session => {
     const removed = feishuMainRemovedIdsRef.current;
     const incoming = events
-      .map(journalMessageToChat)
+      .map((event) => journalMessageToChat(event))
       .filter((item): item is ChatMessage => item !== undefined)
       .filter((item) => !removed.has(item.id));
     const incomingIds = new Set(incoming.map((item) => item.id));
@@ -1540,26 +1545,41 @@ export function App() {
     connectorsDataRef.current = next;
     setConnectorsData(next);
     for (const binding of next.feishu.bindings ?? []) adoptBinding(binding);
+    const externalBindings = new Map(
+      (next.feishu.bindings ?? [])
+        .filter((binding) => binding.origin === "external")
+        .map((binding) => [binding.sessionId, binding]),
+    );
     setSessions((current) => {
       let list = [...current];
       for (const [sessionId, events] of Object.entries(next.journals ?? {})) {
         if (sessionId === "feishu-main") continue;
-        const index = list.findIndex((item) => item.id === sessionId);
-        if (index < 0) continue;
-        const session = list[index];
+        const externalBinding = externalBindings.get(sessionId);
+        const includeSender = Boolean(externalBinding) || sessionId.startsWith("feishu-group-");
         const incoming = events
-          .map(journalMessageToChat)
+          .map((event) => journalMessageToChat(event, includeSender))
           .filter((item): item is ChatMessage => Boolean(item));
+        let index = list.findIndex((item) => item.id === sessionId);
+        if (index < 0) {
+          if (!includeSender || incoming.length === 0) continue;
+          const title = externalBinding?.name?.trim() || sessionId.replace(/^feishu-group-/, "");
+          const first = incoming[0].createdAt.toISOString();
+          const last = incoming[incoming.length - 1].createdAt.toISOString();
+          list.push(emptySession({ id: sessionId, title, createdAt: first, updatedAt: last }));
+          index = list.length - 1;
+        }
+        const session = list[index];
         const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
         let updated: Session = {
           ...session,
           messages: mergeJournalMessages(session.messages, incoming),
         };
-        if (bindingEvent?.acpSessionId && !runningIdsRef.current.has(sessionId)) {
+        const acpSessionId = bindingEvent?.acpSessionId || externalBinding?.acpSessionId;
+        if (acpSessionId && !runningIdsRef.current.has(sessionId)) {
           updated = bindAcpSession(
             updated,
-            bindingEvent.providerId || selectedProviderRef.current,
-            bindingEvent.acpSessionId,
+            bindingEvent?.providerId || externalBinding?.providerId || selectedProviderRef.current,
+            acpSessionId,
           );
         }
         list[index] = updated;
@@ -1581,7 +1601,14 @@ export function App() {
   };
 
   const appendFeishuJournalMessage = (sessionId: string, event: ConnectorJournalEvent) => {
-    const message = journalMessageToChat(event);
+    const externalSession =
+      sessionId.startsWith("feishu-group-") ||
+      Boolean(
+        connectorsDataRef.current?.feishu.bindings.some(
+          (binding) => binding.sessionId === sessionId && binding.origin === "external",
+        ),
+      );
+    const message = journalMessageToChat(event, externalSession);
     if (!message) return;
     if (sessionId === "feishu-main") {
       if (feishuMainRemovedIdsRef.current.has(message.id)) return;
@@ -1599,15 +1626,29 @@ export function App() {
         };
         return [updated, ...current.filter((item) => item.id !== "feishu-main")];
       }
-      return current.map((session) =>
-        session.id === sessionId
-          ? {
-              ...session,
-              messages: mergeJournalMessages(session.messages, [message]),
-              updatedAt: message.createdAt.toISOString(),
-            }
-          : session,
-      );
+      const existing = current.find((session) => session.id === sessionId);
+      if (existing) {
+        return current.map((session) =>
+          session.id === sessionId
+            ? {
+                ...session,
+                messages: mergeJournalMessages(session.messages, [message]),
+                updatedAt: message.createdAt.toISOString(),
+              }
+            : session,
+        );
+      }
+      if (!externalSession) return current;
+      const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === sessionId);
+      const title = binding?.name?.trim() || sessionId.replace(/^feishu-group-/, "");
+      const created = emptySession({
+        id: sessionId,
+        title,
+        createdAt: message.createdAt.toISOString(),
+        updatedAt: message.createdAt.toISOString(),
+        messages: [message],
+      });
+      return [...current, created];
     });
   };
 
@@ -1662,6 +1703,19 @@ export function App() {
         return { ...current, feishu: { ...current.feishu, bindings } };
       });
       adoptBinding(binding);
+      if (binding.origin === "external" && binding.sessionId) {
+        const title = binding.name?.trim();
+        const fallback = binding.sessionId.replace(/^feishu-group-/, "");
+        if (title) {
+          setSessions((current) =>
+            current.map((session) =>
+              session.id === binding.sessionId && (!session.title.trim() || session.title === fallback)
+                ? { ...session, title }
+                : session,
+            ),
+          );
+        }
+      }
       return;
     }
     if (event === "feishu.bindings") {
@@ -1670,6 +1724,20 @@ export function App() {
         current ? { ...current, feishu: { ...current.feishu, bindings } } : current,
       );
       bindings.forEach(adoptBinding);
+      setSessions((current) => {
+        let changed = false;
+        const next = current.map((session) => {
+          const binding = bindings.find(
+            (item) => item.origin === "external" && item.sessionId === session.id,
+          );
+          const title = binding?.name?.trim();
+          const fallback = binding?.sessionId.replace(/^feishu-group-/, "");
+          if (!title || (session.title.trim() && session.title !== fallback)) return session;
+          changed = true;
+          return { ...session, title };
+        });
+        return changed ? next : current;
+      });
       return;
     }
     if (event === "feishu.binding.removed") {

@@ -1357,6 +1357,7 @@ const MessageThread = memo(function MessageThread({
     <>
       {messages.map((message, index) => {
         const gap = index === 0 || message.role === "user" ? "" : "mt-3";
+        const userText = message.role === "user" ? stripEnvPrompt(textOf(message.content)) : "";
         return message.role === "user" ? (
           <div
             key={message.id}
@@ -1412,15 +1413,13 @@ const MessageThread = memo(function MessageThread({
                     : "cursor-pointer hover:bg-[var(--user-hover)]"
               }`}
             >
-              {stripEnvPrompt(textOf(message.content)) ? (
-                <UserRichText text={stripEnvPrompt(textOf(message.content))} />
-              ) : null}
+              {userText || message.sender ? <UserRichText text={userText} prefix={message.sender} /> : null}
               {message.attachments?.length ? (
                 <AttachmentChips
                   items={message.attachments}
                   previewLabel={t(locale, "previewImage")}
                   onPreview={onPreview}
-                  className={stripEnvPrompt(textOf(message.content)) ? "mt-2" : ""}
+                  className={userText ? "mt-2" : ""}
                 />
               ) : null}
             </div>

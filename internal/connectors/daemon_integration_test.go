@@ -31,7 +31,18 @@ case "$*" in
     fi
     ;;
   *"+chat-members-list"*)
-    printf '%s\n' '{"code":0,"users":[{"member_id":"ou_owner","name":"Owner"}],"bots":[{"member_id":"bot_1","name":"OpenSider"}]}'
+    if [ -n "$STUB_LARK_MEMBERS" ]; then
+      printf '%s\n' "$STUB_LARK_MEMBERS"
+    else
+      printf '%s\n' '{"code":0,"users":[{"member_id":"ou_owner","name":"Owner"}],"bots":[{"member_id":"bot_1","name":"OpenSider"}]}'
+    fi
+    ;;
+  *"api GET /open-apis/im/v1/chats/"*)
+    if [ -n "$STUB_LARK_CHAT_INFO" ]; then
+      printf '%s\n' "$STUB_LARK_CHAT_INFO"
+    else
+      printf '%s\n' '{"code":0,"data":{"chat_mode":"group"}}'
+    fi
     ;;
   *"/open-apis/bot/v3/info"*)
     printf '%s\n' '{"code":0,"bot":{"open_id":"ou_bot","app_name":"OpenSider"}}'
@@ -284,6 +295,57 @@ func TestDaemonSyncGroupsDiscoversAllBotChats(t *testing.T) {
 	}
 	if binding := BindingByChat(state, "oc_external"); binding == nil || !binding.RespondToAll || binding.CanDissolve {
 		t.Fatalf("external binding config update failed: %#v", binding)
+	}
+}
+
+func TestDaemonEnsureExternalBindingAndSenderName(t *testing.T) {
+	setupTestHome(t)
+	installStubLarkCLI(t)
+	t.Setenv("STUB_LARK_CHAT_INFO", `{"code":0,"data":{"chat_id":"oc_ext","name":"External Group","chat_mode":"group","owner_id":"ou_owner"}}`)
+	t.Setenv("STUB_LARK_MEMBERS", `{"code":0,"users":[{"member_id":"ou_owner","name":"Owner"},{"member_id":"ou_other","name":"Other User"}],"bots":[{"member_id":"bot_1","name":"OpenSider"}]}`)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		OwnerName:   "Owner",
+		Bindings:    map[string]*FeishuBinding{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := d.ensureExternalBinding("opensider-test", state, "oc_ext", BotIdentity{OpenID: "ou_bot", Name: "OpenSider"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.Origin != "external" || binding.SessionID != "feishu-group-oc_ext" || binding.Name != "External Group" || binding.CanDissolve {
+		t.Fatalf("unexpected external binding: %#v", binding)
+	}
+	if binding.HumanNames["ou_other"] != "Other User" {
+		t.Fatalf("expected human names to be populated: %#v", binding.HumanNames)
+	}
+	persisted, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved := BindingByChat(persisted, "oc_ext"); saved == nil || saved.Name != "External Group" {
+		t.Fatalf("external binding was not persisted: %#v", saved)
+	}
+	binding.HumanNames = nil
+	if got := d.externalGroupSenderName(state, binding, "opensider-test", "ou_other", "ou_owner", "Owner"); got != "Other User" {
+		t.Fatalf("expected sender name from refreshed members, got %q", got)
+	}
+	if got := d.externalGroupSenderName(state, binding, "opensider-test", "ou_stranger", "ou_owner", "Owner"); got != "ou_stranger" {
+		t.Fatalf("expected sender id fallback, got %q", got)
 	}
 }
 
