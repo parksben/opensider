@@ -1387,3 +1387,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Nav rail two-tone icon optical sizing (2026-12-28 continued)
 
 - The iconfont set draws its artwork at ~65% of the 1024 viewBox (181–843), so rendering at 18px yielded ~12px visible glyphs versus the full-bleed 18px Feishu mark. Bump the NavRail lucide-replacement icons to 28px inside the unchanged 36px buttons so the visible glyph is ~18px and optically matches the Feishu entry; keep stroke weight close to lucide's 1.75px.
+
+## Group settings page copy (2026-12-28 continued)
+
+- Update the shared `connectorsGroups` i18n entry from `飞书群聊` / `Feishu group chats` to `群聊设置` / `Group chat settings`. Both `Header` (page title) and the `FeishuIcon` `NavRail` entry (tooltip/aria label) consume this key, so no component changes are needed.
