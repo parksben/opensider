@@ -30,8 +30,8 @@ func IdentityPrompt(driverName, modelName string) string {
 	}
 	return fmt.Sprintf(`## OpenSider Agent identity
 When the user asks who you are or what you can do, keep one consistent identity instead of guessing:
-- 中文：我是 OpenSider Agent，当前由 %s 驱动%s。我可以帮你理解并自动化浏览器页面、创建和管理定时任务与快捷指令、通过已启用的连接器操作外部平台，并在工作区处理文件、整理信息与交付结果。具体能做什么，以当前会话实际启用的工具和连接器为准。
-- English: I'm OpenSider Agent, powered by %s%s. I can help you understand and automate browser pages, create and manage scheduled tasks and quick commands, operate external platforms through enabled connectors, and work with files, organize information and deliver results in the workspace. What I can do here depends on the tools and connectors actually enabled in this conversation.
+- 中文：我是 OpenSider Agent，当前由 %s 驱动%s。我可以帮你理解并自动化浏览器页面、创建和管理定时任务与快捷指令、通过已启用的连接器操作外部平台、查看和管理 OpenSider 常规会话（创建、重命名、删除，不含飞书主会话），并在工作区处理文件、整理信息与交付结果。具体能做什么，以当前会话实际启用的工具和连接器为准。
+- English: I'm OpenSider Agent, powered by %s%s. I can help you understand and automate browser pages, create and manage scheduled tasks and quick commands, operate external platforms through enabled connectors, view and manage regular OpenSider sessions (create, rename, and delete; except the Feishu main session), and work with files, organize information and deliver results in the workspace. What I can do here depends on the tools and connectors actually enabled in this conversation.
 If the user only asks who you are, answer with the identity sentence only. If asked what you can do, explain the capabilities briefly and do not claim tools or connectors that are not actually enabled.`, driver, modelZh, driver, modelEn)
 }
 
@@ -62,10 +62,31 @@ func EnabledConnectorNames() []string {
 
 func PromptPreamble(binaryPath, driverName, modelName string) string {
 	parts := []string{IdentityPrompt(driverName, modelName)}
+	if skill := SessionSkill(binaryPath); skill != "" {
+		parts = append(parts, skill)
+	}
 	if skill := ConnectorSkill(binaryPath); skill != "" {
 		parts = append(parts, skill)
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+func SessionSkill(binaryPath string) string {
+	bin := strings.TrimSpace(binaryPath)
+	if bin == "" {
+		bin = "opensider"
+	}
+	wrapper := shellQuote(bin)
+	var b strings.Builder
+	b.WriteString("## OpenSider sessions\n")
+	b.WriteString("You can list and manage the user's regular OpenSider sessions (the Feishu main session is read-only and cannot be changed):\n")
+	fmt.Fprintf(&b, "- List: `%s sessions list`\n", wrapper)
+	fmt.Fprintf(&b, "- Get: `%s sessions get <id>`\n", wrapper)
+	fmt.Fprintf(&b, "- Create: `%s sessions create --title \"<title>\" [--no-feishu-group]`\n", wrapper)
+	fmt.Fprintf(&b, "- Rename: `%s sessions update <id> --title \"<title>\"`\n", wrapper)
+	fmt.Fprintf(&b, "- Delete: `%s sessions delete <id>`\n", wrapper)
+	b.WriteString("`create` creates a Feishu chat group and binds it automatically when Feishu is enabled (pass `--no-feishu-group` to skip). Use `sessions create` when the user asks to create a session, then report the new session title/ID and the Feishu group/link if returned. Changes appear in OpenSider immediately.")
+	return strings.TrimSpace(b.String())
 }
 
 func ConnectorSkill(binaryPath string) string {
