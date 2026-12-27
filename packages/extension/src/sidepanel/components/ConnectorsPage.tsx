@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Search,
   Trash2,
-  Unplug,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { automationText } from "../automation-copy";
@@ -679,8 +678,6 @@ function FeishuDetail({
   const [error, setError] = useState("");
   const onboarding =
     data?.onboarding && data.onboarding.connector === "feishu" ? data.onboarding : undefined;
-  const bindings = data?.feishu.bindings ?? [];
-
   const start = async (mode: "managed" | "manual") => {
     if (mode === "manual" && (!appId.trim() || !appSecret.trim())) {
       setError(t(locale, "connectorsAppCredentialsRequired"));
@@ -707,45 +704,6 @@ function FeishuDetail({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const refreshGroups = async () => {
-    setError("");
-    setBusy(true);
-    try {
-      await onCommand("feishu.refreshGroups");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const setRespondToAll = async (binding: FeishuBinding, value: boolean) => {
-    setError("");
-    try {
-      await onCommand("feishu.respondToAll", { chatId: binding.chatId, value });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const setRespondToOthers = async (binding: FeishuBinding, value: boolean) => {
-    setError("");
-    try {
-      await onCommand("feishu.respondToOthers", { chatId: binding.chatId, value });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const unbind = async (binding: FeishuBinding) => {
-    setError("");
-    try {
-      await onCommand("feishu.unbind", { chatId: binding.chatId, sessionId: binding.sessionId });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -840,72 +798,6 @@ function FeishuDetail({
         </div>
       )}
       {error ? <p className="text-[11.5px] leading-relaxed text-[var(--bad)]">{error}</p> : null}
-      <div className="flex items-center justify-between gap-2 pt-1">
-        <span className="text-[12px] font-medium text-[var(--text)]">{t(locale, "connectorsGroups")}</span>
-        <IconButton
-          label={t(locale, "connectorsReconnect")}
-          onClick={() => void refreshGroups()}
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
-        >
-          <RefreshCw size={13} />
-        </IconButton>
-      </div>
-      {bindings.length === 0 ? (
-        <p className="text-[11.5px] leading-relaxed text-[var(--muted)]">{t(locale, "connectorsNoGroups")}</p>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {bindings.map((binding) => (
-            <div key={binding.chatId} className="flex flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">
-                  {binding.name || binding.chatId}
-                </span>
-                <span className="shrink-0 text-[10.5px] text-[var(--muted)]">
-                  {binding.memberCount > 1 ? `${binding.memberCount}` : "1"}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="flex items-center gap-2 text-[11.5px] text-[var(--muted)]">
-                  <input
-                    type="checkbox"
-                    checked={binding.respondToAll}
-                    onChange={(event) => void setRespondToAll(binding, event.target.checked)}
-                    className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
-                  />
-                  <span>{t(locale, "connectorsRespondToAll")}</span>
-                </label>
-                <label className="flex items-center gap-2 text-[11.5px] text-[var(--muted)]">
-                  <input
-                    type="checkbox"
-                    checked={binding.respondToOthers ?? false}
-                    onChange={(event) => void setRespondToOthers(binding, event.target.checked)}
-                    className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
-                  />
-                  <span>{t(locale, "connectorsRespondToOthers")}</span>
-                </label>
-              </div>
-              <div className="flex flex-wrap justify-end gap-1.5">
-                <RippleButton
-                  onClick={() =>
-                    onOpenUrl(`https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`)
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--text)]"
-                >
-                  <ExternalLink size={11} />
-                  {t(locale, "connectorsOpenGroup")}
-                </RippleButton>
-                <RippleButton
-                  onClick={() => void unbind(binding)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--bad)]"
-                >
-                  <Unplug size={11} />
-                  {t(locale, "connectorsUnbind")}
-                </RippleButton>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

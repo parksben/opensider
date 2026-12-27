@@ -66,7 +66,9 @@ export function Header({
             ? label("navAgent")
             : tab === "connectors"
               ? label("navConnectors")
-              : label("drawerTabSettings"));
+              : tab === "feishuGroups"
+                ? label("connectorsGroups")
+                : label("drawerTabSettings"));
   // Agent 切换钮在输入框里；顶栏保留最小的连接状态提示与重试。
   const showStatus = status !== "ready";
 

@@ -2,6 +2,7 @@ import { ArrowRightToLine, Bot, Clock, MessageSquare, PictureInPicture2, Plug, S
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import type { MainTab } from "../persist";
+import { FeishuIcon } from "./brand-icons";
 import { IconButton } from "./IconButton";
 
 const ITEMS: Array<{ id: MainTab; label: MessageKey; icon: LucideIcon }> = [
@@ -83,6 +84,18 @@ export function NavRail({
           </IconButton>
         );
       })}
+      <div aria-hidden className="my-0.5 h-px w-6 shrink-0 bg-[var(--line)]" />
+      <IconButton
+        label={label("connectorsGroups")}
+        side="left"
+        aria-current={activeTab === "feishuGroups" ? "page" : undefined}
+        onClick={() => onSelect("feishuGroups")}
+        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+          activeTab === "feishuGroups" ? "bg-[var(--hover-strong)]" : ""
+        }`}
+      >
+        <FeishuIcon size={18} className="shrink-0" />
+      </IconButton>
     </nav>
   );
 }
