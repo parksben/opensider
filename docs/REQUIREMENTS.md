@@ -448,6 +448,9 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 14. 连接器板块能力通过统一 System Prompt/Skill 暴露给 Agent：Skill 始终列出全部内置/自定义连接器及配置/启用状态（不含凭据值），并提供管理 CLI 指引（list/save/enable/disable/delete/connect），支持 Agent 在聊天中配置 GitHub/GitLab/Figma、创建/编辑/删除自定义连接器、发起飞书/Meegle 接入；未启用连接器的详细调用说明不注入。凭证可经 stdin 写入或引导用户在 UI 录入，任何输出、prompt 与 Skill 不回显明文。
 15. 连接器首次从未配置变为已配置时默认自动启用（用户显式禁用时保持禁用）；自定义连接器的 Agent 指令输入框复用定时任务/快捷指令的 `FullscreenTextarea` 全屏编辑能力，placeholder 用一两句话说明「自定义连接器本质上是一段 Prompt，告诉 Agent 如何使用凭证变量调用对应 CLI/API/第三方服务完成任务」。
 16. 侧边导航栏的 Agent 入口文案统一为复数 `Agents`，并排在「连接器」入口之后、设置之前。
+17. 连接器相关的后端/校验/接入错误提示在 UI 中必须按当前界面语言本地化（中英双语）：已知错误（后台服务未运行、未配置、校验失败、飞书/Meegle 接入失败、CLI 安装失败等）映射为对应语言文案；未知的第三方 CLI 明细也带本地化前缀，不直接裸显英文内部错误。
+18. Figma 连接器图标采用 Figma 官网当前最新 favicon 的彩色 SVG，并与 iconfont 资源（#22994382）的形状做核对后落地；Agent 管理页对内置 Agent 尽力映射官方彩色/品牌图标（至少覆盖本机已有的 Cursor、OpenCode、GitHub Copilot、Claude Code、Codex、Gemini、Qoder、Hermes，同时覆盖 CodeBuddy、Qwen、Kimi、Trae），映射不到的（如 iFlow、generic）使用默认 Bot 图标。
+19. 连接器与 Agent 列表卡片不再给图标加外层圆角矩形/边框/灰色背景容器，图标直接置于卡片内并相对卡片垂直居中；尺寸提升为原先的 1.6 倍（连接器 18→29，Agent 16→26）。
 
 ## 决策记录
 
