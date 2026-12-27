@@ -34,6 +34,18 @@ func RunCLI(args []string) int {
 		return cmdRun(store, args[1:])
 	case "request":
 		return cmdRequest(store, args[1:])
+	case "list":
+		return cmdList(store, args[1:])
+	case "save":
+		return cmdSave(store, args[1:])
+	case "enable":
+		return cmdSetEnabled(store, args[1:], true)
+	case "disable":
+		return cmdSetEnabled(store, args[1:], false)
+	case "delete":
+		return cmdDelete(store, args[1:])
+	case "connect":
+		return cmdConnect(store, args[1:])
 	case "daemon":
 		return RunDaemon()
 	case "service":
@@ -51,11 +63,18 @@ func RunCLI(args []string) int {
 func printConnectorUsage() {
 	binary := paths.RuntimeBinaryPath()
 	fmt.Fprintf(os.Stderr, `Usage:
+  %s connectors list [--json]
+  %s connectors save --stdin | --json <payload>
+  %s connectors enable <connector-id>
+  %s connectors disable <connector-id>
+  %s connectors delete <custom-connector-id>
+  %s connectors connect feishu [--manual --app-id <id> --app-secret-stdin | --recheck]
+  %s connectors connect meegle [--host <host> | --recheck]
   %s connectors run <connector-id> -- <command> [args...]
   %s connectors request <connector-id> --method <METHOD> --url <URL> [--data <JSON>] [--header name=value]
 
-Credentials are injected by the connector wrapper and never printed.
-`, binary, binary)
+Credentials are stored securely and injected only into wrapper child processes; they are never printed.
+`, binary, binary, binary, binary, binary, binary, binary, binary, binary)
 }
 
 func cmdRun(store *Store, args []string) int {

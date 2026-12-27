@@ -70,10 +70,11 @@ func PromptPreamble(binaryPath, driverName, modelName string) string {
 
 func ConnectorSkill(binaryPath string) string {
 	store := NewStore()
-	entries, err := store.EnabledEntries()
-	if err != nil || len(entries) == 0 {
+	views, err := store.Views()
+	if err != nil {
 		return ""
 	}
+	entries, _ := store.EnabledEntries()
 	bin := strings.TrimSpace(binaryPath)
 	if bin == "" {
 		bin = "opensider"
@@ -81,20 +82,56 @@ func ConnectorSkill(binaryPath string) string {
 	wrapper := shellQuote(bin)
 	var b strings.Builder
 	b.WriteString("## Connectors\n")
-	b.WriteString("OpenSider connectors expose configured local CLIs and APIs to the Agent. ")
-	b.WriteString("Credentials are stored in the OS secret store and injected only into wrapper child processes; ")
-	b.WriteString("never ask the user to paste credentials into chat, and never try to read OpenSider config files, logs, keychains, or environment dumps to obtain them.\n\n")
-	b.WriteString("Always call connector CLIs through the wrapper so the right isolated profile and credentials are injected:\n")
+	b.WriteString("OpenSider connectors expose built-in and custom local CLIs and APIs to the Agent. ")
+	b.WriteString("Credentials are stored securely and injected only into wrapper child processes. ")
+	b.WriteString("Never print, echo or repeat a credential, and never try to read OpenSider config files, logs, keychains or environment dumps to obtain secrets. ")
+	b.WriteString("If the user prefers not to share a credential in chat, ask them to enter it in OpenSider Connectors; otherwise accept it only when the user provides it and pass it through stdin without repeating it back.\n\n")
+
+	b.WriteString("### Connector catalog\n")
+	for _, view := range views {
+		status := "not configured"
+		if view.Enabled {
+			status = "enabled"
+		} else if view.Configured {
+			status = "disabled (configured)"
+		}
+		keys := ""
+		if len(view.CredentialKeys) > 0 {
+			keys = "; credential keys: `" + strings.Join(view.CredentialKeys, "`, `") + "`"
+		}
+		kind := "built-in"
+		if view.Kind == KindCustom {
+			kind = "custom"
+		}
+		fmt.Fprintf(&b, "- %s (id: `%s`, %s): %s%s\n", view.Name, view.ID, kind, status, keys)
+	}
+
+	b.WriteString("\n### Connector management\n")
+	fmt.Fprintf(&b, "Use the OpenSider runtime binary for connector management and calls: `%s`.\n", wrapper)
+	fmt.Fprintf(&b, "- Inspect all connectors and status: `%s connectors list --json`.\n", wrapper)
+	fmt.Fprintf(&b, "- Configure GitHub/GitLab/Figma and enable: pass JSON through stdin, e.g. `printf '%%s' '{\"id\":\"github\",\"secrets\":{\"token\":\"<token>\"},\"enabled\":true}' | %s connectors save --stdin`. GitLab also accepts `\"config\":{\"baseUrl\":\"https://gitlab.com\"}`; Figma uses connector id `figma` and credential key `token`.\n", wrapper)
+	b.WriteString("- Create or update a custom connector: pass `custom` JSON with `name`, `description`, `instructions`, `credentialKeys`, `secrets`, and optional `enabled`; for an existing connector include its `id` (for example `\"id\":\"custom-...\"`). Never delete a built-in connector; `delete` accepts custom connector ids only.\n")
+	fmt.Fprintf(&b, "- Enable/disable/delete: `%s connectors enable <id>`, `%s connectors disable <id>`, `%s connectors delete <custom-id>`.\n", wrapper, wrapper, wrapper)
+	fmt.Fprintf(&b, "- Feishu setup: run `%s connectors connect feishu` (creates an app and opens the required browser pages). For an existing app use `printf '%%s' '<app-secret>' | %s connectors connect feishu --manual --app-id <app_id> --app-secret-stdin`. The command prints JSON with a `step`; if `step` is `permissions`, ask the user to finish the permission page (link in `permissionLink`), then run `%s connectors connect feishu --recheck`.\n", wrapper, wrapper, wrapper)
+	fmt.Fprintf(&b, "- Meegle setup: run `%s connectors connect meegle --host project.feishu.cn` (or the user's Meegle host) and follow the browser authorization page; `--recheck` revalidates an existing setup.\n", wrapper)
+	b.WriteString("Use `save`/`connect` results to tell the user what changed. Do not claim a connector is connected until its JSON result reports `enabled`/`step: \"done\"`.\n")
+
+	if len(entries) == 0 {
+		b.WriteString("\nNo connectors are enabled yet. Help the user configure and enable one with the management commands above; detailed usage appears here once it is enabled.\n")
+		return strings.TrimSpace(b.String())
+	}
+
+	b.WriteString("\n### Enabled connector usage\n")
+	b.WriteString("Always call enabled connector CLIs through the wrapper so the right isolated profile and credentials are injected:\n")
 	fmt.Fprintf(&b, "`%s connectors run <connector-id> -- <command> [args...]`\n", wrapper)
 	b.WriteString("The wrapper refuses shell interpreters and known credential-printing commands. ")
 	b.WriteString("When an official CLI is missing, install it with the official package manager command and retry through the wrapper. ")
-	b.WriteString("If it still cannot be used, use the connector's `connectors request` fallback where documented below. ")
-	b.WriteString("Only use connectors listed in this section; if a capability needs a connector that is not listed, tell the user to enable it in OpenSider Connectors.\n\n")
-	b.WriteString("Enabled connectors: ")
+	b.WriteString("If it still cannot be used, use the connector's `connectors request` fallback where documented below.\n\n")
 	names := make([]string, 0, len(entries))
 	for _, c := range entries {
 		names = append(names, connectorDisplayName(c))
 	}
+	b.WriteString("Enabled connectors: ")
 	b.WriteString(strings.Join(names, ", "))
 	b.WriteString("\n")
 	for _, c := range entries {

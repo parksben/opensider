@@ -184,6 +184,218 @@ func TestConnectorEnvIsolatesUserCLIConfig(t *testing.T) {
 	}
 }
 
+func TestAgentConnectorManagementAndSkill(t *testing.T) {
+	setupTestHome(t)
+	store := NewStore()
+	disabled := false
+	if _, err := store.SaveCustom(CustomInput{
+		Name:           "Widget",
+		Description:    "Widget API",
+		Instructions:   "Use the widget CLI.",
+		CredentialKeys: []string{"WIDGET_KEY"},
+		Secrets:        map[string]string{"WIDGET_KEY": "widget-secret-value"},
+		Enabled:        &disabled,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeSkill := ConnectorSkill("/tmp/opensider")
+	for _, want := range []string{
+		"### Connector catalog",
+		"- GitHub (id: `github`, built-in): not configured; credential keys: `token`",
+		"connectors connect feishu",
+		"connectors connect meegle",
+		"connectors save --stdin",
+		"No connectors are enabled yet",
+	} {
+		if !strings.Contains(beforeSkill, want) {
+			t.Fatalf("skill missing %q:\n%s", want, beforeSkill)
+		}
+	}
+	if strings.Contains(beforeSkill, "widget-secret-value") || strings.Contains(beforeSkill, "### GitHub (id: `github`)") {
+		t.Fatalf("skill leaked a secret or enabled-only usage:\n%s", beforeSkill)
+	}
+
+	enabled := true
+	if _, err := store.SaveBuiltin(IDGitHub, nil, map[string]string{"token": "ghp_agent_test_secret"}, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	list, err := store.AgentList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawList, _ := json.Marshal(list)
+	if strings.Contains(string(rawList), "ghp_agent_test_secret") || strings.Contains(string(rawList), "widget-secret-value") {
+		t.Fatalf("agent list leaked secrets: %s", rawList)
+	}
+	afterSkill := ConnectorSkill("/tmp/opensider")
+	for _, want := range []string{
+		"- GitHub (id: `github`, built-in): enabled; credential keys: `token`",
+		"### Enabled connector usage",
+		"connectors run github",
+		"### GitHub (id: `github`)",
+	} {
+		if !strings.Contains(afterSkill, want) {
+			t.Fatalf("skill missing %q:\n%s", want, afterSkill)
+		}
+	}
+	if strings.Contains(afterSkill, "ghp_agent_test_secret") || strings.Contains(afterSkill, "### Feishu (id: `feishu`)") {
+		t.Fatalf("skill leaked a secret or unenabled usage:\n%s", afterSkill)
+	}
+}
+
+func TestAgentSavePayloadValidation(t *testing.T) {
+	setupTestHome(t)
+	store := NewStore()
+	ghPayload, err := parseSavePayload([]string{"--json", `{"id":"github","secrets":{"token":"ghp_agent_save"},"enabled":true}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, id, err := saveFromPayload(store, ghPayload)
+	if err != nil || id != IDGitHub || !view.Enabled || !view.Configured {
+		t.Fatalf("save github failed: id=%q view=%#v err=%v", id, view, err)
+	}
+	if secret, err := store.GetSecret(IDGitHub, "token"); err != nil || secret != "ghp_agent_save" {
+		t.Fatalf("github secret not stored: %q %v", secret, err)
+	}
+	if raw, _ := json.Marshal(view); strings.Contains(string(raw), "ghp_agent_save") {
+		t.Fatalf("save view leaked secret: %s", raw)
+	}
+	glPayload, err := parseSavePayload([]string{"--json", `{"id":"gitlab","config":{"baseUrl":"https://gitlab.example.com"},"secrets":{"token":"glpat_agent_save"},"enabled":true}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view, _, err = saveFromPayload(store, glPayload); err != nil || !view.Configured {
+		t.Fatalf("save gitlab failed: %#v %v", view, err)
+	}
+	customPayload, err := parseSavePayload([]string{"--json", `{"custom":{"name":"Widget","description":"desc","instructions":"Use widget CLI.","credentialKeys":["API_KEY"],"secrets":{"API_KEY":"widget_agent_secret"},"enabled":true}}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view, id, err = saveFromPayload(store, customPayload); err != nil || !strings.HasPrefix(id, "custom-") || !view.Enabled {
+		t.Fatalf("save custom failed: id=%q view=%#v err=%v", id, view, err)
+	}
+	feishuPayload, err := parseSavePayload([]string{"--json", `{"id":"feishu","config":{"profile":"x","appId":"cli_x","authorized":"1"},"enabled":true}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := saveFromPayload(store, feishuPayload); err == nil || !strings.Contains(err.Error(), "connectors connect feishu") {
+		t.Fatalf("expected direct Feishu authorization save to be rejected, got %v", err)
+	}
+}
+
+func TestAgentConnectMeegleAndFeishuPermissionsState(t *testing.T) {
+	setupTestHome(t)
+	t.Setenv("OPENSIDER_CONNECT_NO_BROWSER", "1")
+	binDir := t.TempDir()
+	meegleScript := `#!/bin/sh
+case "$*" in
+  *"auth login"*"--phase init"*)
+    printf '%s\n' '{"device_code":"dev","user_code":"CODE","verification_uri_complete":"https://meegle.example/auth","client_id":"client","interval":1,"expires_in":10}'
+    ;;
+  *"auth status"*)
+    printf '%s\n' '{"authenticated":true,"host":"project.feishu.cn"}'
+    ;;
+  *)
+    printf '%s\n' '{}'
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "meegle"), []byte(meegleScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore()
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if code := cmdConnectMeegle(store, []string{"--host", "project.feishu.cn"}); code != 0 {
+		t.Fatalf("connect meegle exit code = %d", code)
+	}
+	c, err := store.Get(IDMeegle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Enabled || c.Config["authenticated"] != "1" || c.Config["host"] != "project.feishu.cn" || c.Config["profile"] == "" {
+		t.Fatalf("unexpected meegle connector: %#v", c)
+	}
+
+	larkScript := `#!/bin/sh
+case "$*" in
+  *"auth status"*)
+    printf '%s\n' '{"identity":"user","verified":true,"identities":{"user":{"available":true,"openId":"ou_owner","userName":"Owner"}}}'
+    ;;
+  *"event consume"*)
+    printf '%s\n' '{"ok":true,"dry_run":true,"data":{"decision":{"status":"blocked","preconditions":[{"name":"scopes_granted","status":"blocked","detail":"missing scopes"}]}}}'
+    ;;
+  *)
+    printf '%s\n' '{}'
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "lark-cli"), []byte(larkScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	profile := NewFeishuProfileName()
+	_, _ = store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": profile, "appId": "cli_test", "authMode": "managed",
+	}, nil, nil, nil)
+	if code := finishFeishuConnect(store, "managed", profile, "cli_test", FeishuLauncherURL("cli_test")); code != 2 {
+		t.Fatalf("expected pending permissions exit code 2, got %d", code)
+	}
+	feishu, err := store.Get(IDFeishu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feishu.Enabled || feishu.Config["ownerOpenId"] != "ou_owner" || feishu.Config["permissionsOk"] != "0" {
+		t.Fatalf("unexpected pending feishu connector: %#v", feishu.Config)
+	}
+}
+
+func TestConfiguredConnectorAutoEnables(t *testing.T) {
+	setupTestHome(t)
+	store := NewStore()
+	gh, err := store.Get(IDGitHub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gh.Enabled || store.IsConfigured(*gh) {
+		t.Fatalf("new connector should start unconfigured and disabled: %#v", gh)
+	}
+	saved, err := store.SaveBuiltin(IDGitHub, nil, map[string]string{"token": "ghp_auto_enable"}, nil, nil)
+	if err != nil || !saved.Enabled || !store.IsConfigured(*saved) {
+		t.Fatalf("configured builtin should auto-enable: %#v err=%v", saved, err)
+	}
+	if _, err := store.SetEnabled(IDGitHub, false); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = store.SaveBuiltin(IDGitHub, nil, map[string]string{"token": "ghp_auto_enable_2"}, nil, nil)
+	if err != nil || saved.Enabled {
+		t.Fatalf("explicit disable should survive a config save: %#v err=%v", saved, err)
+	}
+	custom, err := store.SaveCustom(CustomInput{
+		Name:           "Auto",
+		Instructions:   "Use it.",
+		CredentialKeys: []string{"KEY"},
+		Secrets:        map[string]string{"KEY": "secret"},
+	})
+	if err != nil || !custom.Enabled || !store.IsConfigured(*custom) {
+		t.Fatalf("configured custom connector should auto-enable: %#v err=%v", custom, err)
+	}
+	if _, err := store.SetEnabled(custom.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := store.SaveCustom(CustomInput{
+		ID:             custom.ID,
+		Name:           "Auto",
+		Instructions:   "Use it.",
+		CredentialKeys: []string{"KEY"},
+	})
+	if err != nil || edited.Enabled {
+		t.Fatalf("explicitly disabled custom connector should stay disabled: %#v err=%v", edited, err)
+	}
+	noKey, err := store.SaveCustom(CustomInput{Name: "NoKey", Instructions: "Use it."})
+	if err != nil || !noKey.Enabled {
+		t.Fatalf("credential-less custom connector should auto-enable once saved: %#v err=%v", noKey, err)
+	}
+}
+
 func TestScrubSecrets(t *testing.T) {
 	out := ScrubSecrets([]byte("token=ghp_1234567890 done"), []string{"ghp_1234567890"})
 	if strings.Contains(string(out), "ghp_1234567890") || !strings.Contains(string(out), "[REDACTED]") {

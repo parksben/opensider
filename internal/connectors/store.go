@@ -483,6 +483,7 @@ func (s *Store) SaveBuiltin(id string, fields map[string]string, secrets map[str
 		if c.ID != id {
 			continue
 		}
+		wasConfigured := s.IsConfigured(*c)
 		for key, value := range sanitizeFields(id, fields) {
 			if id == IDGitLab && key == "baseUrl" && value != "" {
 				if err := validateBaseURL(value); err != nil {
@@ -520,6 +521,8 @@ func (s *Store) SaveBuiltin(id string, fields map[string]string, secrets map[str
 				return nil, fmt.Errorf("connector %s is not configured", id)
 			}
 			c.Enabled = *enabled
+		} else if !wasConfigured && s.IsConfigured(*c) {
+			c.Enabled = true
 		}
 		c.UpdatedAt = time.Now().UnixMilli()
 		if err := s.saveDoc(doc); err != nil {
@@ -619,6 +622,7 @@ func (s *Store) SaveCustom(input CustomInput) (*Connector, error) {
 		existing = c
 		break
 	}
+	wasConfigured := existing != nil && s.IsConfigured(*existing)
 	if existing == nil {
 		if id == "" {
 			id = newCustomID()
@@ -638,7 +642,7 @@ func (s *Store) SaveCustom(input CustomInput) (*Connector, error) {
 			Config:         map[string]string{},
 			CreatedAt:      now,
 			UpdatedAt:      now,
-			Enabled:        input.Enabled != nil && *input.Enabled,
+			Enabled:        false,
 		})
 		existing = &doc.Connectors[len(doc.Connectors)-1]
 	} else {
@@ -679,8 +683,19 @@ func (s *Store) SaveCustom(input CustomInput) (*Connector, error) {
 			_ = s.secrets.Delete(s.SecretAccount(id, key))
 		}
 	}
+	configured := strings.TrimSpace(existing.Name) != "" && strings.TrimSpace(existing.Instructions) != ""
+	if configured {
+		for _, key := range keys {
+			if !s.secrets.Has(s.SecretAccount(id, key)) {
+				configured = false
+				break
+			}
+		}
+	}
 	if input.Enabled != nil {
 		existing.Enabled = *input.Enabled
+	} else if !wasConfigured && configured {
+		existing.Enabled = true
 	}
 	if existing.Enabled {
 		for _, key := range keys {
