@@ -143,18 +143,8 @@ export function AgentPage({
                       className="shrink-0 text-[var(--text)]"
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text)]">
-                          {agent.name}
-                        </span>
-                        {active ? (
-                          <span
-                            data-agent-current-tag="true"
-                            className="shrink-0 rounded-md bg-[color-mix(in_oklab,var(--brass)_14%,var(--panel))] px-1.5 py-px text-[10px] font-medium leading-4 text-[var(--brass)]"
-                          >
-                            {label("agentActive")}
-                          </span>
-                        ) : null}
+                      <span className="block min-w-0 truncate text-[13px] font-medium text-[var(--text)]">
+                        {agent.name}
                       </span>
                       {agent.command ? (
                         <span className="mt-0.5 block truncate font-mono text-[10.5px] text-[var(--muted)]">
