@@ -167,6 +167,7 @@ input {
   z-index: -1;
   border-radius: 0;
   background: transparent;
+  opacity: 0.8;
   pointer-events: none;
   transition:
     top 300ms ease-out,
