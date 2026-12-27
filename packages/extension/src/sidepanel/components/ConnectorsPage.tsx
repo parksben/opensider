@@ -89,6 +89,10 @@ function builtinDescription(locale: Locale, id: string, fallback: string): strin
   return key ? t(locale, key) : fallback;
 }
 
+function withoutTrailingPeriod(text: string): string {
+  return text.replace(/[。．.]+$/u, "").trimEnd();
+}
+
 function onboardingStepText(locale: Locale, step: string): string {
   const map: Record<string, MessageKey> = {
     starting: "connectorsVerifying",
@@ -229,10 +233,11 @@ export function ConnectorsPage({
             <div className="flex flex-col gap-2.5">
               {visibleViews.map((view) => {
                 const name = view.kind === "builtin" ? builtinName(locale, view.id, view.name) : view.name;
-                const description =
+                const description = withoutTrailingPeriod(
                   view.kind === "builtin"
                     ? builtinDescription(locale, view.id, view.description)
-                    : view.description || t(locale, "connectorsCustom");
+                    : view.description || t(locale, "connectorsCustom"),
+                );
                 const busy = busyId === view.id;
                 return (
                   <div
