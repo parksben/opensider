@@ -1340,3 +1340,8 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 
 - **Component move**: remove `feishuChat` from `Header`; add a `FeishuChatButton` component matching the footer pills (`h-7`, `rounded-full`, `text-[11px]`, `hover:bg-[var(--hover)]`, `useRipple`, `COMPOSER_ICON_PX` FeishuIcon, `text-[var(--brass)]` when active otherwise muted). `ChatPane` renders it after the mode/permission/send-mode controls in the footer left group and passes `iconOnly` so the text hidden state matches the other pills; `title`/`aria-label` carry the label for the collapsed tooltip.
 - **Per-session action state**: replace the single global `feishuCreating` boolean with a per-session `Set` (ref-backed for immediate guards plus state for render). `handleFeishuChat(sessionId)` resolves the session from `sessionsRef`, captures its title/binding/provider/model/acp id before awaiting `feishu.createGroup`, marks busy only for that session, and opens/notices using the captured group result, so switching sessions during an in-flight request cannot target or mark the newly selected session. App passes `busy: creatingIds.has(selected.id)`, `active` from current selected binding/mainChatId, and `onChat` using `selectedIdRef.current`.
+
+## Push icon brightness and spinner state (2026-12-28 continued)
+
+- The message action push button's monochrome `FeishuIcon` uses `brightness-150` in the default state to compensate for its filled-block optical weight; the colored hover overlay remains unchanged.
+- While `pushing` is true, the button renders `LoaderCircle` with `animate-spin` instead of the pulsing Feishu mark; the button's disabled opacity only applies to the empty-markdown case so the spinner stays clearly visible during the request.
