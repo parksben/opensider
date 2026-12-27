@@ -64,3 +64,16 @@ func TestHermesProfileLaunchesACP(t *testing.T) {
 		t.Fatalf("login hint %q", p.LoginHint)
 	}
 }
+
+func TestOpenCodeProfileDisablesEmbeddedNativeAddons(t *testing.T) {
+	p := ProfileByID("opencode")
+	if p == nil {
+		t.Fatal("missing opencode profile")
+	}
+	if p.Env["OPENCODE_DISABLE_FFF"] != "true" {
+		t.Fatalf("opencode profile must disable embedded fff: %#v", p.Env)
+	}
+	if p.Env["OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER"] != "true" {
+		t.Fatalf("opencode profile must disable file watcher addon: %#v", p.Env)
+	}
+}

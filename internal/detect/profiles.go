@@ -83,7 +83,10 @@ func Profiles() []AgentProfile {
 			// com.apple.quarantine。每开一次会话就多一个隔离的 Mach-O，dlopen
 			// 时 Gatekeeper 就弹一次「无法验证开发者」。让它走内置实现，从源头
 			// 上不再产出隔离文件。
-			Env:          map[string]string{"OPENCODE_DISABLE_FFF": "true"},
+			Env: map[string]string{
+				"OPENCODE_DISABLE_FFF":                      "true",
+				"OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER": "true",
+			},
 			Auth:         AuthKind{Type: "none"},
 			ContextFiles: []string{"AGENTS.md"},
 			ListModels:   "opencode-models",
