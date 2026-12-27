@@ -116,6 +116,32 @@ func TestShouldRespondGroupRules(t *testing.T) {
 	}
 }
 
+func TestFeishuGroupPromptContext(t *testing.T) {
+	group := &chatTask{Kind: "group", ChatID: "oc_123", ChatName: "Project chat"}
+	ctx := feishuGroupPromptContext(group, nil)
+	for _, want := range []string{
+		"[Current Feishu group chat]",
+		"chat_id: `oc_123`",
+		"chat_name: Project chat",
+		`"这个群"`,
+		"do not list unrelated groups",
+	} {
+		if !strings.Contains(ctx, want) {
+			t.Fatalf("group prompt context missing %q:\n%s", want, ctx)
+		}
+	}
+	if got := feishuGroupPromptContext(&chatTask{Kind: "main", ChatID: "oc_123"}, nil); got != "" {
+		t.Fatalf("main task should not include group context: %q", got)
+	}
+	if got := feishuGroupPromptContext(&chatTask{Kind: "group"}, nil); got != "" {
+		t.Fatalf("empty chat id should not include group context: %q", got)
+	}
+	fallback := feishuGroupPromptContext(&chatTask{Kind: "group", ChatID: "oc_123"}, &FeishuBinding{Name: "Fallback group"})
+	if !strings.Contains(fallback, "chat_name: Fallback group") {
+		t.Fatalf("expected binding name fallback: %s", fallback)
+	}
+}
+
 func TestDryRunDecisionError(t *testing.T) {
 	ready := `{"ok":true,"dry_run":true,"data":{"decision":{"status":"ready","preconditions":[{"name":"scopes_granted","status":"ok"}]}}}`
 	if got := dryRunDecisionError(ready); got != "" {

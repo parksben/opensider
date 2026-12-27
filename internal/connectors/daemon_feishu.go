@@ -1162,6 +1162,24 @@ func (d *Daemon) resolveAgentForChat(providerID, modelID string) (*detect.Resolv
 	return nil, "", ""
 }
 
+func feishuGroupPromptContext(task *chatTask, binding *FeishuBinding) string {
+	if task == nil || task.Kind != "group" {
+		return ""
+	}
+	chatID := strings.TrimSpace(task.ChatID)
+	if chatID == "" {
+		return ""
+	}
+	chatName := strings.TrimSpace(task.ChatName)
+	if chatName == "" && binding != nil {
+		chatName = strings.TrimSpace(binding.Name)
+	}
+	if chatName == "" {
+		chatName = chatID
+	}
+	return fmt.Sprintf("[Current Feishu group chat]\n- chat_id: `%s`\n- chat_name: %s\nReferences like \"this group\", \"当前群\", \"这个群\", or \"本群\" mean this chat. Use this chat_id directly for group actions (such as dissolve, rename, or member lookup) and do not list unrelated groups or ask the user to choose one unless they explicitly mention another group.\n\n", chatID, chatName)
+}
+
 func (d *Daemon) processTask(task *chatTask) {
 	if task == nil {
 		return
@@ -1255,7 +1273,7 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 	}
 	preamble := PromptPreamble(paths.RuntimeBinaryPath(), driverName, modelName)
-	prompt := preamble + "\n\n" + userPrompt
+	prompt := preamble + "\n\n" + feishuGroupPromptContext(task, bindingSnapshot) + userPrompt
 	cwd := strings.TrimSpace(task.Cwd)
 	if cwd == "" {
 		cwd = paths.WorkspaceDir()

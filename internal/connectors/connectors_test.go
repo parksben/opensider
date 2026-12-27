@@ -259,6 +259,7 @@ func TestFeishuConnectorSkillPrefersCLI(t *testing.T) {
 		"Discover capabilities from the CLI before answering or claiming an operation is unsupported",
 		"lark-cli api DELETE /open-apis/im/v1/chats/<chat_id> --as bot",
 		"lark-cli im +chat-search --as bot --query <keyword>",
+		"Current group context: group messages include `[Current Feishu group chat]`",
 	} {
 		if !strings.Contains(skill, want) {
 			t.Fatalf("Feishu skill missing %q:\n%s", want, skill)
