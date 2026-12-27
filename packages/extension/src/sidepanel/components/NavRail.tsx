@@ -84,7 +84,7 @@ export function NavRail({
           </IconButton>
         );
       })}
-      <div aria-hidden className="my-0.5 h-px w-6 shrink-0 bg-[var(--line)]" />
+      <div aria-hidden className="my-1 h-px w-6 shrink-0 bg-[var(--line)]" />
       <IconButton
         label={label("connectorsGroups")}
         side="left"
