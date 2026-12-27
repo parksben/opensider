@@ -452,6 +452,7 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 18. Figma 连接器图标采用 Figma 官网当前最新 favicon 的彩色 SVG，并与 iconfont 资源（#22994382）的形状做核对后落地；Agent 管理页对内置 Agent 尽力映射官方彩色/品牌图标（至少覆盖本机已有的 Cursor、OpenCode、GitHub Copilot、Claude Code、Codex、Gemini、Qoder、Hermes，同时覆盖 CodeBuddy、Qwen、Kimi、Trae），映射不到的（如 iFlow、generic）使用默认 Bot 图标。
 19. 连接器与 Agent 列表卡片不再给图标加外层圆角矩形/边框/灰色背景容器，图标直接置于卡片内并相对卡片垂直居中；尺寸提升为原先的 1.6 倍（连接器 18→29，Agent 16→26）。
 20. 与定时任务列表页一致，连接器与 Agents 列表页标题右侧展示数量气泡：连接器显示全部连接器总数（内置 + 自定义），Agents 显示当前 Agent 总数（含已停用）。
+21. Agents 列表顶部提供与定时任务/连接器列表一致的按名称筛选框（仅筛选框，无新建/添加按钮）。所有列表页（会话、定时任务、快捷指令、连接器、Agents）在内容溢出滚动时，顶部筛选/工具栏行固定在滚动区域之外保持吸顶，不随列表内容滚动。
 
 ## 决策记录
 
