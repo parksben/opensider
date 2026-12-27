@@ -169,13 +169,17 @@ input {
   background: transparent;
   pointer-events: none;
   transition:
-    left 300ms ease-out,
+    top 300ms ease-out,
     right 300ms ease-out,
+    bottom 300ms ease-out,
+    left 300ms ease-out,
     border-radius 300ms ease-out;
 }
 
 .cs-drawer-sidebar .cs-session-row::before {
+  top: 2px;
   right: 4px;
+  bottom: 2px;
   left: 4px;
   border-radius: 5px;
 }
