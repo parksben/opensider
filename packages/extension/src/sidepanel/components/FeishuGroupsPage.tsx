@@ -1,10 +1,11 @@
 import type { FeishuBinding } from "@shared";
-import { ExternalLink, LoaderCircle, RefreshCw, Search, Unplug, Users } from "lucide-react";
-import { useState } from "react";
+import { ExternalLink, LoaderCircle, RefreshCw, Search, Trash2, Users } from "lucide-react";
+import { useRef, useState } from "react";
 import { automationText } from "../automation-copy";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import type { ConnectorsData } from "./ConnectorsPage";
+import { ConfirmPopover } from "./ConfirmPopover";
 import { IconButton } from "./IconButton";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
@@ -27,6 +28,9 @@ export function FeishuGroupsPage({
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [confirmDissolve, setConfirmDissolve] = useState<FeishuBinding>();
+  const [dissolving, setDissolving] = useState("");
+  const dissolveAnchorRef = useRef<HTMLElement | null>(null);
   const bindings = data?.feishu.bindings ?? [];
   const automationCopy = automationText(locale);
   const needle = filter.trim().toLowerCase();
@@ -65,12 +69,15 @@ export function FeishuGroupsPage({
     }
   };
 
-  const unbind = async (binding: FeishuBinding) => {
+  const dissolve = async (binding: FeishuBinding) => {
     setError("");
+    setDissolving(binding.chatId);
     try {
-      await onCommand("feishu.unbind", { chatId: binding.chatId, sessionId: binding.sessionId });
+      await onCommand("feishu.dissolve", { chatId: binding.chatId, sessionId: binding.sessionId });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDissolving("");
     }
   };
 
@@ -168,11 +175,21 @@ export function FeishuGroupsPage({
                       {t(locale, "connectorsOpenGroup")}
                     </RippleButton>
                     <RippleButton
-                      onClick={() => void unbind(binding)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--bad)]"
+                      disabled={Boolean(dissolving)}
+                      aria-haspopup="dialog"
+                      aria-expanded={confirmDissolve?.chatId === binding.chatId}
+                      onClick={(event) => {
+                        dissolveAnchorRef.current = event.currentTarget;
+                        setConfirmDissolve(binding);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--bad)] disabled:cursor-default disabled:opacity-50"
                     >
-                      <Unplug size={11} />
-                      {t(locale, "connectorsUnbind")}
+                      {dissolving === binding.chatId ? (
+                        <LoaderCircle size={11} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={11} />
+                      )}
+                      {t(locale, "connectorsDissolveGroup")}
                     </RippleButton>
                   </div>
                 </div>
@@ -181,6 +198,30 @@ export function FeishuGroupsPage({
           )}
         </div>
       </OverlayScrollArea>
+      <ConfirmPopover
+        open={Boolean(confirmDissolve)}
+        title={t(locale, "connectorsDissolveConfirmTitle")}
+        description={
+          confirmDissolve ? (
+            <>
+              <p className="truncate" title={confirmDissolve.name || confirmDissolve.chatId}>
+                {confirmDissolve.name || confirmDissolve.chatId}
+              </p>
+              <p className="mt-0.5">{t(locale, "connectorsDissolveConfirmDetail")}</p>
+            </>
+          ) : null
+        }
+        confirmLabel={t(locale, "connectorsDissolveGroup")}
+        cancelLabel={t(locale, "connectorsCancel")}
+        ignoreRef={dissolveAnchorRef}
+        getAnchorRect={() => dissolveAnchorRef.current?.getBoundingClientRect()}
+        onCancel={() => setConfirmDissolve(undefined)}
+        onConfirm={() => {
+          const target = confirmDissolve;
+          setConfirmDissolve(undefined);
+          if (target) void dissolve(target);
+        }}
+      />
     </>
   );
 }

@@ -535,6 +535,13 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		}
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
+	case "feishu.dissolve":
+		data, err := h.connectorDaemonCall("feishu.dissolve", payload, 45*time.Second)
+		if err == nil {
+			h.sendConnectorsState()
+		}
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
 	case "feishu.respondToAll":
 		data, err := h.connectorDaemonCall("feishu.respondToAll", payload, 10*time.Second)
 		if err == nil {

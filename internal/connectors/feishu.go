@@ -692,6 +692,47 @@ func CreateChat(profile, name, ownerOpenID string) (ChatInfo, error) {
 	return ChatInfo{ID: chatID, Name: name, Raw: parsed}, nil
 }
 
+func DissolveChat(profile, chatID string) error {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return errors.New("chat id is required")
+	}
+	out, _, err := runLark(profile, []string{"api", "DELETE", "/open-apis/im/v1/chats/" + chatID, "--as", "bot"}, larkOptions{timeout: 30 * time.Second})
+	if err != nil {
+		return err
+	}
+	parsed, parseErr := parseJSONOutput(out)
+	if parseErr != nil {
+		return nil
+	}
+	if ok, present := parsed["ok"].(bool); present && !ok {
+		detail := findStringDeep(parsed, "msg", "message")
+		if detail == "" {
+			detail = "request failed"
+		}
+		return errors.New("lark-cli api DELETE failed: " + detail)
+	}
+	switch code := parsed["code"].(type) {
+	case float64:
+		if code != 0 {
+			detail := findStringDeep(parsed, "msg", "message")
+			if detail == "" {
+				detail = fmt.Sprintf("code %v", code)
+			}
+			return errors.New("lark-cli api DELETE failed: " + detail)
+		}
+	case string:
+		if trimmed := strings.TrimSpace(code); trimmed != "" && trimmed != "0" {
+			detail := findStringDeep(parsed, "msg", "message")
+			if detail == "" {
+				detail = "code " + trimmed
+			}
+			return errors.New("lark-cli api DELETE failed: " + detail)
+		}
+	}
+	return nil
+}
+
 func SendCard(profile, chatID, userID string, card map[string]any, idempotencyKey string) (string, error) {
 	raw, err := json.Marshal(card)
 	if err != nil {

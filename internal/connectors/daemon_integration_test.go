@@ -29,6 +29,13 @@ case "$*" in
   *"/open-apis/bot/v3/info"*)
     printf '%s\n' '{"code":0,"bot":{"open_id":"ou_bot","app_name":"OpenSider"}}'
     ;;
+  *"api DELETE /open-apis/im/v1/chats/"*)
+    if [ -n "$STUB_LARK_FAIL_DELETE" ]; then
+      printf '%s\n' '{"code":230002,"msg":"chat not found"}'
+      exit 1
+    fi
+    printf '%s\n' '{"code":0,"msg":"success"}'
+    ;;
   *"+messages-reply"*)
     if [ -n "$STUB_LARK_FAIL_REPLY" ]; then
       printf '%s\n' '{"code":1,"msg":"reply failed"}'
@@ -208,6 +215,88 @@ func TestDaemonCreateGroupAndInteractionCallback(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("interaction callback did not resolve the hook")
+	}
+}
+
+func TestDaemonDissolveGroupRemovesBinding(t *testing.T) {
+	setupTestHome(t)
+	logPath, _ := installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		OwnerName:   "Owner",
+		Bindings: map[string]*FeishuBinding{
+			"oc_123": {ChatID: "oc_123", Name: "Project chat", SessionID: "session-1", Origin: "session"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	payload, _ := json.Marshal(map[string]string{"chatId": "oc_123", "sessionId": "session-1"})
+	resp := d.handleIPC(IPCMessage{Event: "feishu.dissolve", Payload: payload})
+	if resp.Error != "" {
+		t.Fatalf("dissolve failed: %s", resp.Error)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if BindingByChat(state, "oc_123") != nil {
+		t.Fatal("binding still exists after dissolve")
+	}
+	rawLog, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "--profile opensider-test api DELETE /open-apis/im/v1/chats/oc_123 --as bot"
+	if !strings.Contains(string(rawLog), want) {
+		t.Fatalf("expected %q in lark-cli invocation: %s", want, rawLog)
+	}
+}
+
+func TestDaemonDissolveGroupFailureKeepsBinding(t *testing.T) {
+	setupTestHome(t)
+	installStubLarkCLI(t)
+	t.Setenv("STUB_LARK_FAIL_DELETE", "1")
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		OwnerName:   "Owner",
+		Bindings: map[string]*FeishuBinding{
+			"oc_123": {ChatID: "oc_123", Name: "Project chat", SessionID: "session-1", Origin: "session"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	payload, _ := json.Marshal(map[string]string{"chatId": "oc_123", "sessionId": "session-1"})
+	resp := d.handleIPC(IPCMessage{Event: "feishu.dissolve", Payload: payload})
+	if resp.Error == "" {
+		t.Fatal("expected dissolve failure")
+	}
+	if !strings.Contains(resp.Error, "lark-cli api DELETE") {
+		t.Fatalf("unexpected dissolve error: %s", resp.Error)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if BindingByChat(state, "oc_123") == nil {
+		t.Fatal("binding must remain after failed dissolve")
 	}
 }
 
