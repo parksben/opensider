@@ -23,6 +23,8 @@ import {
 import { useEffect, useState } from "react";
 import { automationText } from "../automation-copy";
 import { connectorErrorDetail, connectorErrorText } from "../connector-errors";
+import { connectorSiteField, normalizeGitLabBaseUrl, normalizeMeegleHost } from "../connector-site";
+import type { ConnectorSiteField } from "../connector-site";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { FeishuIcon, FigmaIcon, GitHubIcon, GitLabIcon, MeegleIcon } from "./brand-icons";
@@ -133,6 +135,7 @@ export function ConnectorsPage({
   const [deleting, setDeleting] = useState<ConnectorView>();
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState<string>();
+  const [sitePrompt, setSitePrompt] = useState<{ view: ConnectorView; name: string }>();
   const [filter, setFilter] = useState("");
 
   const views = data?.views ?? [];
@@ -339,17 +342,13 @@ export function ConnectorsPage({
                           variant="primary"
                           hoverBg={false}
                           disabled={busy}
-                          onClick={() =>
-                            onAgentSetup(
-                              view,
-                              name,
-                              view.id === "meegle"
-                                ? { host: view.config.host || "project.feishu.cn" }
-                                : view.id === "gitlab"
-                                  ? { baseUrl: view.config.baseUrl || "https://gitlab.com" }
-                                  : undefined,
-                            )
-                          }
+                          onClick={() => {
+                            if (connectorSiteField(view.id)) {
+                              setSitePrompt({ view, name });
+                            } else {
+                              onAgentSetup(view, name);
+                            }
+                          }}
                           className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md bg-[var(--brass)] px-3 text-[11.5px] font-medium text-[var(--on-brass)] transition-colors disabled:cursor-default disabled:opacity-50"
                         >
                           <Sparkles size={12} />
@@ -408,7 +407,109 @@ export function ConnectorsPage({
           onConfirm={() => void removeCustom()}
         />
       ) : null}
+      {sitePrompt ? (
+        <ConnectorSiteDialog
+          locale={locale}
+          view={sitePrompt.view}
+          name={sitePrompt.name}
+          onCommand={onCommand}
+          onClose={() => setSitePrompt(undefined)}
+          onConfirm={(field, value) => {
+            const target = sitePrompt;
+            setSitePrompt(undefined);
+            onAgentSetup?.(
+              { ...target.view, config: { ...target.view.config, [field]: value } },
+              target.name,
+              field === "baseUrl" ? { baseUrl: value } : { host: value },
+            );
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+function ConnectorSiteDialog({
+  locale,
+  view,
+  name,
+  onCommand,
+  onClose,
+  onConfirm,
+}: {
+  locale: Locale;
+  view: ConnectorView;
+  name: string;
+  onCommand: Command;
+  onClose: () => void;
+  onConfirm: (field: ConnectorSiteField, value: string) => void;
+}) {
+  const field = connectorSiteField(view.id);
+  const [value, setValue] = useState(() => {
+    if (!field) return "";
+    if (view.configured) return view.config[field] ?? "";
+    return field === "host" ? "project.feishu.cn" : "";
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!field) return null;
+  const submit = async () => {
+    const normalized = field === "baseUrl" ? normalizeGitLabBaseUrl(value) : normalizeMeegleHost(value);
+    if (!normalized) {
+      setError(t(locale, field === "baseUrl" ? "connectorsErrBaseUrlInvalid" : "connectorsErrHostInvalid"));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onCommand("save", { id: view.id, config: { [field]: normalized } });
+      onConfirm(field, normalized);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <ModalShell locale={locale} title={name} onClose={onClose}>
+      <form
+        className="flex flex-col gap-3 p-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <label className="flex flex-col gap-1 text-[11px] text-[var(--muted)]">
+          {t(locale, field === "baseUrl" ? "connectorsBaseUrlLabel" : "connectorsMeegleHostLabel")}
+          <input
+            autoFocus
+            className={inputClass}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            placeholder={field === "baseUrl" ? "https://gitlab.com" : "project.feishu.cn"}
+            autoComplete="off"
+          />
+        </label>
+        {error ? <p className="m-0 text-[11.5px] leading-relaxed text-[var(--bad)]">{error}</p> : null}
+        <div className="flex justify-end gap-1.5">
+          <RippleButton
+            onClick={onClose}
+            className="rounded-md border border-[var(--line)] px-2.5 py-1.5 text-[12px] text-[var(--text)]"
+          >
+            {t(locale, "connectorsCancel")}
+          </RippleButton>
+          <RippleButton
+            type="submit"
+            variant="primary"
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--brass)] px-2.5 py-1.5 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
+          >
+            {busy ? <LoaderCircle size={13} className="animate-spin" /> : null}
+            {t(locale, "connectorsAgentSetup")}
+          </RippleButton>
+        </div>
+      </form>
+    </ModalShell>
   );
 }
 
@@ -810,11 +911,38 @@ function MeegleDetail({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const onboarding = data?.onboarding?.connector === "meegle" ? data.onboarding : undefined;
+  const resolveHost = () => {
+    const normalized = normalizeMeegleHost(host);
+    if (!normalized) {
+      setError(t(locale, "connectorsErrHostInvalid"));
+      return undefined;
+    }
+    return normalized;
+  };
   const start = async () => {
+    const targetHost = resolveHost();
+    if (!targetHost) return;
     setError("");
     setBusy(true);
     try {
-      await onCommand("meegle.start", { host: host.trim() || "project.feishu.cn" });
+      setHost(targetHost);
+      await onCommand("meegle.start", { host: targetHost });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const startAgentSetup = async () => {
+    if (!onAgentSetup) return;
+    const targetHost = resolveHost();
+    if (!targetHost) return;
+    setError("");
+    setBusy(true);
+    try {
+      await onCommand("save", { id: view.id, config: { host: targetHost } });
+      setHost(targetHost);
+      onAgentSetup(view, builtinName(locale, view.id, view.name), { host: targetHost });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -853,13 +981,13 @@ function MeegleDetail({
         <RippleButton
           variant="primary"
           disabled={busy}
-          onClick={() =>
-            onAgentSetup
-              ? onAgentSetup(view, builtinName(locale, view.id, view.name), {
-                  host: host.trim() || "project.feishu.cn",
-                })
-              : void start()
-          }
+          onClick={() => {
+            if (onAgentSetup) {
+              void startAgentSetup();
+            } else {
+              void start();
+            }
+          }}
           className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
         >
           {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={14} />}
@@ -893,12 +1021,22 @@ function TokenDetail({
   onAgentSetup?: AgentSetup;
 }) {
   const [token, setToken] = useState("");
-  const [baseUrl, setBaseUrl] = useState(view.config.baseUrl ?? "https://gitlab.com");
+  const [baseUrl, setBaseUrl] = useState(
+    view.id === "gitlab" && view.configured ? (view.config.baseUrl ?? "") : "",
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const tokenSaved = Boolean(view.credentialSet?.token);
   const save = async (enabled?: boolean) => {
+    let normalizedBaseUrl: string | undefined;
+    if (view.id === "gitlab") {
+      normalizedBaseUrl = normalizeGitLabBaseUrl(baseUrl);
+      if (!normalizedBaseUrl) {
+        setError(t(locale, "connectorsErrBaseUrlInvalid"));
+        return;
+      }
+    }
     if (!token.trim() && !tokenSaved) {
       setError(t(locale, "connectorsCredentialRequired"));
       return;
@@ -909,13 +1047,38 @@ function TokenDetail({
     try {
       const payload: Record<string, unknown> = {
         id: view.id,
-        config: view.id === "gitlab" ? { baseUrl } : {},
+        config: view.id === "gitlab" ? { baseUrl: normalizedBaseUrl } : {},
         secrets: token.trim() ? { token: token.trim() } : {},
       };
       if (enabled !== undefined) payload.enabled = enabled;
       await onCommand("save", payload);
+      if (normalizedBaseUrl) setBaseUrl(normalizedBaseUrl);
       setToken("");
       setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const startAgentSetup = async () => {
+    if (!onAgentSetup) return;
+    if (view.id !== "gitlab") {
+      onAgentSetup(view, builtinName(locale, view.id, view.name));
+      return;
+    }
+    const normalized = normalizeGitLabBaseUrl(baseUrl);
+    if (!normalized) {
+      setError(t(locale, "connectorsErrBaseUrlInvalid"));
+      return;
+    }
+    setError("");
+    setSaved(false);
+    setBusy(true);
+    try {
+      await onCommand("save", { id: view.id, config: { baseUrl: normalized } });
+      setBaseUrl(normalized);
+      onAgentSetup(view, builtinName(locale, view.id, view.name), { baseUrl: normalized });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -928,13 +1091,7 @@ function TokenDetail({
         <RippleButton
           variant="primary"
           disabled={busy}
-          onClick={() =>
-            onAgentSetup(
-              view,
-              builtinName(locale, view.id, view.name),
-              view.id === "gitlab" ? { baseUrl } : undefined,
-            )
-          }
+          onClick={() => void startAgentSetup()}
           className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
         >
           <Sparkles size={14} />

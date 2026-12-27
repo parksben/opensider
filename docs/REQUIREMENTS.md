@@ -551,3 +551,9 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 
 - **Meegle 手动连接不再触发 Gatekeeper 弹窗与超时**：点击 Meegle「手动连接」时，不得弹出系统「无法验证 / 未打开 `meegle-darwin-arm64`」权限弹窗；`meegle config init --host ...` 必须正常完成并进入授权步骤，不再出现 `meegle config init --host timed out after 20s`。
 - **覆盖存量安装与其他连接器**：修复必须对已安装过 CLI 的存量用户立即生效，不能只对新安装生效。核查其他连接器手动配置：Feishu 手动配置与自动创建依赖 npm 安装的 `lark-cli` 原生可执行文件，存在同类隔离属性风险，一并处理；GitHub、GitLab 手动配置只保存 token，Figma 走 HTTP API，不在 Host 安装或执行原生 CLI，但通过连接器 wrapper 执行 `gh` / `glab` 时同样执行隔离清理，避免后续再触发系统验证。
+
+## 连接器站点信息预收集（2026-12-27 续）
+
+- **GitLab 连接前必须收集目标站点地址**：不管是从连接器列表点「一键配置并连接」，还是打开详情走 Agent 一键配置或手动填写 Token 连接，都必须先让用户输入要连接的 GitLab 站点地址（公司 / 自建 / 官方 `https://gitlab.com` 均可）；未配置过的 GitLab 手动表单不得默默预填官方地址直接连接。站点地址在发起连接前校验并归一化（补全 `https://`、去掉末尾 `/`，拒绝无效协议或带凭据的地址），并保存到连接器 `baseUrl`；一键配置的 Agent 提示词必须携带该站点地址，非 `gitlab.com` 站点在 `import-auth` / `import-clipboard` 中显式传 `--hostname <host>`，验证接口也使用该站点。
+- **核查其他连接器的站点类必填信息**：Meegle 已支持自定义站点（`host`），列表卡片的一键配置也必须先弹出站点输入（默认 `project.feishu.cn`，可改），详情里的 Agent 一键配置与手动连接同样先校验并保存站点；Feishu 与 Figma 为官方 SaaS，无自建站点字段；GitHub 连接器当前仅支持 `github.com`（本次不新增 GitHub Enterprise 站点支持）。
+- **统一全局 Switch 视觉**：连接器列表的启用开关作为全站样式基准（纯 `--brass` 轨道、白色圆形滑块）；自动化定时任务/快捷指令列表的 `AutomationSwitch` 与 Agents 管理页的启用开关都改成同一风格，交互、禁用态与无障碍属性保持不变。

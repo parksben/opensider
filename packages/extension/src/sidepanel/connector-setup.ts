@@ -1,3 +1,4 @@
+import { gitLabHostname, normalizeGitLabBaseUrl } from "./connector-site";
 import type { Locale } from "./i18n";
 
 export type ConnectorSetupOptions = {
@@ -13,10 +14,12 @@ function connectorSpecificPrompt(id: string, options: ConnectorSetupOptions): st
 2. Otherwise use the browser tools to open GitHub token settings (https://github.com/settings/tokens) in the existing Chrome profile. If the user is already logged in, create a classic personal access token for OpenSider with \`repo\`, \`read:org\`, and \`workflow\` scopes (or an equivalent fine-grained token with repository read access), click the page's copy button for the new token, then immediately run \`<runtime> connectors import-clipboard github --key token\` (it reads and clears the clipboard without echoing the token). If a login, 2FA, CAPTCHA, or confirmation is required, use requestUserTakeover and wait for the user.
 3. Verify with \`<runtime> connectors request github --method GET --url https://api.github.com/user\` and \`<runtime> connectors list --json\`.`;
     case "gitlab": {
-      const baseUrl = options.baseUrl?.trim() || "https://gitlab.com";
+      const baseUrl = normalizeGitLabBaseUrl(options.baseUrl ?? "") || "https://gitlab.com";
+      const host = gitLabHostname(baseUrl);
+      const hostFlag = host && host !== "gitlab.com" ? ` --hostname ${host}` : "";
       return `GitLab steps:
-1. Check the user's existing local GitLab CLI login first: run \`glab auth status\` in your shell. If it is logged in, run \`<runtime> connectors import-auth gitlab\` (add \`--hostname <host>\` if the configured GitLab is self-hosted). This stores the existing token without printing it.
-2. Otherwise open ${baseUrl} in the browser with the existing Chrome profile. If not logged in, use requestUserTakeover. Create a personal access token with \`api\`, \`read_repository\`, and \`read_user\` scopes, click its copy button, then immediately run \`<runtime> connectors import-clipboard gitlab --key token\` (pass \`--hostname <host>\` if self-hosted). Never print or paste the token into chat.
+1. Check the user's existing local GitLab CLI login first: run \`glab auth status\` in your shell. If it is logged in, run \`<runtime> connectors import-auth gitlab${hostFlag}\`. This stores the existing token without printing it.
+2. Otherwise open ${baseUrl} in the browser with the existing Chrome profile. If not logged in, use requestUserTakeover. Create a personal access token with \`api\`, \`read_repository\`, and \`read_user\` scopes, click its copy button, then immediately run \`<runtime> connectors import-clipboard gitlab --key token${hostFlag}\`. Never print or paste the token into chat.
 3. Verify with \`<runtime> connectors request gitlab --method GET --url ${baseUrl.replace(/\/+$/, "")}/api/v4/user\` and \`<runtime> connectors list --json\`.`;
     }
     case "figma":
