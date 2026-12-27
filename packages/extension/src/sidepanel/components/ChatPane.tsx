@@ -1,6 +1,5 @@
 import type { AgentInfo, AgentModeOption, AgentModel, AgentOption, AgentProgress, AttachmentItem, AutomationQuickCommand, ContextUsage as ContextUsageValue, CurrentPage, FsPickMode, SkillItem } from "@shared";
 import { ArrowDown, AtSign, Bot, Check, ChevronDown, ChevronRight, Copy, Cpu, Clock3, File, FileDown, Folder, FolderPen, GitFork, Hash, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, RotateCcw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
-import logoUrl from "../../../assets/icon.svg?url";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ChatMessage, ChatPart, TodoItem } from "../chat-types";
@@ -815,15 +814,8 @@ export function ChatPane({
           </div>
         </div>
       ) : null}
-      <div className="cs-thread-viewport relative flex min-h-0 flex-1 flex-col">
-        {messages.length === 0 ? (
-          <div className="flex min-h-0 w-full flex-1 select-none flex-col items-center justify-center">
-            <img src={logoUrl} alt="" width={120} height={120} aria-hidden="true" draggable={false} className="opacity-30 saturate-[.2]" />
-            <p className="mt-4 w-full px-[min(200px,max(1rem,calc(50%-12rem)))] text-center text-[12px] leading-relaxed text-[var(--muted)] opacity-55">
-              {label("emptyHint")}
-            </p>
-          </div>
-        ) : (
+      {messages.length > 0 ? (
+        <div className="cs-thread-viewport relative flex min-h-0 flex-1 flex-col">
           <div
             ref={listRef}
             className="cs-thread cs-overlay-scroll-host flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto pl-6 pr-8"
@@ -866,19 +858,22 @@ export function ChatPane({
               <div ref={threadEndRef} aria-hidden className="h-px w-full" />
             </div>
           </div>
-        )}
-        {messages.length > 0 ? (
-          <>
-            <OverlayScrollbar scrollerRef={listRef} reversed />
-            {hasThreadNav(messages) ? (
-              <ThreadNav locale={locale} sessionId={sessionId} messages={messages} threadRef={listRef} />
-            ) : null}
-          </>
-        ) : null}
-      </div>
-      <div className="sticky bottom-0 bg-gradient-to-t from-[var(--content-surface)] via-[var(--content-surface)] to-transparent px-6 pb-3">
-        <div className="relative">
-          {awayFromBottom ? (
+          <OverlayScrollbar scrollerRef={listRef} reversed />
+          {hasThreadNav(messages) ? (
+            <ThreadNav locale={locale} sessionId={sessionId} messages={messages} threadRef={listRef} />
+          ) : null}
+        </div>
+      ) : null}
+      <div className={messages.length === 0
+        ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-4"
+        : "sticky bottom-0 bg-gradient-to-t from-[var(--content-surface)] via-[var(--content-surface)] to-transparent px-6 pb-3"}>
+        <div className={messages.length === 0 ? "my-auto w-full" : "relative"}>
+          {messages.length === 0 ? (
+            <p className="mb-4 w-full text-center text-[20px] font-medium leading-snug tracking-tight text-[var(--text)]">
+              {label("emptyHint")}
+            </p>
+          ) : null}
+          {awayFromBottom && messages.length > 0 ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-4 flex justify-center">
               <IconButton
                 side="top"

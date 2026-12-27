@@ -45,7 +45,7 @@ export function applyLocale(locale: Locale): void {
 
 const copy = {
   en: {
-    emptyHint: "What can I help you with?",
+    emptyHint: "What shall we build today?",
     starting: "starting",
     connecting: "connecting",
     offline: "offline",
@@ -460,7 +460,7 @@ const copy = {
     toolOther: "Tool",
   },
   zh: {
-    emptyHint: "有什么可以帮你？",
+    emptyHint: "今天一起做点什么？",
     starting: "启动中",
     connecting: "连接中",
     offline: "离线",
