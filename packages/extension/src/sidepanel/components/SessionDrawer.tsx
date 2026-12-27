@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { clampSessionDrawerWidth, isPlaceholderTitle, SESSION_DRAWER_MAX, SESSION_DRAWER_MIN, type Session } from "../persist";
 import { groupSessions, type SessionGroupId } from "../session-groups";
 import { ConfirmPopover } from "./ConfirmPopover";
+import { FeishuIcon } from "./brand-icons";
 import { IconButton } from "./IconButton";
 import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
@@ -39,6 +40,7 @@ function clearResizeBodyStyles(): void {
 }
 
 function displayTitle(session: Session, locale: Locale): string {
+  if (session.feishuMain) return t(locale, "feishuMainTitle");
   return isPlaceholderTitle(session.title) ? t(locale, "untitled") : session.title.trim();
 }
 
@@ -463,7 +465,7 @@ export function SessionDrawer({
                 {group.sessions.map((session) => {
                   const active = session.id === selectedId;
                   const highlighted = session.id === highlightId;
-                  const editing = editingId === session.id;
+                  const editing = editingId === session.id && !session.feishuMain;
                   const running = runningIds.includes(session.id);
                   const pinned = Boolean(session.pinnedAt);
                   const archived = Boolean(session.archivedAt);
@@ -509,11 +511,15 @@ export function SessionDrawer({
                                 title={displayTitle(session, locale)}
                                 className="min-w-0 flex-1 text-left"
                               >
-                                <span className="block h-6 truncate text-[12.5px] leading-6">
-                                  {displayTitle(session, locale)}
+                                <span className="flex h-6 min-w-0 items-center gap-1.5">
+                                  {session.feishuMain ? <FeishuIcon size={12} className="shrink-0" /> : null}
+                                  <span className="min-w-0 truncate text-[12.5px] leading-6">
+                                    {displayTitle(session, locale)}
+                                  </span>
                                 </span>
                                 <SessionMeta locale={locale} running={running} session={session} />
                               </button>
+                              {!session.feishuMain ? (
                               <div
                                 className={`h-6 shrink-0 items-center ${
                                   confirmDelete?.id === session.id ? "flex" : "hidden group-hover/session:flex"
@@ -568,6 +574,7 @@ export function SessionDrawer({
                                   </IconButton>
                                 </span>
                               </div>
+                              ) : null}
                             </div>
                           )}
                           {editing ? <SessionMeta locale={locale} running={running} session={session} /> : null}

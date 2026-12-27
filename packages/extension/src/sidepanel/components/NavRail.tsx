@@ -1,4 +1,4 @@
-import { ArrowRightToLine, Bot, Clock, MessageSquare, PictureInPicture2, Settings, Zap, type LucideIcon } from "lucide-react";
+import { ArrowRightToLine, Bot, Clock, MessageSquare, PictureInPicture2, Plug, Settings, Zap, type LucideIcon } from "lucide-react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import type { MainTab } from "../persist";
@@ -9,6 +9,7 @@ const ITEMS: Array<{ id: MainTab; label: MessageKey; icon: LucideIcon }> = [
   { id: "crons", label: "navCrons", icon: Clock },
   { id: "quicks", label: "navQuicks", icon: Zap },
   { id: "agent", label: "navAgent", icon: Bot },
+  { id: "connectors", label: "navConnectors", icon: Plug },
   { id: "settings", label: "drawerTabSettings", icon: Settings },
 ];
 

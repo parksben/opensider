@@ -464,8 +464,111 @@ export type SkillSource =
   | "stepclaw"
   | "cursor_builtin";
 
+export type ConnectorView = {
+  id: string;
+  kind: "builtin" | "custom";
+  name: string;
+  description: string;
+  instructions?: string;
+  icon: string;
+  enabled: boolean;
+  configured: boolean;
+  config: Record<string, string>;
+  credentialKeys?: string[];
+  credentialSet?: Record<string, boolean>;
+  createdAt?: number;
+  updatedAt?: number;
+};
+
+export type FeishuBinding = {
+  chatId: string;
+  name: string;
+  sessionId: string;
+  origin: "session" | "bridge" | string;
+  cwd?: string;
+  providerId?: string;
+  modelId?: string;
+  acpSessionId?: string;
+  acpSessionProvider?: string;
+  respondToAll: boolean;
+  memberCount: number;
+  humans?: string[];
+  bots?: string[];
+  multiUserNotified?: boolean;
+  createdAt: number;
+  updatedAt?: number;
+};
+
+export type FeishuState = {
+  ownerOpenId?: string;
+  ownerName?: string;
+  mainChatId?: string;
+  mainWelcomeSent?: boolean;
+  mainProviderId?: string;
+  mainModelId?: string;
+  mainAcpSessionId?: string;
+  mainAcpSessionProvider?: string;
+  bindings?: Record<string, FeishuBinding>;
+};
+
+export type ConnectorJournalAttachment = { name: string; path: string };
+
+export type ConnectorJournalEvent = {
+  type: "message" | "binding";
+  id?: string;
+  role?: "user" | "assistant";
+  text?: string;
+  attachments?: ConnectorJournalAttachment[];
+  sender?: string;
+  source?: string;
+  createdAt?: string;
+  sessionId?: string;
+  acpSessionId?: string;
+  acpSessionProvider?: string;
+  providerId?: string;
+  modelId?: string;
+  cwd?: string;
+  chatId?: string;
+  removedChatIds?: string[];
+};
+
+export type ConnectorOnboarding = {
+  connector: "feishu" | "meegle";
+  step: string;
+  mode?: string;
+  appId?: string;
+  profile?: string;
+  host?: string;
+  creationUrl?: string;
+  permissionLink?: string;
+  authUrl?: string;
+  userCode?: string;
+  error?: string;
+  permissionsError?: string;
+  daemonWarning?: string;
+  manual?: boolean;
+  ownerName?: string;
+  updatedAt?: number;
+};
+
+export type DaemonStatus = {
+  running?: boolean;
+  startedAt?: number;
+  feishu?: {
+    enabled?: boolean;
+    configured?: boolean;
+    profile?: string;
+    ready?: Record<string, boolean>;
+    error?: string;
+    botOpenId?: string;
+    botName?: string;
+    botAppId?: string;
+  };
+};
+
 export type ExtToHost =
   | { type: "hello" }
+  | { type: "connectors.command"; requestId?: string; command: string; payload?: Record<string, unknown> }
   | { type: "agents.detect" }
   | { type: "agent.setEnabled"; requestId: string; id: string; enabled: boolean }
   | { type: "skills.refresh" }
@@ -882,6 +985,25 @@ export type HostToExt =
       error?: string;
     }
   | { type: "title.generated"; requestId: string; title?: string; error?: string }
+  | {
+      type: "connectors.state";
+      views: ConnectorView[];
+      secretBackend: string;
+      feishu: { bindings: FeishuBinding[]; state: FeishuState | null; enabled: boolean };
+      journals: Record<string, ConnectorJournalEvent[]>;
+      onboarding?: ConnectorOnboarding | null;
+      daemon?: DaemonStatus;
+    }
+  | {
+      type: "connectors.actionResult";
+      requestId?: string;
+      command?: string;
+      ok: boolean;
+      data?: unknown;
+      error?: string;
+    }
+  | { type: "connectors.onboarding"; onboarding: ConnectorOnboarding }
+  | { type: "connectors.daemonEvent"; event: string; payload?: unknown }
   | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }
   | { type: "fs.revealed"; path: string; missing?: boolean; error?: string }
   // An older host replying to a command it does not implement: see internal/host/host.go.
