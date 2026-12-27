@@ -382,6 +382,80 @@ func TestDaemonEnsureExternalBindingAndSenderName(t *testing.T) {
 	}
 }
 
+func TestSyncGroupsRepairsExternalBindingFromSessionJournal(t *testing.T) {
+	setupTestHome(t)
+	installStubLarkCLI(t)
+	t.Setenv("STUB_LARK_CHATS", `{"code":0,"data":{"chats":[
+		{"chat_id":"oc_linked","name":"Linked group","owner_id":"ou_owner","chat_mode":"group"}
+	]}}`)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		OwnerName:   "Owner",
+		Bindings: map[string]*FeishuBinding{
+			"oc_linked": {
+				ChatID:    "oc_linked",
+				Name:      "Linked group",
+				SessionID: feishuGroupSessionID("oc_linked"),
+				Origin:    "external",
+				CreatedAt: now,
+			},
+			"oc_new": {
+				ChatID:    "oc_new",
+				Name:      "New group",
+				SessionID: "session-new",
+				Origin:    "session",
+				CreatedAt: now,
+			},
+			"oc_old": {
+				ChatID:    "oc_old",
+				Name:      "Old group",
+				SessionID: "session-old",
+				Origin:    "session",
+				CreatedAt: now - int64(10*time.Minute/time.Millisecond),
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendJournal("session-linked", JournalEvent{
+		Type: "binding", SessionID: "session-linked", ChatID: "oc_linked",
+		ProviderID: "opencode", ACPSessionID: "ses_linked", ACPSessionProvider: "opencode",
+		CreatedAt: time.Now().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	if _, err := d.syncGroups(context.Background(), "opensider-test", false); err != nil {
+		t.Fatal(err)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repair := BindingByChat(state, "oc_linked")
+	if repair == nil || repair.SessionID != "session-linked" || repair.Origin != "session" || !repair.CanDissolve {
+		t.Fatalf("external binding was not repaired from journal: %#v", repair)
+	}
+	if repair.ProviderID != "opencode" || repair.ACPSessionID != "ses_linked" {
+		t.Fatalf("repaired binding lost journal session metadata: %#v", repair)
+	}
+	if BindingByChat(state, "oc_new") == nil {
+		t.Fatal("fresh binding must survive a temporary ChatList omission")
+	}
+	if BindingByChat(state, "oc_old") != nil {
+		t.Fatal("stale binding missing from ChatList should be removed")
+	}
+}
+
 func TestDaemonDissolveGroupRemovesBinding(t *testing.T) {
 	setupTestHome(t)
 	logPath, _ := installStubLarkCLI(t)

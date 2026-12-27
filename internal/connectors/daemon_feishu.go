@@ -394,6 +394,8 @@ func (d *Daemon) handleMessageEvent(event map[string]any) {
 }
 
 func (d *Daemon) handleP2PMessage(profile string, event map[string]any, messageID, chatID, senderID, messageType string, content any, bot BotIdentity) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
 	state, err := LoadFeishuState()
 	if err != nil {
 		return
@@ -749,6 +751,96 @@ func (d *Daemon) ensureExternalBinding(profile string, state *FeishuState, chatI
 	return binding, nil
 }
 
+func (d *Daemon) repairExternalBindingsLocked(state *FeishuState) bool {
+	if state == nil || len(state.Bindings) == 0 {
+		return false
+	}
+	needsRepair := false
+	for _, binding := range state.Bindings {
+		if binding != nil && binding.Origin == "external" && strings.HasPrefix(strings.TrimSpace(binding.SessionID), "feishu-group-") {
+			needsRepair = true
+			break
+		}
+	}
+	if !needsRepair {
+		return false
+	}
+	type journalBinding struct {
+		event     JournalEvent
+		sessionID string
+	}
+	candidates := map[string]journalBinding{}
+	entries, err := os.ReadDir(paths.ConnectorJournalDir())
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			continue
+		}
+		fileSessionID := strings.TrimSuffix(entry.Name(), ".jsonl")
+		if fileSessionID == FeishuMainSessionID || strings.HasPrefix(fileSessionID, "feishu-group-") {
+			continue
+		}
+		events, err := ReadJournal(fileSessionID)
+		if err != nil {
+			continue
+		}
+		for _, event := range events {
+			if event.Type != "binding" {
+				continue
+			}
+			chatID := strings.TrimSpace(event.ChatID)
+			target := strings.TrimSpace(event.SessionID)
+			if target == "" {
+				target = fileSessionID
+			}
+			if chatID == "" || target == FeishuMainSessionID || strings.HasPrefix(target, "feishu-group-") {
+				continue
+			}
+			current, ok := candidates[chatID]
+			if !ok || event.CreatedAt >= current.event.CreatedAt {
+				candidates[chatID] = journalBinding{event: event, sessionID: target}
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return false
+	}
+	now := time.Now().UnixMilli()
+	changed := false
+	for chatID, binding := range state.Bindings {
+		if binding == nil || binding.Origin != "external" || !strings.HasPrefix(strings.TrimSpace(binding.SessionID), "feishu-group-") {
+			continue
+		}
+		candidate, ok := candidates[strings.TrimSpace(chatID)]
+		if !ok || candidate.sessionID == "" {
+			continue
+		}
+		binding.SessionID = candidate.sessionID
+		binding.Origin = "session"
+		binding.CanDissolve = true
+		if binding.ProviderID == "" {
+			binding.ProviderID = firstNonEmpty(candidate.event.ProviderID, candidate.event.ACPSessionProvider)
+		}
+		if binding.ModelID == "" {
+			binding.ModelID = candidate.event.ModelID
+		}
+		if binding.Cwd == "" {
+			binding.Cwd = candidate.event.Cwd
+		}
+		if binding.ACPSessionID == "" {
+			binding.ACPSessionID = candidate.event.ACPSessionID
+		}
+		if binding.ACPSessionProvider == "" {
+			binding.ACPSessionProvider = candidate.event.ACPSessionProvider
+		}
+		binding.UpdatedAt = now
+		changed = true
+	}
+	return changed
+}
+
 func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bool) ([]map[string]any, error) {
 	d.groupMu.Lock()
 	defer d.groupMu.Unlock()
@@ -766,7 +858,8 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 	}
 	bot := d.ensureBotIdentity(profile)
 	removed := []map[string]any{}
-	changed := false
+	changed := d.repairExternalBindingsLocked(state)
+	now := time.Now().UnixMilli()
 	for chatID, binding := range state.Bindings {
 		if binding == nil {
 			delete(state.Bindings, chatID)
@@ -774,6 +867,11 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 			continue
 		}
 		if _, ok := live[chatID]; !ok {
+			// ChatList can briefly omit a newly created group; do not drop its
+			// session binding during this window.
+			if binding.CreatedAt > 0 && now-binding.CreatedAt < int64(2*time.Minute/time.Millisecond) {
+				continue
+			}
 			RemoveBinding(state, chatID)
 			changed = true
 			if binding.Origin == "bridge" {
@@ -790,7 +888,6 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 			continue
 		}
 	}
-	now := time.Now().UnixMilli()
 	for chatID, chat := range live {
 		binding := state.Bindings[chatID]
 		if binding == nil {
@@ -877,6 +974,8 @@ func (d *Daemon) pushMessage(sessionID, markdown string) (map[string]any, error)
 }
 
 func (d *Daemon) createGroup(ctx context.Context, sessionID, title, cwd, providerID, modelID, acpSessionID, acpSessionProvider, origin string) (map[string]any, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
 	connector, profile, err := d.feishuConnector()
 	if err != nil {
 		return nil, err
@@ -1335,6 +1434,7 @@ func (d *Daemon) processTask(task *chatTask) {
 		d.updateChatSessionID(task, agent.Profile.ID, modelID, cwd, result.SessionID)
 	}
 	if result.SessionID != "" {
+		d.groupMu.Lock()
 		if latest, loadErr := LoadFeishuState(); loadErr == nil {
 			changed := false
 			if injectedMainContext && latest.MainNeedsContext {
@@ -1349,6 +1449,7 @@ func (d *Daemon) processTask(task *chatTask) {
 				_ = SaveFeishuState(latest)
 			}
 		}
+		d.groupMu.Unlock()
 	}
 }
 
@@ -1440,6 +1541,8 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 }
 
 func (d *Daemon) updateChatSessionID(task *chatTask, providerID, modelID, cwd, acpSessionID string) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
 	state, err := LoadFeishuState()
 	if err != nil {
 		return

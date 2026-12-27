@@ -207,6 +207,16 @@ func (d *Daemon) restartFeishu() {
 	d.consumerCancel = cancel
 	d.mu.Unlock()
 
+	d.groupMu.Lock()
+	if state, loadErr := LoadFeishuState(); loadErr == nil && d.repairExternalBindingsLocked(state) {
+		if saveErr := SaveFeishuState(state); saveErr != nil {
+			log.Log("connectors: save repaired bindings failed: " + saveErr.Error())
+		} else {
+			d.broadcastEvent("feishu.bindings", map[string]any{"bindings": bindingsSlice(state)})
+		}
+	}
+	d.groupMu.Unlock()
+
 	// Resolve bot identity best-effort for mention matching.
 	go func() {
 		if info, err := GetBotInfo(profile); err == nil {
@@ -609,6 +619,8 @@ func bindingsSlice(state *FeishuState) []FeishuBinding {
 }
 
 func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd string) (*FeishuState, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
 	state, err := LoadFeishuState()
 	if err != nil {
 		return nil, err
@@ -653,6 +665,8 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 }
 
 func (d *Daemon) unbind(sessionID, chatID string) (*FeishuBinding, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
 	state, err := LoadFeishuState()
 	if err != nil {
 		return nil, err
@@ -686,6 +700,8 @@ func (d *Daemon) unbind(sessionID, chatID string) (*FeishuBinding, error) {
 }
 
 func (d *Daemon) dissolveGroup(sessionID, chatID string) (*FeishuBinding, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
 	_, profile, err := d.feishuConnector()
 	if err != nil {
 		return nil, err
@@ -723,6 +739,8 @@ func (d *Daemon) dissolveGroup(sessionID, chatID string) (*FeishuBinding, error)
 }
 
 func (d *Daemon) updateFeishuBinding(chatID string, update func(*FeishuBinding)) (*FeishuBinding, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
 	state, err := LoadFeishuState()
 	if err != nil {
 		return nil, err
