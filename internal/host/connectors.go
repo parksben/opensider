@@ -705,7 +705,7 @@ func (h *Host) recheckFeishuOnboarding() {
 		mode = "managed"
 	}
 	permissionLink := c.Config["permissionLink"]
-	if permissionLink == "" && appID != "" {
+	if appID != "" {
 		permissionLink = connectors.FeishuLauncherURL(appID)
 	}
 	h.updateConnectorOnboarding(map[string]any{
@@ -723,6 +723,9 @@ func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, app
 		return
 	}
 	store := h.ensureConnectorStore()
+	if strings.TrimSpace(appID) != "" {
+		permissionLink = connectors.FeishuLauncherURL(appID)
+	}
 	info, err := connectors.AuthStatus(profile, true)
 	if err != nil {
 		h.failConnectorOnboarding("feishu", err.Error())

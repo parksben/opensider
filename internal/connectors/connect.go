@@ -188,6 +188,9 @@ func finishFeishuConnect(store *Store, mode, profile, appID, permissionLink stri
 }
 
 func finishFeishuConnectCore(store *Store, mode, profile, appID, permissionLink string, brand, suppressBrowser bool) (connectOutput, int) {
+	if strings.TrimSpace(appID) != "" {
+		permissionLink = FeishuLauncherURL(appID)
+	}
 	info, err := AuthStatus(profile, true)
 	if err != nil {
 		return connectOutput{Connector: IDFeishu, Step: "authorize", AppID: appID, Profile: profile, PermissionLink: permissionLink, Error: err.Error()}, 1
