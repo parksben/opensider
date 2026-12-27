@@ -23,6 +23,7 @@ export function FeishuChatButton({
         title={label}
         aria-label={label}
         disabled={busy}
+        aria-busy={busy || undefined}
         onClick={onChat}
         onPointerDown={(event) => {
           if (!busy) spawn(event);
@@ -31,7 +32,7 @@ export function FeishuChatButton({
           iconOnly ? "w-7 justify-center px-0" : "max-w-full min-w-0 px-2"
         } ${active ? "text-[var(--brass)]" : "text-[var(--muted)]"}`}
       >
-        <FeishuIcon size={COMPOSER_ICON_PX} className="shrink-0" />
+        <FeishuIcon size={COMPOSER_ICON_PX} className={`shrink-0${busy ? " animate-spin" : ""}`} />
         {iconOnly ? null : <span className="min-w-0 truncate">{label}</span>}
         {ripples.map((ripple) => (
           <span
