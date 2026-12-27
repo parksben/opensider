@@ -575,7 +575,7 @@ const copy = {
     connectorsInstructionsRequired: "请填写 Agent 指令",
     connectorsCredentialRequired: "启用前请填写所有凭证值",
     connectorsRemove: "移除",
-    connectorsOpenInFeishu: "在飞书中聊天",
+    connectorsOpenInFeishu: "飞书聊天",
     connectorsFeishuChatNoticeTitle: "在飞书中聊天",
     connectorsFeishuChatNoticeMessage: "请前往飞书群聊「{name}」与 Agent 进行聊天。",
     connectorsFeishuMainChatNoticeMessage: "请在飞书消息列表中找到「{name}」应用，与 Agent 进行聊天。",
