@@ -1368,3 +1368,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## New-session empty state centering (2026-12-28 continued)
 
 - In `ChatPane`, omit the thread viewport when `messages.length === 0` and turn the bottom composer wrapper into a `flex-1` scroll container with an inner `my-auto w-full` block; render the greeting `<p>` above the existing composer stack so the greeting, input, and footer actions stay together vertically centered. Keep the shared composer JSX for both states, guard `awayFromBottom` to non-empty threads, remove the empty logo (`logoUrl` import), and update `emptyHint` to `今天一起做点什么？` / `What shall we build today?`.
+
+## Placeholder quick-command hint (2026-12-28 continued)
+
+- Append `输入#使用快捷指令` / `Type # to use a quick command` to the `placeholder` i18n entries in both locales, matching the existing `@` and `/` hint style.
