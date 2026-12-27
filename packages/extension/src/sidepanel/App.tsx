@@ -10,6 +10,7 @@ import type {
   BrowserResult,
   ConnectorJournalEvent,
   ConnectorOnboarding,
+  ConnectorView,
   ContextUsage,
   DaemonStatus,
   FeishuBinding,
@@ -70,6 +71,7 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { automationText } from "./automation-copy";
 import { connectorErrorText } from "./connector-errors";
+import { connectorSetupPrompt, type ConnectorSetupOptions } from "./connector-setup";
 import { applyLocale, detectBrowserLocale, readCachedLocale, t, type Locale } from "./i18n";
 import { settlePeerProbe } from "./peer-probe";
 import { displayMentionText, mentionsOf } from "./mentions";
@@ -3733,6 +3735,34 @@ export function App() {
     }
   };
 
+  const startConnectorSetup = (
+    view: ConnectorView,
+    displayName: string,
+    options?: ConnectorSetupOptions,
+  ) => {
+    if (statusRef.current !== "ready") {
+      setActiveTab("sessions");
+      setError(t(localeRef.current, "offlineSend"));
+      return;
+    }
+    const locale = localeRef.current;
+    const prompt = connectorSetupPrompt(view.id, displayName, locale, options);
+    const created = emptySession({
+      title: `${t(locale, "connectorsAgentSetupSessionTitle")} · ${displayName}`,
+      messages: [createUserMessage(prompt)],
+    });
+    pendingRegen.current.set(created.id, { text: prompt, attachments: [] });
+    setSessions((current) => [
+      ...current.filter((session) => session.feishuMain),
+      created,
+      ...current.filter((session) => !session.feishuMain),
+    ]);
+    setSelectedId(created.id);
+    setError(undefined);
+    setActiveTab("sessions");
+    requestSession("new", created.id);
+  };
+
   const pinSession = (id: string) => {
     if (sessionsRef.current.find((item) => item.id === id)?.feishuMain) return;
     patchSession(id, (session) =>
@@ -4355,6 +4385,7 @@ export function App() {
               hostReady={status === "ready" || status === "idle" || status === "starting"}
               onCommand={connectorCommand}
               onOpenUrl={openExternalUrl}
+              onAgentSetup={startConnectorSetup}
             />
           ) : null}
           {activeTab === "agent" ? (

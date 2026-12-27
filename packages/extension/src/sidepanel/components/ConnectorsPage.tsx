@@ -16,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Unplug,
 } from "lucide-react";
@@ -42,6 +43,8 @@ export type ConnectorsData = {
 };
 
 type Command = (command: string, payload?: Record<string, unknown>) => Promise<unknown>;
+type AgentSetupOptions = { host?: string; baseUrl?: string };
+type AgentSetup = (view: ConnectorView, displayName: string, options?: AgentSetupOptions) => void;
 
 type CredentialRow = { key: string; value: string; existing: boolean };
 
@@ -115,12 +118,14 @@ export function ConnectorsPage({
   hostReady,
   onCommand,
   onOpenUrl,
+  onAgentSetup,
 }: {
   locale: Locale;
   data: ConnectorsData | null;
   hostReady: boolean;
   onCommand: Command;
   onOpenUrl: (url: string) => void;
+  onAgentSetup?: AgentSetup;
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [creatingCustom, setCreatingCustom] = useState(false);
@@ -329,6 +334,27 @@ export function ConnectorsPage({
                             }`}
                           />
                         </button>
+                      ) : view.kind === "builtin" && onAgentSetup ? (
+                        <RippleButton
+                          variant="primary"
+                          hoverBg={false}
+                          disabled={busy}
+                          onClick={() =>
+                            onAgentSetup(
+                              view,
+                              name,
+                              view.id === "meegle"
+                                ? { host: view.config.host || "project.feishu.cn" }
+                                : view.id === "gitlab"
+                                  ? { baseUrl: view.config.baseUrl || "https://gitlab.com" }
+                                  : undefined,
+                            )
+                          }
+                          className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md bg-[var(--brass)] px-3 text-[11.5px] font-medium text-[var(--on-brass)] transition-colors disabled:cursor-default disabled:opacity-50"
+                        >
+                          <Sparkles size={12} />
+                          {t(locale, "connectorsAgentSetup")}
+                        </RippleButton>
                       ) : (
                         <RippleButton
                           variant="primary"
@@ -357,6 +383,7 @@ export function ConnectorsPage({
           onClose={() => setSelectedId(undefined)}
           onCommand={onCommand}
           onOpenUrl={onOpenUrl}
+          onAgentSetup={onAgentSetup}
         />
       ) : null}
       {creatingCustom || editingCustom ? (
@@ -392,6 +419,7 @@ function ConnectorDetailModal({
   onClose,
   onCommand,
   onOpenUrl,
+  onAgentSetup,
 }: {
   locale: Locale;
   view: ConnectorView;
@@ -399,17 +427,32 @@ function ConnectorDetailModal({
   onClose: () => void;
   onCommand: Command;
   onOpenUrl: (url: string) => void;
+  onAgentSetup?: AgentSetup;
 }) {
   const title = view.kind === "builtin" ? builtinName(locale, view.id, view.name) : view.name;
   return (
     <ModalShell locale={locale} title={title} onClose={onClose}>
       <div className="min-h-0 overflow-y-auto p-3">
         {view.id === "feishu" ? (
-          <FeishuDetail locale={locale} view={view} data={data} onCommand={onCommand} onOpenUrl={onOpenUrl} />
+          <FeishuDetail
+            locale={locale}
+            view={view}
+            data={data}
+            onCommand={onCommand}
+            onOpenUrl={onOpenUrl}
+            onAgentSetup={onAgentSetup}
+          />
         ) : view.id === "meegle" ? (
-          <MeegleDetail locale={locale} view={view} data={data} onCommand={onCommand} onOpenUrl={onOpenUrl} />
+          <MeegleDetail
+            locale={locale}
+            view={view}
+            data={data}
+            onCommand={onCommand}
+            onOpenUrl={onOpenUrl}
+            onAgentSetup={onAgentSetup}
+          />
         ) : (
-          <TokenDetail locale={locale} view={view} onCommand={onCommand} />
+          <TokenDetail locale={locale} view={view} onCommand={onCommand} onAgentSetup={onAgentSetup} />
         )}
       </div>
     </ModalShell>
@@ -451,10 +494,17 @@ function OnboardingBox({
         </p>
       ) : null}
       {status.step === "permissions" ? (
-        <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+        <p className="whitespace-pre-line text-[11px] leading-relaxed text-[var(--muted)]">
           {t(locale, "connectorsPermissionsPending")}
           {status.permissionsError ? `\n${connectorErrorDetail(locale, status.permissionsError)}` : ""}
         </p>
+      ) : null}
+      {status.warnings && status.warnings.length > 0 ? (
+        <ul className="m-0 flex list-disc flex-col gap-0.5 pl-4 text-[11px] leading-relaxed text-[var(--muted)]">
+          {status.warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
       ) : null}
       <div className="flex flex-wrap gap-1.5">
         {creationUrl ? (
@@ -514,12 +564,14 @@ function FeishuDetail({
   data,
   onCommand,
   onOpenUrl,
+  onAgentSetup,
 }: {
   locale: Locale;
   view: ConnectorView;
   data: ConnectorsData | null;
   onCommand: Command;
   onOpenUrl: (url: string) => void;
+  onAgentSetup?: AgentSetup;
 }) {
   const [showManual, setShowManual] = useState(false);
   const [appId, setAppId] = useState(view.config.appId ?? "");
@@ -620,11 +672,15 @@ function FeishuDetail({
           <RippleButton
             variant="primary"
             disabled={busy}
-            onClick={() => void start("managed")}
+            onClick={() =>
+              onAgentSetup
+                ? onAgentSetup(view, builtinName(locale, view.id, view.name))
+                : void start("managed")
+            }
             className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
           >
-            {busy ? <LoaderCircle size={13} className="animate-spin" /> : <FeishuIcon size={14} />}
-            {view.configured ? t(locale, "connectorsReconnect") : t(locale, "connectorsFeishuOneClick")}
+            {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={14} />}
+            {t(locale, "connectorsAgentSetup")}
           </RippleButton>
           <button
             type="button"
@@ -741,12 +797,14 @@ function MeegleDetail({
   data,
   onCommand,
   onOpenUrl,
+  onAgentSetup,
 }: {
   locale: Locale;
   view: ConnectorView;
   data: ConnectorsData | null;
   onCommand: Command;
   onOpenUrl: (url: string) => void;
+  onAgentSetup?: AgentSetup;
 }) {
   const [host, setHost] = useState(view.config.host || "project.feishu.cn");
   const [busy, setBusy] = useState(false);
@@ -791,15 +849,33 @@ function MeegleDetail({
           autoComplete="off"
         />
       </label>
-      <RippleButton
-        variant="primary"
-        disabled={busy}
-        onClick={() => void start()}
-        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
-      >
-        {busy ? <LoaderCircle size={13} className="animate-spin" /> : <MeegleIcon size={14} />}
-        {view.configured ? t(locale, "connectorsReconnect") : t(locale, "connectorsMeegleConnect")}
-      </RippleButton>
+      <div className="flex flex-col gap-1.5">
+        <RippleButton
+          variant="primary"
+          disabled={busy}
+          onClick={() =>
+            onAgentSetup
+              ? onAgentSetup(view, builtinName(locale, view.id, view.name), {
+                  host: host.trim() || "project.feishu.cn",
+                })
+              : void start()
+          }
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
+        >
+          {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={14} />}
+          {t(locale, "connectorsAgentSetup")}
+        </RippleButton>
+        {onAgentSetup ? (
+          <RippleButton
+            disabled={busy}
+            onClick={() => void start()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] disabled:opacity-50"
+          >
+            {busy ? <LoaderCircle size={13} className="animate-spin" /> : <MeegleIcon size={13} />}
+            {t(locale, "connectorsManualConnect")}
+          </RippleButton>
+        ) : null}
+      </div>
       {error ? <p className="text-[11.5px] leading-relaxed text-[var(--bad)]">{error}</p> : null}
     </div>
   );
@@ -809,10 +885,12 @@ function TokenDetail({
   locale,
   view,
   onCommand,
+  onAgentSetup,
 }: {
   locale: Locale;
   view: ConnectorView;
   onCommand: Command;
+  onAgentSetup?: AgentSetup;
 }) {
   const [token, setToken] = useState("");
   const [baseUrl, setBaseUrl] = useState(view.config.baseUrl ?? "https://gitlab.com");
@@ -846,6 +924,23 @@ function TokenDetail({
   };
   return (
     <div className="flex flex-col gap-2.5">
+      {onAgentSetup ? (
+        <RippleButton
+          variant="primary"
+          disabled={busy}
+          onClick={() =>
+            onAgentSetup(
+              view,
+              builtinName(locale, view.id, view.name),
+              view.id === "gitlab" ? { baseUrl } : undefined,
+            )
+          }
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--brass)] px-2.5 py-2 text-[12px] text-[var(--on-brass)] disabled:opacity-50"
+        >
+          <Sparkles size={14} />
+          {t(locale, "connectorsAgentSetup")}
+        </RippleButton>
+      ) : null}
       <p className="text-[11.5px] leading-relaxed text-[var(--muted)]">
         {builtinDescription(locale, view.id, view.description)}
       </p>

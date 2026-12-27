@@ -546,6 +546,7 @@ export type ConnectorOnboarding = {
   error?: string;
   permissionsError?: string;
   daemonWarning?: string;
+  warnings?: string[];
   manual?: boolean;
   ownerName?: string;
   updatedAt?: number;
