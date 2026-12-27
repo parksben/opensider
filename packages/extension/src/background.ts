@@ -348,6 +348,18 @@ function postSidebar(port: chrome.runtime.Port, msg: HostToExt): void {
 
 function broadcast(msg: HostToExt): void {
   remember(msg);
+  // Session commands must run exactly once even when several side panels are connected.
+  if (msg.type === "sessions.command") {
+    for (const port of sidebars) {
+      try {
+        postSidebar(port, msg);
+        return;
+      } catch {
+        sidebars.delete(port);
+      }
+    }
+    return;
+  }
   for (const port of sidebars) {
     try {
       postSidebar(port, msg);
