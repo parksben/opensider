@@ -1349,3 +1349,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Group welcome stays Feishu-only (2026-12-28 continued)
 
 - `createGroup` stops calling `appendJournalMessage` for the group welcome card (the card is still sent via `SendCard` to the new Feishu group). Add a `feishu-welcome.ts` helper identifying group welcome IDs (`welcome-*` except `welcome-main`); `persist.hydrateSession` filters them from persisted/restored sessions and `App.journalMessageToChat` skips them from `connectors.state`/daemon journal merges, so both new and existing group welcome rows disappear from the OpenSider UI. Update the daemon integration test to assert no group welcome is journaled.
+
+## Feishu group owner on creation (2026-12-28 continued)
+
+- `CreateChat` passes `--owner <owner open_id>` together with `--users <owner open_id>` while keeping `--set-bot-manager`; Feishu's `POST /open-apis/im/v1/chats` then creates the group with the authorized user as `owner_id` and the bot as manager. Update the daemon integration test to assert the create command includes both flags. Existing bindings are reused unchanged.
