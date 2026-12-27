@@ -1445,3 +1445,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Restore plug icon for connectors nav entry (2026-12-28 continued)
 
 - `nav-icons.tsx`: restore `ConnectorsNavIcon` to iconfont `#45168717` (`设备与通讯-插头`) after both the node-network and puzzle icons proved insufficiently recognizable for connectors; keep primary `currentColor` and accent `var(--brass)` and 28px rendering.
+
+## Tilt connectors plug icon diagonally (2026-12-28 continued)
+
+- `nav-icons.tsx`: wrap the `ConnectorsNavIcon` paths in `<g transform="rotate(45 512 512)">` so the vertical plug reads as a diagonal plug/wiring connector (prongs toward upper-right, base toward lower-left); keep the same iconfont source, 28px rendering, and `currentColor`/`var(--brass)` palette.
