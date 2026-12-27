@@ -542,6 +542,13 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		}
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
+	case "feishu.respondToOthers":
+		data, err := h.connectorDaemonCall("feishu.respondToOthers", payload, 10*time.Second)
+		if err == nil {
+			h.sendConnectorsState()
+		}
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
 	case "feishu.refreshGroups":
 		data, err := h.connectorDaemonCall("feishu.refreshGroups", payload, 50*time.Second)
 		if err == nil {

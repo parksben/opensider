@@ -494,6 +494,19 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 			return IPCMessage{Error: err.Error()}
 		}
 		return IPCMessage{OK: true, Data: encodeData(binding)}
+	case "feishu.respondToOthers":
+		var payload struct {
+			ChatID string `json:"chatId"`
+			Value  bool   `json:"value"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		binding, err := d.setRespondToOthers(payload.ChatID, payload.Value)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(binding)}
 	case "feishu.refreshGroups":
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -659,7 +672,7 @@ func (d *Daemon) unbind(sessionID, chatID string) (*FeishuBinding, error) {
 	return binding, nil
 }
 
-func (d *Daemon) setRespondToAll(chatID string, value bool) (*FeishuBinding, error) {
+func (d *Daemon) updateFeishuBinding(chatID string, update func(*FeishuBinding)) (*FeishuBinding, error) {
 	state, err := LoadFeishuState()
 	if err != nil {
 		return nil, err
@@ -668,7 +681,7 @@ func (d *Daemon) setRespondToAll(chatID string, value bool) (*FeishuBinding, err
 	if binding == nil {
 		return nil, errors.New("binding not found")
 	}
-	binding.RespondToAll = value
+	update(binding)
 	binding.UpdatedAt = time.Now().UnixMilli()
 	if err := SaveFeishuState(state); err != nil {
 		return nil, err
@@ -681,6 +694,18 @@ func (d *Daemon) setRespondToAll(chatID string, value bool) (*FeishuBinding, err
 		})
 	}
 	return binding, nil
+}
+
+func (d *Daemon) setRespondToAll(chatID string, value bool) (*FeishuBinding, error) {
+	return d.updateFeishuBinding(chatID, func(binding *FeishuBinding) {
+		binding.RespondToAll = value
+	})
+}
+
+func (d *Daemon) setRespondToOthers(chatID string, value bool) (*FeishuBinding, error) {
+	return d.updateFeishuBinding(chatID, func(binding *FeishuBinding) {
+		binding.RespondToOthers = value
+	})
 }
 
 func newID(prefix string) string {

@@ -29,6 +29,7 @@ type FeishuBinding struct {
 	ACPSessionID       string   `json:"acpSessionId,omitempty"`
 	ACPSessionProvider string   `json:"acpSessionProvider,omitempty"`
 	RespondToAll       bool     `json:"respondToAll"`
+	RespondToOthers    bool     `json:"respondToOthers"`
 	MemberCount        int      `json:"memberCount"`
 	Humans             []string `json:"humans,omitempty"`
 	Bots               []string `json:"bots,omitempty"`

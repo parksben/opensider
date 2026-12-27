@@ -470,6 +470,13 @@ func (d *Daemon) handleGroupMessage(profile string, event map[string]any, messag
 		return
 	}
 	mentionsBot, atAll := mentionsBotAndAll(event, bot.Name, bot.OpenID)
+	ownerID, ownerName := d.feishuOwner(state)
+	if shouldDenyGroupSender(binding, senderID, ownerID) {
+		if mentionsBot {
+			_, _ = SendText(profile, chatID, "", otherUserDeniedText(ownerName))
+		}
+		return
+	}
 	if !mentionsBot {
 		if binding.MembersCheckedAt == 0 || time.Since(time.UnixMilli(binding.MembersCheckedAt)) > 30*time.Second {
 			_ = d.refreshBindingMembersLocked(state, binding, profile, true)
@@ -539,6 +546,46 @@ func shouldRespondGroup(binding *FeishuBinding, mentionsBot, atAll bool) bool {
 		return true
 	}
 	return atAll && binding.RespondToAll
+}
+
+func (d *Daemon) feishuOwner(state *FeishuState) (string, string) {
+	ownerID, ownerName := "", ""
+	if connector, err := d.store.Get(IDFeishu); err == nil && connector != nil {
+		ownerID = strings.TrimSpace(connector.Config["ownerOpenId"])
+		ownerName = strings.TrimSpace(connector.Config["ownerName"])
+	}
+	if state != nil {
+		if ownerID == "" {
+			ownerID = strings.TrimSpace(state.OwnerOpenID)
+		}
+		if ownerName == "" {
+			ownerName = strings.TrimSpace(state.OwnerName)
+		}
+	}
+	if ownerName == "" {
+		ownerName = "管理员"
+	}
+	return ownerID, ownerName
+}
+
+func shouldDenyGroupSender(binding *FeishuBinding, senderID, ownerID string) bool {
+	if binding == nil || binding.RespondToOthers {
+		return false
+	}
+	sender := strings.TrimSpace(senderID)
+	owner := strings.TrimSpace(ownerID)
+	if sender == "" || owner == "" {
+		return false
+	}
+	return sender != owner
+}
+
+func otherUserDeniedText(ownerName string) string {
+	name := strings.TrimSpace(ownerName)
+	if name == "" {
+		name = "管理员"
+	}
+	return "您当前无权与机器人聊天，如需开通请联系 " + name
 }
 
 func (d *Daemon) refreshBindingMembersLocked(state *FeishuState, binding *FeishuBinding, profile string, notify bool) error {

@@ -570,3 +570,70 @@ func TestFinishTaskFallsBackWhenQuotedReplyFails(t *testing.T) {
 		t.Fatalf("expected reply attempt followed by fallback send:\n%s", text)
 	}
 }
+
+func TestOtherUserGroupAccess(t *testing.T) {
+	binding := &FeishuBinding{}
+	if !shouldDenyGroupSender(binding, "ou_other", "ou_owner") {
+		t.Fatal("non-owner should be denied when respondToOthers is false")
+	}
+	if shouldDenyGroupSender(binding, "ou_owner", "ou_owner") {
+		t.Fatal("owner must not be denied")
+	}
+	if shouldDenyGroupSender(binding, "ou_other", "") {
+		t.Fatal("unknown owner must not block senders")
+	}
+	binding.RespondToOthers = true
+	if shouldDenyGroupSender(binding, "ou_other", "ou_owner") {
+		t.Fatal("non-owner should be allowed when respondToOthers is true")
+	}
+	if got := otherUserDeniedText("Owner"); got != "您当前无权与机器人聊天，如需开通请联系 Owner" {
+		t.Fatalf("unexpected denial text: %q", got)
+	}
+	if got := otherUserDeniedText(""); got != "您当前无权与机器人聊天，如需开通请联系 管理员" {
+		t.Fatalf("unexpected fallback denial text: %q", got)
+	}
+}
+
+func TestGroupMessageDeniesOtherUserByDefault(t *testing.T) {
+	setupTestHome(t)
+	logPath, _ := installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		OwnerName:   "Owner",
+		Bindings: map[string]*FeishuBinding{
+			"oc_123": {
+				ChatID:      "oc_123",
+				Name:        "Project chat",
+				SessionID:   "session-1",
+				Origin:      "session",
+				MemberCount: 2,
+				Humans:      []string{"ou_owner", "ou_other"},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	d.handleGroupMessage("opensider-test",
+		map[string]any{"content": map[string]any{"text": "@OpenSider hi"}},
+		"om_1", "oc_123", "ou_other", "text", map[string]any{"text": "@OpenSider hi"},
+		BotIdentity{OpenID: "ou_bot", Name: "OpenSider"})
+	if len(d.queues) != 0 {
+		t.Fatalf("denied message must not enqueue a task: %#v", d.queues)
+	}
+	rawLog, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawLog), "+messages-send") || !strings.Contains(string(rawLog), "您当前无权与机器人聊天，如需开通请联系 Owner") {
+		t.Fatalf("expected denial message, got: %s", rawLog)
+	}
+}

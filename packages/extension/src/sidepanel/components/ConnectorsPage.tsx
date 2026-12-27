@@ -733,6 +733,15 @@ function FeishuDetail({
     }
   };
 
+  const setRespondToOthers = async (binding: FeishuBinding, value: boolean) => {
+    setError("");
+    try {
+      await onCommand("feishu.respondToOthers", { chatId: binding.chatId, value });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const unbind = async (binding: FeishuBinding) => {
     setError("");
     try {
@@ -857,16 +866,27 @@ function FeishuDetail({
                   {binding.memberCount > 1 ? `${binding.memberCount}` : "1"}
                 </span>
               </div>
-              <label className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
-                <span>{t(locale, "connectorsRespondToAll")}</span>
-                <input
-                  type="checkbox"
-                  checked={binding.respondToAll}
-                  onChange={(event) => void setRespondToAll(binding, event.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--brass)]"
-                />
-              </label>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-col gap-1.5">
+                <label className="flex items-center gap-2 text-[11.5px] text-[var(--muted)]">
+                  <input
+                    type="checkbox"
+                    checked={binding.respondToAll}
+                    onChange={(event) => void setRespondToAll(binding, event.target.checked)}
+                    className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
+                  />
+                  <span>{t(locale, "connectorsRespondToAll")}</span>
+                </label>
+                <label className="flex items-center gap-2 text-[11.5px] text-[var(--muted)]">
+                  <input
+                    type="checkbox"
+                    checked={binding.respondToOthers ?? false}
+                    onChange={(event) => void setRespondToOthers(binding, event.target.checked)}
+                    className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
+                  />
+                  <span>{t(locale, "connectorsRespondToOthers")}</span>
+                </label>
+              </div>
+              <div className="flex flex-wrap justify-end gap-1.5">
                 <RippleButton
                   onClick={() =>
                     onOpenUrl(`https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`)
