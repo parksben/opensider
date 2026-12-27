@@ -1383,3 +1383,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 
 - Add `nav-icons.tsx` with six iconfont SVG components: sessions `#45168322`, crons `#45168326`, quicks `#45168360`, connectors `#45168717`, agent `#45168739`, settings `#45168372`. Drop the `#D8D8D8` transparent boundary rects; paint primary paths with `currentColor` and accent paths with `var(--brass)` so light/dark themes and active states stay legible.
 - `NavRail` switches `ITEMS` icon type from `LucideIcon` to a local SVG component typed with `size`/`className`, keeping 18px sizing, active background/text color, unread dots, tooltips, aria attributes, the divider and full-color `FeishuIcon` entry unchanged.
+
+## Nav rail two-tone icon optical sizing (2026-12-28 continued)
+
+- The iconfont set draws its artwork at ~65% of the 1024 viewBox (181–843), so rendering at 18px yielded ~12px visible glyphs versus the full-bleed 18px Feishu mark. Bump the NavRail lucide-replacement icons to 28px inside the unchanged 36px buttons so the visible glyph is ~18px and optically matches the Feishu entry; keep stroke weight close to lucide's 1.75px.
