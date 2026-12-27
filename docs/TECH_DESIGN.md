@@ -1391,3 +1391,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Group settings page copy (2026-12-28 continued)
 
 - Update the shared `connectorsGroups` i18n entry from `飞书群聊` / `Feishu group chats` to `群聊设置` / `Group chat settings`. Both `Header` (page title) and the `FeishuIcon` `NavRail` entry (tooltip/aria label) consume this key, so no component changes are needed.
+
+## Compact Feishu footer button label (2026-12-28 continued)
+
+- Update the Chinese `connectorsOpenInFeishu` i18n value from `在飞书中聊天` to `飞书聊天`; `App.tsx` passes this key to `ChatPane`'s footer `feishuChat.label`, so only the footer pill text changes while its icon-only narrow behavior, tooltip and other Feishu copy keys remain untouched.
