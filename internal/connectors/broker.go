@@ -460,7 +460,7 @@ func resolveBinary(command string) (string, error) {
 		if info.IsDir() {
 			return "", fmt.Errorf("command is a directory: %s", command)
 		}
-		return command, nil
+		return prepareConnectorBinary(command, command), nil
 	}
 	var dirs []string
 	dirs = append(dirs, filepath.SplitList(paths.AgentPathEnv(""))...)
@@ -482,7 +482,7 @@ func resolveBinary(command string) (string, error) {
 				continue
 			}
 			if runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0 {
-				return candidate, nil
+				return prepareConnectorBinary(command, candidate), nil
 			}
 		}
 	}

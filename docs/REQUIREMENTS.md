@@ -546,3 +546,8 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 
 - **OpenCode 不再触发 macOS Gatekeeper 原生插件弹窗**：OpenCode 每个会话（含标题生成的一次性会话）启动文件监听时会解压内嵌的 `watcher.node`；该文件首次加载会触发「无法验证 / 未打开 .xxx.node」弹窗并阻塞回复。OpenCode profile 需同时注入 `OPENCODE_DISABLE_FFF=true` 与 `OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER=true`，从源头关闭文件监听服务、不再解压该原生插件；不得修改、重签或删除用户 OpenCode 本体。
 - **任务执行结果通知进入主会话上下文**：定时任务等执行结果推送到飞书主会话时，除了发卡片并写入主会话 journal 外，下一次用户在主会话追问时，Agent 必须能把最近尚未告知的任务结果当作上下文理解（知道用户追问的是哪个任务）；通知在成功进入一次主会话回合后不重复注入，若该回合失败则保留以便重试。
+
+## 连接器手动配置与 macOS 权限适配（2026-12-27 续）
+
+- **Meegle 手动连接不再触发 Gatekeeper 弹窗与超时**：点击 Meegle「手动连接」时，不得弹出系统「无法验证 / 未打开 `meegle-darwin-arm64`」权限弹窗；`meegle config init --host ...` 必须正常完成并进入授权步骤，不再出现 `meegle config init --host timed out after 20s`。
+- **覆盖存量安装与其他连接器**：修复必须对已安装过 CLI 的存量用户立即生效，不能只对新安装生效。核查其他连接器手动配置：Feishu 手动配置与自动创建依赖 npm 安装的 `lark-cli` 原生可执行文件，存在同类隔离属性风险，一并处理；GitHub、GitLab 手动配置只保存 token，Figma 走 HTTP API，不在 Host 安装或执行原生 CLI，但通过连接器 wrapper 执行 `gh` / `glab` 时同样执行隔离清理，避免后续再触发系统验证。
