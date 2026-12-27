@@ -445,6 +445,9 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 11. 连接器列表页顶部仅保留与定时任务列表一致的按名称筛选框和「添加自定义连接器」按钮，不展示简介行、底部安全提示行或刷新按钮；未配置/未连接成功的连接器不展示启用开关，右侧改为「配置」按钮（样式对齐设置页系统权限授权按钮），配置完成后展示启用开关。图标、配置按钮和开关均相对卡片垂直居中。
 12. 内置连接器品牌图标采用 iconfont 彩色 SVG 资源：Feishu 使用官方三色标志（iconfont #35160190），Meegle 使用紫蓝标志（iconfont #43756102）。
 13. 内置连接器与用户本机已有 CLI/Skill/MCP 配置严格隔离：OpenSider 凭证只注入连接器封装子进程，不写入或覆盖用户已有配置；GitHub/GitLab 使用独立配置目录（`GH_CONFIG_DIR`/`GLAB_CONFIG_DIR`）并清空外部 host/token 覆盖项，Feishu/Meegle 使用 OpenSider 专属 profile。
+14. 连接器板块能力通过统一 System Prompt/Skill 暴露给 Agent：Skill 始终列出全部内置/自定义连接器及配置/启用状态（不含凭据值），并提供管理 CLI 指引（list/save/enable/disable/delete/connect），支持 Agent 在聊天中配置 GitHub/GitLab/Figma、创建/编辑/删除自定义连接器、发起飞书/Meegle 接入；未启用连接器的详细调用说明不注入。凭证可经 stdin 写入或引导用户在 UI 录入，任何输出、prompt 与 Skill 不回显明文。
+15. 连接器首次从未配置变为已配置时默认自动启用（用户显式禁用时保持禁用）；自定义连接器的 Agent 指令输入框复用定时任务/快捷指令的 `FullscreenTextarea` 全屏编辑能力，placeholder 用一两句话说明「自定义连接器本质上是一段 Prompt，告诉 Agent 如何使用凭证变量调用对应 CLI/API/第三方服务完成任务」。
+16. 侧边导航栏的 Agent 入口文案统一为复数 `Agents`，并排在「连接器」入口之后、设置之前。
 
 ## 决策记录
 
