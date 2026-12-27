@@ -1372,3 +1372,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Placeholder quick-command hint (2026-12-28 continued)
 
 - Append `输入#使用快捷指令` / `Type # to use a quick command` to the `placeholder` i18n entries in both locales, matching the existing `@` and `/` hint style.
+
+## Header title row-centered (2026-12-28 continued)
+
+- `Header` uses an absolute-centered title overlay over a flex row of left/right control groups; measure both groups via refs + `ResizeObserver`, set symmetric inline padding to `max(leftWidth, rightWidth) + 24px` so the title stays truly centered with ≥24px clearance and ellipsizes via `min-w-0 truncate`.
