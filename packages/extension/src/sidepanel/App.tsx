@@ -4228,6 +4228,24 @@ export function App() {
   };
 
   const selectedBinding = connectorsData?.feishu.bindings.find((item) => item.sessionId === selected.id);
+  const canPushFeishu =
+    Boolean(connectorsData?.feishu.enabled) &&
+    (selected.feishuMain
+      ? Boolean(connectorsData?.feishu.state?.mainChatId?.trim())
+      : Boolean(selectedBinding));
+
+  const pushMessageToFeishu = async (sessionId: string, markdown: string): Promise<boolean> => {
+    if (!sessionId || !markdown.trim() || !connectorsDataRef.current?.feishu.enabled) return false;
+    try {
+      await connectorCommand("feishu.pushMessage", { sessionId, markdown });
+      return true;
+    } catch (err) {
+      const prefix = t(localeRef.current, "feishuPushFailed");
+      const detail = err instanceof Error ? err.message.trim() : "";
+      setNotice(detail ? `${prefix}: ${detail}` : prefix);
+      return false;
+    }
+  };
 
   const handleFeishuChat = async () => {
     if (!selected || !connectorsDataRef.current?.feishu.enabled) return;
@@ -4412,6 +4430,8 @@ export function App() {
               onFork={forkFromMessage}
               onRegenerate={regenerateFromMessage}
               onRestoreCheckpoint={restoreCheckpointFromMessage}
+              canPushFeishu={canPushFeishu}
+              onPushFeishu={(_messageId, markdown) => pushMessageToFeishu(selectedIdRef.current, markdown)}
               onPickAttachments={onPickAttachments}
               onPasteImages={onPasteImages}
               onUploadFiles={onUploadFiles}
