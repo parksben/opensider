@@ -152,6 +152,42 @@ input {
   width: 4px;
 }
 
+.cs-session-row {
+  position: relative;
+  isolation: isolate;
+}
+
+.cs-session-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  border-radius: 0;
+  background: transparent;
+  pointer-events: none;
+  transition:
+    left 300ms ease-out,
+    right 300ms ease-out,
+    border-radius 300ms ease-out;
+}
+
+.cs-drawer-sidebar .cs-session-row::before {
+  right: 4px;
+  left: 4px;
+  border-radius: 5px;
+}
+
+.cs-session-row[data-highlighted="true"]::before {
+  background: var(--hover-strong);
+}
+
+.cs-session-row[data-active="true"]:not([data-highlighted="true"])::before {
+  background: color-mix(in oklab, var(--brass) 16%, transparent);
+}
+
 .cs-model-filter,
 .cs-model-filter:focus,
 .cs-model-filter:focus-visible {

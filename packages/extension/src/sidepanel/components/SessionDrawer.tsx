@@ -370,7 +370,7 @@ export function SessionDrawer({
           ? `cs-drawer-overlay fixed inset-y-0 left-0 z-30 max-w-[calc(100%-60px)] shadow-2xl [transition:translate_300ms_ease-out,opacity_300ms_ease-out] ${
               open ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none -translate-x-full opacity-0"
             }`
-          : `relative z-20 shrink-0 translate-x-0 bg-[var(--surface)] ${
+          : `cs-drawer-sidebar relative z-20 shrink-0 translate-x-0 bg-[var(--surface)] ${
               dragging
                 ? "[transition:translate_300ms_ease-out]"
                 : "[transition:translate_300ms_ease-out,width_150ms_ease-out]"
@@ -470,9 +470,9 @@ export function SessionDrawer({
                   return (
                     <li key={session.id} className="group/session" data-session-id={session.id}>
                       <div
-                        className={`flex w-full items-start gap-1.5 px-1.5 py-3.5 ${
-                          highlighted ? "bg-[var(--hover-strong)]" : ""
-                        } ${active && !highlighted ? "bg-[color-mix(in_oklab,var(--brass)_16%,transparent)]" : ""}`}
+                        className="cs-session-row flex w-full items-start gap-1.5 px-1.5 py-3.5"
+                        data-active={active ? "true" : undefined}
+                        data-highlighted={highlighted ? "true" : undefined}
                         onPointerEnter={() => setHighlightId(session.id)}
                       >
                         <span className="flex h-6 w-3.5 shrink-0 items-center justify-center">
