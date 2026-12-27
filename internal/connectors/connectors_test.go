@@ -912,3 +912,24 @@ func TestNotifyCronResultMarksJournalNotification(t *testing.T) {
 		t.Fatalf("unexpected notification journal: %#v", events)
 	}
 }
+
+func TestFeishuPushChatID(t *testing.T) {
+	state := &FeishuState{
+		MainChatID: "oc_main",
+		Bindings: map[string]*FeishuBinding{
+			"oc_group": {ChatID: "oc_group", SessionID: "session-1"},
+		},
+	}
+	if got, err := feishuPushChatID(state, FeishuMainSessionID); err != nil || got != "oc_main" {
+		t.Fatalf("main chat = (%q, %v), want oc_main", got, err)
+	}
+	if got, err := feishuPushChatID(state, "session-1"); err != nil || got != "oc_group" {
+		t.Fatalf("bound session = (%q, %v), want oc_group", got, err)
+	}
+	if _, err := feishuPushChatID(state, "session-2"); err == nil {
+		t.Fatal("expected error for unbound session")
+	}
+	if _, err := feishuPushChatID(&FeishuState{}, FeishuMainSessionID); err == nil {
+		t.Fatal("expected error for missing main chat")
+	}
+}

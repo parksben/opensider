@@ -689,6 +689,52 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 	return removed, nil
 }
 
+func feishuPushChatID(state *FeishuState, sessionID string) (string, error) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return "", errors.New("session id is required")
+	}
+	if sid == FeishuMainSessionID {
+		if state == nil || strings.TrimSpace(state.MainChatID) == "" {
+			return "", errors.New("Feishu main chat is not configured")
+		}
+		return state.MainChatID, nil
+	}
+	binding := BindingBySession(state, sid)
+	if binding == nil || strings.TrimSpace(binding.ChatID) == "" {
+		return "", errors.New("session is not linked to a Feishu chat")
+	}
+	return binding.ChatID, nil
+}
+
+func (d *Daemon) pushMessage(sessionID, markdown string) (map[string]any, error) {
+	_, profile, err := d.feishuConnector()
+	if err != nil {
+		return nil, err
+	}
+	text := strings.TrimSpace(markdown)
+	if text == "" {
+		return nil, errors.New("message is empty")
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil, errors.New("session id is required")
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		return nil, err
+	}
+	chatID, err := feishuPushChatID(state, sid)
+	if err != nil {
+		return nil, err
+	}
+	messageID, err := SendCard(profile, chatID, "", BuildReplyCard(text), "")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"chatId": chatID, "messageId": messageID}, nil
+}
+
 func (d *Daemon) createGroup(ctx context.Context, sessionID, title, cwd, providerID, modelID, acpSessionID, acpSessionProvider, origin string) (map[string]any, error) {
 	connector, profile, err := d.feishuConnector()
 	if err != nil {

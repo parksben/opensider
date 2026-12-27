@@ -454,6 +454,19 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 			return IPCMessage{Error: err.Error()}
 		}
 		return IPCMessage{OK: true, Data: encodeData(result)}
+	case "feishu.pushMessage":
+		var payload struct {
+			SessionID string `json:"sessionId"`
+			Markdown  string `json:"markdown"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		result, err := d.pushMessage(payload.SessionID, payload.Markdown)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(result)}
 	case "feishu.unbind":
 		var payload struct {
 			SessionID string `json:"sessionId"`

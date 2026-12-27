@@ -502,6 +502,10 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		}
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
+	case "feishu.pushMessage":
+		data, err := h.connectorDaemonCall("feishu.pushMessage", payload, 40*time.Second)
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
 	case "feishu.unbind":
 		data, err := h.connectorDaemonCall("feishu.unbind", payload, 10*time.Second)
 		if err != nil {
