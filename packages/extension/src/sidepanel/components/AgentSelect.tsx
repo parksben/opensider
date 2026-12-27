@@ -1,11 +1,11 @@
 import type { AgentInfo } from "@shared";
-import { Bot } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { COMPOSER_ICON_PX } from "../layout";
 import { useRipple } from "../useRipple";
+import { AgentIcon } from "./agent-icons";
 import { OverlayScrollbar } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
@@ -107,7 +107,7 @@ export function AgentSelect({
           open ? "bg-[var(--hover)] text-[var(--text)]" : "text-[var(--muted)]"
         }`}
       >
-        <Bot size={COMPOSER_ICON_PX} className="shrink-0" />
+        <AgentIcon mark={current.mark} size={COMPOSER_ICON_PX} className="shrink-0" />
         <span className="min-w-0 truncate">{current.name}</span>
         {ripples.map((ripple) => (
           <span

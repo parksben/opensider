@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { automationText } from "../automation-copy";
+import { connectorErrorDetail, connectorErrorText } from "../connector-errors";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { FeishuIcon, FigmaIcon, GitHubIcon, GitLabIcon, MeegleIcon } from "./brand-icons";
@@ -47,14 +48,24 @@ type CredentialRow = { key: string; value: string; existing: boolean };
 const inputClass =
   "w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-1.5 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--brass)]";
 
-function ConnectorIcon({ id, icon, size = 18 }: { id: string; icon?: string; size?: number }) {
+function ConnectorIcon({
+  id,
+  icon,
+  size = 18,
+  className,
+}: {
+  id: string;
+  icon?: string;
+  size?: number;
+  className?: string;
+}) {
   const key = `${icon ?? id}`.toLowerCase();
-  if (key === "feishu") return <FeishuIcon size={size} />;
-  if (key === "github") return <GitHubIcon size={size} />;
-  if (key === "gitlab") return <GitLabIcon size={size} />;
-  if (key === "figma") return <FigmaIcon size={size} />;
-  if (key === "meegle") return <MeegleIcon size={size} />;
-  return <Blocks size={size} />;
+  if (key === "feishu") return <FeishuIcon size={size} className={className} />;
+  if (key === "github") return <GitHubIcon size={size} className={className} />;
+  if (key === "gitlab") return <GitLabIcon size={size} className={className} />;
+  if (key === "figma") return <FigmaIcon size={size} className={className} />;
+  if (key === "meegle") return <MeegleIcon size={size} className={className} />;
+  return <Blocks size={size} className={className} />;
 }
 
 function builtinName(locale: Locale, id: string, fallback: string): string {
@@ -234,9 +245,12 @@ export function ConnectorsPage({
                       onClick={() => setSelectedId(view.id)}
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel-2)] text-[var(--text)]">
-                        <ConnectorIcon id={view.id} icon={view.icon} />
-                      </span>
+                      <ConnectorIcon
+                        id={view.id}
+                        icon={view.icon}
+                        size={29}
+                        className="shrink-0 text-[var(--text)]"
+                      />
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text)]">
@@ -421,12 +435,14 @@ function OnboardingBox({
         <span>{onboardingStepText(locale, status.step)}</span>
       </div>
       {status.error ? (
-        <p className="text-[11.5px] leading-relaxed text-[var(--bad)]">{status.error}</p>
+        <p className="text-[11.5px] leading-relaxed text-[var(--bad)]">
+          {connectorErrorText(locale, status.error)}
+        </p>
       ) : null}
       {status.step === "permissions" ? (
         <p className="text-[11px] leading-relaxed text-[var(--muted)]">
           {t(locale, "connectorsPermissionsPending")}
-          {status.permissionsError ? `\n${status.permissionsError}` : ""}
+          {status.permissionsError ? `\n${connectorErrorDetail(locale, status.permissionsError)}` : ""}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-1.5">
@@ -505,7 +521,7 @@ function FeishuDetail({
 
   const start = async (mode: "managed" | "manual") => {
     if (mode === "manual" && (!appId.trim() || !appSecret.trim())) {
-      setError(t(locale, "connectorsSecretPlaceholder"));
+      setError(t(locale, "connectorsAppCredentialsRequired"));
       return;
     }
     setError("");

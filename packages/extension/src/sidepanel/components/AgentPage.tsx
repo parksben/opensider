@@ -1,9 +1,10 @@
 import type { AgentInfo, AgentProgress, HostStatusState } from "@shared";
-import { Bot, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { progressPercent, progressText } from "../progress-label";
+import { AgentIcon } from "./agent-icons";
 import { AgentSetup } from "./AgentSetup";
 import { IconButton } from "./IconButton";
 import { OverlayScrollArea } from "./OverlayScrollbar";
@@ -106,9 +107,11 @@ export function AgentPage({
                   agent.disabled ? "opacity-75" : ""
                 }`}
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)]">
-                  <Bot size={16} />
-                </span>
+                <AgentIcon
+                  mark={agent.mark}
+                  size={26}
+                  className="shrink-0 text-[var(--text)]"
+                />
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text)]">

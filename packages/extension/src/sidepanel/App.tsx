@@ -69,6 +69,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { automationText } from "./automation-copy";
+import { connectorErrorText } from "./connector-errors";
 import { applyLocale, detectBrowserLocale, readCachedLocale, t, type Locale } from "./i18n";
 import { settlePeerProbe } from "./peer-probe";
 import { displayMentionText, mentionsOf } from "./mentions";
@@ -1650,7 +1651,17 @@ export function App() {
       if (msg.ok) {
         pending.resolve(msg.data);
       } else {
-        const error = new Error(msg.error || t(localeRef.current, "connectorsConnectFailed"));
+        const fallbackKey =
+          msg.command === "feishu.createGroup"
+            ? "connectorsGroupCreateFailed"
+            : msg.command === "feishu.mainPrompt"
+              ? "connectorsMainSendFailed"
+              : msg.command === "save"
+                ? "connectorsSaveFailed"
+                : msg.command === "delete"
+                  ? "connectorsDeleteFailed"
+                  : "connectorsConnectFailed";
+        const error = new Error(connectorErrorText(localeRef.current, msg.error, fallbackKey));
         if (msg.command === "feishu.mainPrompt") setError(error.message);
         pending.reject(error);
       }
