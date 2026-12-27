@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/parksben/opensider/internal/automation"
+	"github.com/parksben/opensider/internal/connectors"
 	"github.com/parksben/opensider/internal/host"
 	"github.com/parksben/opensider/internal/install"
 	"github.com/parksben/opensider/internal/paths"
@@ -55,6 +56,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		_ = connectors.UninstallDaemonService()
 	case "version", "--version":
 		// 不带 tag 的 v 前缀，与侧栏、install 输出同一口径（见 internal/version）。
 		fmt.Println(version.Display())
@@ -76,6 +78,8 @@ func main() {
 		os.Exit(sysperm.RunCLI(args[1:]))
 	case "automation":
 		os.Exit(automation.RunCLI(args[1:]))
+	case "connectors":
+		os.Exit(connectors.RunCLI(args[1:]))
 	case "result":
 		// `opensider result <id> [--timeout 120]`：等 browser/results/<id>.json 出现并打印它。
 		// Agent 用它代替 `sleep 5; cat ...` 这类轮询（那种写法的代价是每个命令白等几秒，
@@ -94,7 +98,7 @@ func main() {
 
 func isSubcommand(arg string) bool {
 	switch arg {
-	case "install", "uninstall", "version", "--version", "extension-dir", "pick", "result", "permissions", "automation":
+	case "install", "uninstall", "version", "--version", "extension-dir", "pick", "result", "permissions", "automation", "connectors":
 		return true
 	}
 	return false

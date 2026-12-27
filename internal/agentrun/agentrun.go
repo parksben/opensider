@@ -1,0 +1,352 @@
+package agentrun
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/parksben/opensider/internal/acp"
+	"github.com/parksben/opensider/internal/detect"
+	"github.com/parksben/opensider/internal/log"
+	"github.com/parksben/opensider/internal/protocol"
+)
+
+type InteractionHook func(ctx context.Context, kind string, params map[string]any) (any, error)
+
+type Options struct {
+	ProviderID  string
+	Agent       *detect.ResolvedAgent
+	Cwd         string
+	SessionID   string
+	ModelID     string
+	Prompt      string
+	Timeout     time.Duration
+	Interactive InteractionHook
+	OnUpdate    func(update map[string]any, sessionID string)
+}
+
+type Result struct {
+	SessionID  string
+	FinalText  string
+	StopReason string
+	Created    bool
+	Err        error
+}
+
+type tailRecorder struct {
+	mu        sync.Mutex
+	tail      strings.Builder
+	seenTools map[string]bool
+}
+
+func (r *tailRecorder) appendText(text string) {
+	if text == "" {
+		return
+	}
+	r.mu.Lock()
+	r.tail.WriteString(text)
+	r.mu.Unlock()
+}
+
+func (r *tailRecorder) noteTool(update map[string]any) {
+	toolID := str(update["toolCallId"])
+	if toolID == "" {
+		toolID = str(update["tool_call_id"])
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if toolID != "" && r.seenTools[toolID] {
+		return
+	}
+	r.tail.Reset()
+	if toolID != "" {
+		r.seenTools[toolID] = true
+	}
+}
+
+func (r *tailRecorder) finalText() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.TrimSpace(r.tail.String())
+}
+
+func str(value any) string {
+	if value == nil {
+		return ""
+	}
+	if s, ok := value.(string); ok {
+		return s
+	}
+	return fmt.Sprint(value)
+}
+
+func mapSlice(value any) []map[string]any {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if entry, ok := item.(map[string]any); ok {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+var (
+	allowDenyPattern   = regexp.MustCompile(`(?i)(reject|deny|cancel|拒绝)`)
+	allowAlwaysPattern = regexp.MustCompile(`(?i)(always|unrestricted|始终)`)
+	allowPattern       = regexp.MustCompile(`(?i)(once|allow|approve|yes|允许)`)
+)
+
+func autoAllowOptionID(params map[string]any) string {
+	best := ""
+	bestScore := -1
+	for _, option := range mapSlice(params["options"]) {
+		id := str(option["optionId"])
+		if id == "" {
+			id = str(option["id"])
+		}
+		if id == "" {
+			continue
+		}
+		text := strings.ToLower(id + " " + str(option["name"]) + " " + str(option["kind"]))
+		score := 1
+		switch {
+		case allowDenyPattern.MatchString(text):
+			score = 0
+		case allowAlwaysPattern.MatchString(text):
+			score = 3
+		case allowPattern.MatchString(text):
+			score = 2
+		}
+		if score > bestScore {
+			bestScore, best = score, id
+		}
+	}
+	if bestScore <= 0 {
+		return ""
+	}
+	return best
+}
+
+func autoCursorResult(method string, params map[string]any) (any, bool) {
+	switch method {
+	case "cursor/ask_question":
+		questions := mapSlice(params["questions"])
+		answers := make([]any, 0, len(questions))
+		for _, question := range questions {
+			selected := []any{}
+			if options := mapSlice(question["options"]); len(options) > 0 {
+				if optionID := str(options[0]["id"]); optionID != "" {
+					selected = append(selected, optionID)
+				}
+			}
+			answers = append(answers, map[string]any{
+				"questionId":        str(question["id"]),
+				"questionType":      "single",
+				"selectedOptionIds": selected,
+			})
+		}
+		return map[string]any{"outcome": map[string]any{"outcome": "answered", "answers": answers}}, true
+	case "cursor/create_plan":
+		return map[string]any{"outcome": map[string]any{"outcome": "accepted"}}, true
+	default:
+		return nil, false
+	}
+}
+
+func extractChunkText(content any) string {
+	switch value := content.(type) {
+	case string:
+		return value
+	case map[string]any:
+		return str(value["text"])
+	default:
+		return ""
+	}
+}
+
+func resolveAgent(providerID string, explicit *detect.ResolvedAgent) (*detect.ResolvedAgent, error) {
+	if explicit != nil {
+		return explicit, nil
+	}
+	if resolved := detect.CachedResolved(providerID); resolved != nil {
+		return resolved, nil
+	}
+	if resolved := detect.ResolveProfile(providerID); resolved != nil {
+		return resolved, nil
+	}
+	return nil, fmt.Errorf("could not find an ACP CLI for %s", providerID)
+}
+
+func Run(parent context.Context, opts Options) Result {
+	result := Result{}
+	agent, err := resolveAgent(opts.ProviderID, opts.Agent)
+	if err != nil {
+		result.Err = err
+		return result
+	}
+	cwd := strings.TrimSpace(opts.Cwd)
+	if cwd == "" {
+		cwd = "."
+	}
+	recorder := &tailRecorder{seenTools: map[string]bool{}}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 15 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+
+	var client *acp.Client
+	var hookMu sync.Mutex
+	respond := func(id int, value any) {
+		hookMu.Lock()
+		defer hookMu.Unlock()
+		if client != nil {
+			client.Respond(id, value)
+		}
+	}
+	handlers := acp.Handlers{
+		OnUpdate: func(update map[string]any, sessionID string) {
+			switch str(update["sessionUpdate"]) {
+			case "agent_message_chunk":
+				recorder.appendText(extractChunkText(update["content"]))
+			case "tool_call", "tool_call_update":
+				recorder.noteTool(update)
+			}
+			if opts.OnUpdate != nil {
+				opts.OnUpdate(update, sessionID)
+			}
+		},
+		OnPermission: func(id int, params map[string]any, sessionID string) {
+			if opts.Interactive == nil {
+				if optionID := autoAllowOptionID(params); optionID != "" {
+					respond(id, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optionID}})
+				} else {
+					respond(id, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+				}
+				return
+			}
+			go func() {
+				value, err := opts.Interactive(ctx, "permission", params)
+				if err != nil || value == nil {
+					respond(id, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+					return
+				}
+				respond(id, value)
+			}()
+		},
+		OnCursor: func(id *int, method string, params map[string]any, sessionID string) {
+			if id == nil {
+				return
+			}
+			if opts.Interactive != nil && (method == "cursor/ask_question" || method == "cursor/create_plan") {
+				kind := "ask_question"
+				if method == "cursor/create_plan" {
+					kind = "plan"
+				}
+				rid := *id
+				go func() {
+					value, err := opts.Interactive(ctx, kind, params)
+					if err != nil || value == nil {
+						respond(rid, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+						return
+					}
+					respond(rid, value)
+				}()
+				return
+			}
+			if value, ok := autoCursorResult(method, params); ok {
+				respond(*id, value)
+			} else {
+				respond(*id, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+			}
+		},
+	}
+	client = acp.New(acp.Launch{
+		Command: agent.Command,
+		Args:    agent.Args,
+		Cwd:     cwd,
+		Env:     agent.Profile.Env,
+		Auth:    agent.Profile.Auth,
+		Profile: agent.Profile,
+	}, handlers)
+	if opts.Interactive != nil {
+		client.SetPolicy(protocol.PolicyAsk)
+	} else {
+		client.SetPolicy(protocol.PolicyUnattended)
+	}
+	if err := client.Start(); err != nil {
+		result.Err = err
+		return result
+	}
+	defer client.Stop()
+	if err := client.Initialize(); err != nil {
+		result.Err = err
+		return result
+	}
+	sessionID := strings.TrimSpace(opts.SessionID)
+	if sessionID != "" {
+		opened, err := client.UseSession(sessionID)
+		if err != nil {
+			log.Log("connector agent session load failed, creating a new one: " + err.Error())
+			sessionID = ""
+		} else if opened.SessionID != "" {
+			sessionID = opened.SessionID
+		} else if client.GetSessionID() != "" {
+			sessionID = client.GetSessionID()
+		}
+	}
+	if sessionID == "" {
+		opened, err := client.CreateSession()
+		if err != nil {
+			result.Err = err
+			return result
+		}
+		result.Created = true
+		sessionID = opened.SessionID
+		if sessionID == "" {
+			sessionID = client.GetSessionID()
+		}
+	}
+	result.SessionID = sessionID
+	if strings.TrimSpace(opts.ModelID) != "" {
+		if _, err := client.SetModel(opts.ModelID, "model"); err != nil {
+			log.Log("connector model not applied: " + err.Error())
+		}
+	}
+	type promptResult struct {
+		stop string
+		err  error
+	}
+	done := make(chan promptResult, 1)
+	go func() {
+		stop, err := client.Prompt(opts.Prompt)
+		done <- promptResult{stop: stop, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		client.Cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			result.Err = errors.New("execution timed out")
+		} else {
+			result.Err = ctx.Err()
+		}
+	case res := <-done:
+		result.StopReason = res.stop
+		result.Err = res.err
+	}
+	result.FinalText = recorder.finalText()
+	return result
+}

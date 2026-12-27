@@ -62,6 +62,25 @@ func ReleaseCheckPath() string { return filepath.Join(SidebarHome(), "release-ch
 
 func RuntimeDir() string { return filepath.Join(SidebarHome(), "runtime") }
 
+func ConnectorsDir() string       { return filepath.Join(SidebarHome(), "connectors") }
+func ConnectorConfigPath() string { return filepath.Join(ConnectorsDir(), "connectors.json") }
+func ConnectorStateDir() string   { return filepath.Join(ConnectorsDir(), "state") }
+func ConnectorFeishuDir() string  { return filepath.Join(ConnectorStateDir(), "feishu") }
+func ConnectorJournalDir() string { return filepath.Join(ConnectorFeishuDir(), "journal") }
+func ConnectorMediaDir() string   { return filepath.Join(ConnectorFeishuDir(), "media") }
+func ConnectorDaemonLogPath() string {
+	return filepath.Join(ConnectorsDir(), "daemon.log")
+}
+func ConnectorDaemonSocketPath() string {
+	return filepath.Join(ConnectorsDir(), "daemon.sock")
+}
+func ConnectorDaemonAddrPath() string {
+	return filepath.Join(ConnectorsDir(), "daemon.addr")
+}
+func ConnectorDaemonLockPath() string {
+	return filepath.Join(ConnectorsDir(), "daemon.lock")
+}
+
 // AgentNativeDir is a stable TMPDIR for one Agent CLI so macOS Gatekeeper
 // does not treat every Chrome-spawned extract of the same .node as a new file.
 func AgentNativeDir(agentID string) string {

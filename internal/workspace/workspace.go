@@ -9,6 +9,7 @@ import (
 
 	_ "embed"
 
+	"github.com/parksben/opensider/internal/connectors"
 	"github.com/parksben/opensider/internal/paths"
 	"github.com/parksben/opensider/internal/protocol"
 	"github.com/parksben/opensider/internal/sysperm"
@@ -32,6 +33,9 @@ func Ensure() {
 	_ = os.MkdirAll(paths.OutputsDir(), 0o755)
 	_ = os.MkdirAll(paths.SidebarHome(), 0o755)
 	agentsMD := agentsMDForOS(runtime.GOOS)
+	if appendix := connectors.WorkspaceAppendix(); appendix != "" {
+		agentsMD += appendix
+	}
 	_ = os.WriteFile(paths.AgentsMDPath(), []byte(agentsMD), 0o644)
 	_ = os.WriteFile(paths.ClaudeMDPath(), []byte(agentsMD), 0o644)
 	tools := map[string]any{

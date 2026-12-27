@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/parksben/opensider/internal/acp"
+	"github.com/parksben/opensider/internal/connectors"
 	"github.com/parksben/opensider/internal/detect"
 	"github.com/parksben/opensider/internal/log"
 	"github.com/parksben/opensider/internal/models"
@@ -130,6 +132,16 @@ type Host struct {
 	skillsAt time.Time
 	// forms 是等用户填写的表单（requestUserInput），requestID → 待收尾项。由 h.mu 保护。
 	forms map[string]*pendingForm
+
+	connectorStore            *connectors.Store
+	connectorMu               sync.Mutex
+	connectorCtx              context.Context
+	connectorCancel           context.CancelFunc
+	connectorDaemon           *connectors.IPCClient
+	connectorDaemonStatus     map[string]any
+	connectorOnboarding       map[string]any
+	connectorOnboardingCancel context.CancelFunc
+	connectorClientConfig     map[string]string
 }
 
 func Run() {
@@ -146,6 +158,7 @@ func Run() {
 	h.io = native.New(func(msg map[string]any) {
 		go h.handleExt(msg)
 	})
+	h.initConnectorRuntime()
 	h.main()
 	<-h.io.Done
 	h.mu.Lock()
@@ -1373,6 +1386,8 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		}
 		h.sendModels()
 		return nil
+	case "connectors.command":
+		return h.handleConnectorCommand(msg)
 	case "prompt":
 		return h.handlePrompt(msg)
 	case "selection.run":
@@ -1689,8 +1704,9 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	if skillPrefix != "" {
 		skillPrefix += "\n\n"
 	}
+	connectorPreamble := h.connectorPromptPreamble()
 	turn := h.startAutoArtifactTurn(runtime)
-	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + worktreePromptPreamble() + prefix + str(msg["text"]))
+	stop, err := runtime.client.Prompt(skillPrefix + connectorPreamble + automationPromptPreamble() + worktreePromptPreamble() + prefix + str(msg["text"]))
 	normalStop := err == nil && stop != "cancelled" && stop != "error"
 	var autoItems []protocol.AttachmentItem
 	if normalStop {

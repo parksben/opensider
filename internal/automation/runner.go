@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/parksben/opensider/internal/acp"
+	"github.com/parksben/opensider/internal/connectors"
 	"github.com/parksben/opensider/internal/detect"
 	"github.com/parksben/opensider/internal/log"
 	"github.com/parksben/opensider/internal/paths"
@@ -555,6 +556,9 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 		handoff = buildHandoff(*job)
 	}
 	prompt := buildRunPrompt(*job, handoff)
+	if preamble := connectors.PromptPreamble(paths.RuntimeBinaryPath(), agent.Profile.Name, job.ModelID); strings.TrimSpace(preamble) != "" {
+		prompt = preamble + "\n\n" + prompt
+	}
 
 	var timerMu sync.Mutex
 	timedOut := false
@@ -656,9 +660,11 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	if snapshot.Error != "" {
 		log.Log("automation run failed: " + snapshot.Error)
 	}
+	if err := connectors.NotifyCronResult(job.Name, snapshot.OK, snapshot.FinalText, snapshot.Error); err != nil {
+		log.Log("automation Feishu notification failed: " + err.Error())
+	}
 	return snapshot, nil
 }
-
 
 type activeRunHandle struct {
 	runID string

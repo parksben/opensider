@@ -1,0 +1,894 @@
+package host
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/parksben/opensider/internal/connectors"
+	"github.com/parksben/opensider/internal/log"
+	"github.com/parksben/opensider/internal/paths"
+	"github.com/parksben/opensider/internal/workspace"
+)
+
+func (h *Host) ensureConnectorStore() *connectors.Store {
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
+	if h.connectorStore == nil {
+		h.connectorStore = connectors.NewStore()
+	}
+	return h.connectorStore
+}
+
+func (h *Host) initConnectorRuntime() {
+	ctx, cancel := context.WithCancel(context.Background())
+	h.connectorMu.Lock()
+	h.connectorStore = connectors.NewStore()
+	h.connectorCtx = ctx
+	h.connectorCancel = cancel
+	h.connectorDaemonStatus = map[string]any{}
+	h.connectorClientConfig = map[string]string{}
+	h.connectorMu.Unlock()
+	go h.connectorDaemonLoop(ctx)
+}
+
+func (h *Host) connectorDaemonLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		client, err := connectors.DialIPC()
+		if err != nil {
+			// If Feishu is enabled, make sure the background service/daemon is installed and running.
+			if c, getErr := h.ensureConnectorStore().Get(connectors.IDFeishu); getErr == nil &&
+				c.Enabled && h.ensureConnectorStore().IsConfigured(*c) {
+				if startErr := connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath()); startErr != nil {
+					log.Log("connectors: ensure daemon failed: " + startErr.Error())
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+				continue
+			}
+		}
+		h.connectorMu.Lock()
+		h.connectorDaemon = client
+		config := map[string]string{}
+		for k, v := range h.connectorClientConfig {
+			config[k] = v
+		}
+		h.connectorMu.Unlock()
+		go h.consumeConnectorDaemonEvents(client)
+		if len(config) > 0 {
+			payload := map[string]any{}
+			if v := config["providerId"]; v != "" {
+				payload["providerId"] = v
+			}
+			if v := config["modelId"]; v != "" {
+				payload["modelId"] = v
+			}
+			if v := config["cwd"]; v != "" {
+				payload["cwd"] = v
+			}
+			if raw, err := client.CallTimeout(5*time.Second, "feishu.sync", payload); err == nil {
+				var data map[string]any
+				if json.Unmarshal(raw, &data) == nil {
+					if status, ok := data["status"].(map[string]any); ok {
+						h.setConnectorDaemonStatus(status)
+					}
+				}
+			}
+		} else if raw, err := client.CallTimeout(5*time.Second, "status", nil); err == nil {
+			var data map[string]any
+			if json.Unmarshal(raw, &data) == nil {
+				h.setConnectorDaemonStatus(data)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			client.Close()
+			return
+		case <-client.Closed:
+		}
+		h.connectorMu.Lock()
+		if h.connectorDaemon == client {
+			h.connectorDaemon = nil
+		}
+		h.connectorMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func (h *Host) consumeConnectorDaemonEvents(client *connectors.IPCClient) {
+	for {
+		select {
+		case <-h.connectorCtx.Done():
+			return
+		case <-client.Closed:
+			return
+		case event := <-client.Events:
+			var payload any
+			if len(event.Payload) > 0 {
+				_ = json.Unmarshal(event.Payload, &payload)
+			}
+			if event.Event == "daemon.status" {
+				if status, ok := payload.(map[string]any); ok {
+					h.setConnectorDaemonStatus(status)
+				}
+			}
+			h.send(map[string]any{
+				"type":    "connectors.daemonEvent",
+				"event":   event.Event,
+				"payload": payload,
+			})
+		}
+	}
+}
+
+func (h *Host) setConnectorDaemonStatus(status map[string]any) {
+	h.connectorMu.Lock()
+	h.connectorDaemonStatus = status
+	h.connectorMu.Unlock()
+}
+
+func (h *Host) connectorDaemonCall(command string, payload any, timeout time.Duration) (any, error) {
+	h.connectorMu.Lock()
+	client := h.connectorDaemon
+	h.connectorMu.Unlock()
+	if client == nil {
+		// Try to start the daemon on demand when Feishu is configured.
+		if c, err := h.ensureConnectorStore().Get(connectors.IDFeishu); err == nil &&
+			c.Enabled && h.ensureConnectorStore().IsConfigured(*c) {
+			_ = connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath())
+		}
+		if dialed, err := connectors.DialIPC(); err == nil {
+			h.connectorMu.Lock()
+			h.connectorDaemon = dialed
+			h.connectorMu.Unlock()
+			go h.consumeConnectorDaemonEvents(dialed)
+			client = dialed
+		}
+	}
+	if client == nil {
+		return nil, errors.New("connector daemon is not running; enable Feishu first")
+	}
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	raw, err := client.CallTimeout(timeout, command, payload)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var data any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (h *Host) sendConnectorResult(requestID, command string, data any, err error) {
+	msg := map[string]any{
+		"type":      "connectors.actionResult",
+		"requestId": requestID,
+		"command":   command,
+		"ok":        err == nil,
+	}
+	if data != nil {
+		msg["data"] = data
+	}
+	if err != nil {
+		msg["error"] = err.Error()
+	}
+	h.send(msg)
+}
+
+func (h *Host) sendConnectorsState() {
+	store := h.ensureConnectorStore()
+	views, err := store.Views()
+	if err != nil {
+		views = []connectors.View{}
+	}
+	state, _ := connectors.LoadFeishuState()
+	journals := map[string][]connectors.JournalEvent{}
+	if events, err := connectors.ReadJournal(connectors.FeishuMainSessionID); err == nil && len(events) > 0 {
+		journals[connectors.FeishuMainSessionID] = events
+	}
+	if state != nil {
+		for _, binding := range state.Bindings {
+			if binding == nil || binding.SessionID == "" {
+				continue
+			}
+			if events, err := connectors.ReadJournal(binding.SessionID); err == nil && len(events) > 0 {
+				journals[binding.SessionID] = events
+			}
+		}
+	}
+	h.connectorMu.Lock()
+	onboarding := cloneMap(h.connectorOnboarding)
+	daemonStatus := cloneMap(h.connectorDaemonStatus)
+	h.connectorMu.Unlock()
+	bindings := []connectors.FeishuBinding{}
+	if state != nil {
+		for _, binding := range state.Bindings {
+			if binding != nil {
+				bindings = append(bindings, *binding)
+			}
+		}
+	}
+	h.send(map[string]any{
+		"type":          "connectors.state",
+		"views":         views,
+		"secretBackend": store.SecretBackend(),
+		"feishu": map[string]any{
+			"bindings": bindings,
+			"state":    state,
+			"enabled":  feishuEnabledConfigured(store),
+		},
+		"journals":   journals,
+		"onboarding": onboarding,
+		"daemon":     daemonStatus,
+	})
+}
+
+func feishuEnabledConfigured(store *connectors.Store) bool {
+	c, err := store.Get(connectors.IDFeishu)
+	return err == nil && c.Enabled && store.IsConfigured(*c)
+}
+
+func cloneMap(source map[string]any) map[string]any {
+	if source == nil {
+		return nil
+	}
+	out := make(map[string]any, len(source))
+	for k, v := range source {
+		out[k] = v
+	}
+	return out
+}
+
+func stringMapFromAny(raw any) map[string]string {
+	out := map[string]string{}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return out
+	}
+	for key, value := range m {
+		if s, ok := value.(string); ok {
+			out[key] = s
+		}
+	}
+	return out
+}
+
+func stringSliceFromAny(raw any) []string {
+	arr, ok := raw.([]any)
+	if !ok {
+		if list, ok := raw.([]string); ok {
+			return list
+		}
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func boolPtrFromAny(raw any) *bool {
+	if value, ok := raw.(bool); ok {
+		return &value
+	}
+	return nil
+}
+
+func (h *Host) handleConnectorCommand(msg map[string]any) error {
+	requestID := str(msg["requestId"])
+	command := str(msg["command"])
+	payload, _ := msg["payload"].(map[string]any)
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	store := h.ensureConnectorStore()
+	switch command {
+	case "state":
+		h.sendConnectorsState()
+		h.sendConnectorResult(requestID, command, nil, nil)
+		return nil
+	case "save":
+		id := str(payload["id"])
+		enabled := boolPtrFromAny(payload["enabled"])
+		custom, isCustom := payload["custom"].(map[string]any)
+		var view connectors.View
+		var err error
+		if isCustom {
+			input := connectors.CustomInput{
+				ID:             id,
+				Name:           str(custom["name"]),
+				Description:    str(custom["description"]),
+				Instructions:   str(custom["instructions"]),
+				CredentialKeys: stringSliceFromAny(custom["credentialKeys"]),
+				Secrets:        stringMapFromAny(custom["secrets"]),
+				ClearSecrets:   stringSliceFromAny(custom["clearSecrets"]),
+				Enabled:        enabled,
+			}
+			var saved *connectors.Connector
+			saved, err = store.SaveCustom(input)
+			if err == nil && saved != nil {
+				view = store.ViewOf(*saved)
+			}
+		} else if id == "" {
+			err = errors.New("connector id is required")
+		} else {
+			var saved *connectors.Connector
+			saved, err = store.SaveBuiltin(
+				id,
+				stringMapFromAny(payload["config"]),
+				stringMapFromAny(payload["secrets"]),
+				stringSliceFromAny(payload["clearSecrets"]),
+				enabled,
+			)
+			if err == nil && saved != nil {
+				view = store.ViewOf(*saved)
+			}
+		}
+		if err != nil {
+			h.sendConnectorResult(requestID, command, nil, err)
+			return nil
+		}
+		workspace.Ensure()
+		if id == connectors.IDFeishu {
+			go h.afterFeishuChanged()
+		}
+		h.sendConnectorsState()
+		h.sendConnectorResult(requestID, command, map[string]any{"view": view}, nil)
+		return nil
+	case "delete":
+		id := str(payload["id"])
+		if err := store.DeleteCustom(id); err != nil {
+			h.sendConnectorResult(requestID, command, nil, err)
+			return nil
+		}
+		workspace.Ensure()
+		h.sendConnectorsState()
+		h.sendConnectorResult(requestID, command, map[string]any{"deleted": id}, nil)
+		return nil
+	case "feishu.start":
+		mode := str(payload["mode"])
+		if mode == "" {
+			mode = "managed"
+		}
+		appID := str(payload["appId"])
+		appSecret := str(payload["appSecret"])
+		if mode == "manual" && (strings.TrimSpace(appID) == "" || strings.TrimSpace(appSecret) == "") {
+			h.sendConnectorResult(requestID, command, nil, errors.New("App ID and App Secret are required"))
+			return nil
+		}
+		h.cancelConnectorOnboarding()
+		ctx, cancel := context.WithCancel(context.Background())
+		h.connectorMu.Lock()
+		h.connectorOnboardingCancel = cancel
+		h.connectorMu.Unlock()
+		h.setConnectorOnboarding(map[string]any{
+			"connector": "feishu",
+			"step":      "starting",
+			"mode":      mode,
+			"updatedAt": time.Now().UnixMilli(),
+		})
+		go h.runFeishuOnboarding(ctx, mode, appID, appSecret)
+		h.sendConnectorResult(requestID, command, map[string]any{"started": true}, nil)
+		return nil
+	case "feishu.recheck":
+		go h.recheckFeishuOnboarding()
+		h.sendConnectorResult(requestID, command, map[string]any{"started": true}, nil)
+		return nil
+	case "feishu.cancel":
+		h.cancelConnectorOnboarding()
+		status := map[string]any{"connector": "feishu", "step": "cancelled", "updatedAt": time.Now().UnixMilli()}
+		h.setConnectorOnboarding(status)
+		h.sendConnectorResult(requestID, command, status, nil)
+		return nil
+	case "meegle.start":
+		host := strings.TrimSpace(str(payload["host"]))
+		if host == "" {
+			host = "project.feishu.cn"
+		}
+		h.cancelConnectorOnboarding()
+		ctx, cancel := context.WithCancel(context.Background())
+		h.connectorMu.Lock()
+		h.connectorOnboardingCancel = cancel
+		h.connectorMu.Unlock()
+		h.setConnectorOnboarding(map[string]any{
+			"connector": "meegle",
+			"step":      "starting",
+			"host":      host,
+			"updatedAt": time.Now().UnixMilli(),
+		})
+		go h.runMeegleOnboarding(ctx, host)
+		h.sendConnectorResult(requestID, command, map[string]any{"started": true}, nil)
+		return nil
+	case "meegle.cancel":
+		h.cancelConnectorOnboarding()
+		status := map[string]any{"connector": "meegle", "step": "cancelled", "updatedAt": time.Now().UnixMilli()}
+		h.setConnectorOnboarding(status)
+		h.sendConnectorResult(requestID, command, status, nil)
+		return nil
+	case "clientConfig":
+		cfg := map[string]string{}
+		if v := strings.TrimSpace(str(payload["providerId"])); v != "" {
+			cfg["providerId"] = v
+		}
+		if v := strings.TrimSpace(str(payload["modelId"])); v != "" {
+			cfg["modelId"] = v
+		}
+		if v := strings.TrimSpace(str(payload["cwd"])); v != "" {
+			cfg["cwd"] = v
+		} else if dir := paths.WorkspaceDir(); dir != "" {
+			cfg["cwd"] = dir
+		}
+		h.connectorMu.Lock()
+		for k, v := range cfg {
+			h.connectorClientConfig[k] = v
+		}
+		h.connectorMu.Unlock()
+		if raw, err := h.connectorDaemonCall("feishu.mainConfig", map[string]any{
+			"providerId": cfg["providerId"], "modelId": cfg["modelId"], "cwd": cfg["cwd"],
+		}, 5*time.Second); err != nil {
+			log.Log("connectors: sync client config failed: " + err.Error())
+		} else {
+			_ = raw
+		}
+		h.sendConnectorResult(requestID, command, nil, nil)
+		return nil
+	case "feishu.createGroup":
+		data, err := h.connectorDaemonCall("feishu.createGroup", payload, 60*time.Second)
+		if err == nil {
+			h.sendConnectorsState()
+		}
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
+	case "feishu.unbind":
+		data, err := h.connectorDaemonCall("feishu.unbind", payload, 10*time.Second)
+		if err != nil {
+			// Fallback: remove from state file directly when daemon is not running.
+			if state, loadErr := connectors.LoadFeishuState(); loadErr == nil {
+				chatID := str(payload["chatId"])
+				sessionID := str(payload["sessionId"])
+				if chatID == "" && sessionID != "" {
+					if b := connectors.BindingBySession(state, sessionID); b != nil {
+						chatID = b.ChatID
+					}
+				}
+				if chatID != "" {
+					if b := connectors.RemoveBinding(state, chatID); b != nil {
+						_ = connectors.SaveFeishuState(state)
+						if b.Origin == "bridge" {
+							_ = connectors.ClearJournal(b.SessionID)
+						}
+						data = map[string]any{"removed": b}
+						err = nil
+					}
+				}
+			}
+		}
+		if err == nil {
+			h.sendConnectorsState()
+		}
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
+	case "feishu.respondToAll":
+		data, err := h.connectorDaemonCall("feishu.respondToAll", payload, 10*time.Second)
+		if err == nil {
+			h.sendConnectorsState()
+		}
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
+	case "feishu.refreshGroups":
+		data, err := h.connectorDaemonCall("feishu.refreshGroups", payload, 50*time.Second)
+		if err == nil {
+			h.sendConnectorsState()
+		}
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
+	case "feishu.mainPrompt":
+		data, err := h.connectorDaemonCall("feishu.mainPrompt", payload, 10*time.Second)
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
+	default:
+		h.sendConnectorResult(requestID, command, nil, fmt.Errorf("unknown connector command %q", command))
+		return nil
+	}
+}
+
+func (h *Host) afterFeishuChanged() {
+	store := h.ensureConnectorStore()
+	c, err := store.Get(connectors.IDFeishu)
+	if err == nil && c.Enabled && store.IsConfigured(*c) {
+		if err := connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath()); err != nil {
+			log.Log("connectors: ensure service failed: " + err.Error())
+		}
+	}
+	if raw, err := h.connectorDaemonCall("feishu.reload", nil, 10*time.Second); err == nil {
+		_ = raw
+	}
+	h.sendConnectorsState()
+}
+
+func (h *Host) cancelConnectorOnboarding() {
+	h.connectorMu.Lock()
+	cancel := h.connectorOnboardingCancel
+	h.connectorOnboardingCancel = nil
+	h.connectorMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (h *Host) setConnectorOnboarding(status map[string]any) {
+	h.connectorMu.Lock()
+	h.connectorOnboarding = status
+	h.connectorMu.Unlock()
+	h.send(map[string]any{
+		"type":       "connectors.onboarding",
+		"onboarding": status,
+	})
+}
+
+func (h *Host) updateConnectorOnboarding(updates map[string]any) {
+	h.connectorMu.Lock()
+	if h.connectorOnboarding == nil {
+		h.connectorOnboarding = map[string]any{}
+	}
+	for k, v := range updates {
+		h.connectorOnboarding[k] = v
+	}
+	if _, ok := h.connectorOnboarding["updatedAt"]; !ok {
+		h.connectorOnboarding["updatedAt"] = time.Now().UnixMilli()
+	} else {
+		h.connectorOnboarding["updatedAt"] = time.Now().UnixMilli()
+	}
+	status := cloneMap(h.connectorOnboarding)
+	h.connectorMu.Unlock()
+	h.send(map[string]any{
+		"type":       "connectors.onboarding",
+		"onboarding": status,
+	})
+}
+
+func (h *Host) failConnectorOnboarding(connector, message string) {
+	h.updateConnectorOnboarding(map[string]any{
+		"connector": connector,
+		"step":      "error",
+		"error":     message,
+	})
+	h.sendConnectorsState()
+}
+
+func (h *Host) runFeishuOnboarding(ctx context.Context, mode, appID, appSecret string) {
+	store := h.ensureConnectorStore()
+	if _, err := connectors.EnsureLarkCLI(true); err != nil {
+		h.failConnectorOnboarding("feishu", err.Error())
+		return
+	}
+	profile := ""
+	permissionLink := ""
+	switch mode {
+	case "manual":
+		appID = strings.TrimSpace(appID)
+		profile = connectors.FeishuProfileForAppID(appID)
+		permissionLink = connectors.FeishuLauncherURL(appID)
+		h.updateConnectorOnboarding(map[string]any{
+			"connector": "feishu",
+			"step":      "configuring",
+			"mode":      mode,
+			"appId":     appID,
+		})
+		if err := connectors.ConfigureManual(profile, appID, appSecret); err != nil {
+			h.failConnectorOnboarding("feishu", err.Error())
+			return
+		}
+		if _, err := store.SaveBuiltin(connectors.IDFeishu, map[string]string{
+			"profile":        profile,
+			"appId":          appID,
+			"authMode":       "manual",
+			"permissionLink": permissionLink,
+		}, map[string]string{"appSecret": appSecret}, nil, nil); err != nil {
+			h.failConnectorOnboarding("feishu", err.Error())
+			return
+		}
+	default:
+		mode = "managed"
+		profile = connectors.NewFeishuProfileName()
+		h.updateConnectorOnboarding(map[string]any{
+			"connector": "feishu",
+			"step":      "creating",
+			"mode":      mode,
+		})
+		createdAppID, err := connectors.StartManagedConfigInit(profile, func(url string) {
+			h.updateConnectorOnboarding(map[string]any{
+				"connector":   "feishu",
+				"step":        "creating",
+				"mode":        mode,
+				"creationUrl": url,
+			})
+		})
+		if err != nil {
+			h.failConnectorOnboarding("feishu", err.Error())
+			return
+		}
+		appID = createdAppID
+		permissionLink = connectors.FeishuLauncherURL(appID)
+		if _, err := store.SaveBuiltin(connectors.IDFeishu, map[string]string{
+			"profile":        profile,
+			"appId":          appID,
+			"authMode":       "managed",
+			"permissionLink": permissionLink,
+		}, nil, nil, nil); err != nil {
+			h.failConnectorOnboarding("feishu", err.Error())
+			return
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return
+	}
+	auth, err := connectors.StartAuth(profile)
+	if err != nil {
+		h.failConnectorOnboarding("feishu", err.Error())
+		return
+	}
+	h.updateConnectorOnboarding(map[string]any{
+		"connector":      "feishu",
+		"step":           "authorize",
+		"mode":           mode,
+		"appId":          appID,
+		"profile":        profile,
+		"permissionLink": permissionLink,
+		"authUrl":        auth.VerifyURL,
+		"userCode":       auth.UserCode,
+		"manual":         mode == "manual",
+	})
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- connectors.WaitAuth(profile, auth.DeviceCode, 10*time.Minute)
+	}()
+	select {
+	case <-ctx.Done():
+		return
+	case err := <-waitDone:
+		if err != nil {
+			h.failConnectorOnboarding("feishu", err.Error())
+			return
+		}
+	}
+	h.finishFeishuAuthorization(ctx, mode, profile, appID, permissionLink)
+}
+
+func (h *Host) recheckFeishuOnboarding() {
+	store := h.ensureConnectorStore()
+	c, err := store.Get(connectors.IDFeishu)
+	if err != nil {
+		h.failConnectorOnboarding("feishu", err.Error())
+		return
+	}
+	profile := strings.TrimSpace(c.Config["profile"])
+	appID := strings.TrimSpace(c.Config["appId"])
+	mode := c.Config["authMode"]
+	if mode == "" {
+		mode = "managed"
+	}
+	permissionLink := c.Config["permissionLink"]
+	if permissionLink == "" && appID != "" {
+		permissionLink = connectors.FeishuLauncherURL(appID)
+	}
+	h.updateConnectorOnboarding(map[string]any{
+		"connector": "feishu",
+		"step":      "verifying",
+		"mode":      mode,
+		"appId":     appID,
+	})
+	h.finishFeishuAuthorization(context.Background(), mode, profile, appID, permissionLink)
+}
+
+func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, appID, permissionLink string) {
+	if ctx.Err() != nil {
+		return
+	}
+	store := h.ensureConnectorStore()
+	info, err := connectors.AuthStatus(profile, true)
+	if err != nil {
+		h.failConnectorOnboarding("feishu", err.Error())
+		return
+	}
+	if !info.IsAuthorized() {
+		h.updateConnectorOnboarding(map[string]any{
+			"connector":      "feishu",
+			"step":           "authorize",
+			"mode":           mode,
+			"appId":          appID,
+			"profile":        profile,
+			"permissionLink": permissionLink,
+			"error":          "Feishu account is not authorized yet",
+		})
+		return
+	}
+	if strings.TrimSpace(info.UserOpenID) == "" {
+		h.failConnectorOnboarding("feishu", "Feishu authorization succeeded but user open_id was missing")
+		return
+	}
+	failures := connectors.CheckEventSubscriptions(profile)
+	if len(failures) > 0 {
+		details := make([]string, 0, len(failures))
+		for key, msg := range failures {
+			details = append(details, key+": "+msg)
+		}
+		if _, err := store.SaveBuiltin(connectors.IDFeishu, map[string]string{
+			"profile":        profile,
+			"appId":          appID,
+			"authMode":       mode,
+			"permissionLink": permissionLink,
+			"ownerOpenId":    info.UserOpenID,
+			"ownerName":      info.UserName,
+			"permissionsOk":  "0",
+		}, nil, nil, nil); err != nil {
+			log.Log("connectors: save partial Feishu config failed: " + err.Error())
+		}
+		h.updateConnectorOnboarding(map[string]any{
+			"connector":        "feishu",
+			"step":             "permissions",
+			"mode":             mode,
+			"appId":            appID,
+			"profile":          profile,
+			"permissionLink":   permissionLink,
+			"permissionsError": strings.Join(details, "\n"),
+			"manual":           mode == "manual",
+		})
+		h.sendConnectorsState()
+		return
+	}
+	enabledTrue := true
+	if _, err := store.SaveBuiltin(connectors.IDFeishu, map[string]string{
+		"profile":        profile,
+		"appId":          appID,
+		"authMode":       mode,
+		"permissionLink": permissionLink,
+		"ownerOpenId":    info.UserOpenID,
+		"ownerName":      info.UserName,
+		"permissionsOk":  "1",
+		"authorized":     "1",
+	}, nil, nil, &enabledTrue); err != nil {
+		h.failConnectorOnboarding("feishu", err.Error())
+		return
+	}
+	workspace.Ensure()
+	daemonWarning := ""
+	if err := connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath()); err != nil {
+		daemonWarning = err.Error()
+		log.Log("connectors: ensure service failed: " + err.Error())
+	}
+	go h.afterFeishuChanged()
+	h.updateConnectorOnboarding(map[string]any{
+		"connector":      "feishu",
+		"step":           "done",
+		"mode":           mode,
+		"appId":          appID,
+		"profile":        profile,
+		"permissionLink": permissionLink,
+		"ownerName":      info.UserName,
+		"daemonWarning":  daemonWarning,
+	})
+	h.sendConnectorsState()
+}
+
+func (h *Host) runMeegleOnboarding(ctx context.Context, hostName string) {
+	store := h.ensureConnectorStore()
+	if _, err := connectors.EnsureMeegleCLI(true); err != nil {
+		h.failConnectorOnboarding("meegle", err.Error())
+		return
+	}
+	profile := connectors.MeegleProfileForHost(hostName)
+	h.updateConnectorOnboarding(map[string]any{
+		"connector": "meegle",
+		"step":      "configuring",
+		"host":      hostName,
+		"profile":   profile,
+	})
+	if err := connectors.EnsureMeegleProfile(hostName, profile); err != nil {
+		h.failConnectorOnboarding("meegle", err.Error())
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	auth, err := connectors.StartMeegleAuth(profile, hostName)
+	if err != nil {
+		h.failConnectorOnboarding("meegle", err.Error())
+		return
+	}
+	h.updateConnectorOnboarding(map[string]any{
+		"connector": "meegle",
+		"step":      "authorize",
+		"host":      hostName,
+		"profile":   profile,
+		"authUrl":   auth.VerifyURL,
+		"userCode":  auth.UserCode,
+	})
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- connectors.WaitMeegleAuth(profile, auth) }()
+	select {
+	case <-ctx.Done():
+		return
+	case err := <-waitDone:
+		if err != nil {
+			h.failConnectorOnboarding("meegle", err.Error())
+			return
+		}
+	}
+	status, err := connectors.GetMeegleAuthStatus(profile)
+	if err != nil {
+		h.failConnectorOnboarding("meegle", err.Error())
+		return
+	}
+	if !status.Authenticated {
+		h.failConnectorOnboarding("meegle", "Meegle authorization did not complete")
+		return
+	}
+	enabledTrue := true
+	if _, err := store.SaveBuiltin(connectors.IDMeegle, map[string]string{
+		"host":          hostName,
+		"profile":       profile,
+		"authenticated": "1",
+	}, nil, nil, &enabledTrue); err != nil {
+		h.failConnectorOnboarding("meegle", err.Error())
+		return
+	}
+	workspace.Ensure()
+	h.updateConnectorOnboarding(map[string]any{
+		"connector": "meegle",
+		"step":      "done",
+		"host":      hostName,
+		"profile":   profile,
+	})
+	h.sendConnectorsState()
+}
+
+func (h *Host) connectorPromptPreamble() string {
+	h.mu.Lock()
+	driverName := ""
+	if h.currentAgent != nil {
+		driverName = h.currentAgent.Profile.Name
+	}
+	modelName := ""
+	if h.catalog.CurrentID != "" && !strings.EqualFold(h.catalog.CurrentID, "auto") {
+		modelName = h.catalog.CurrentID
+	}
+	h.mu.Unlock()
+	preamble := connectors.PromptPreamble(paths.RuntimeBinaryPath(), driverName, modelName)
+	if strings.TrimSpace(preamble) == "" {
+		return ""
+	}
+	return preamble + "\n\n"
+}
+
+func randomHex(n int) string {
+	buf := make([]byte, n)
+	_, _ = rand.Read(buf)
+	return hex.EncodeToString(buf)
+}
