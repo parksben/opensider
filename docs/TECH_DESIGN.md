@@ -1345,3 +1345,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 
 - The message action push button's monochrome `FeishuIcon` uses `brightness-150` in the default state to compensate for its filled-block optical weight; the colored hover overlay remains unchanged.
 - While `pushing` is true, the button renders `LoaderCircle` with `animate-spin` instead of the pulsing Feishu mark; the button's disabled opacity only applies to the empty-markdown case so the spinner stays clearly visible during the request.
+
+## Group welcome stays Feishu-only (2026-12-28 continued)
+
+- `createGroup` stops calling `appendJournalMessage` for the group welcome card (the card is still sent via `SendCard` to the new Feishu group). Add a `feishu-welcome.ts` helper identifying group welcome IDs (`welcome-*` except `welcome-main`); `persist.hydrateSession` filters them from persisted/restored sessions and `App.journalMessageToChat` skips them from `connectors.state`/daemon journal merges, so both new and existing group welcome rows disappear from the OpenSider UI. Update the daemon integration test to assert no group welcome is journaled.
