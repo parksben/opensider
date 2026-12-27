@@ -45,7 +45,7 @@ export function applyLocale(locale: Locale): void {
 
 const copy = {
   en: {
-    emptyHint: "Send a message to start chatting with Agent about this page",
+    emptyHint: "What can I help you with?",
     starting: "starting",
     connecting: "connecting",
     offline: "offline",
@@ -338,7 +338,7 @@ const copy = {
     toolOther: "Tool",
   },
   zh: {
-    emptyHint: "发送消息，开始与 Agent 就网页内容聊天",
+    emptyHint: "有什么可以帮你？",
     starting: "启动中",
     connecting: "连接中",
     offline: "离线",

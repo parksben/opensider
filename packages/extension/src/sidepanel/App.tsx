@@ -3016,6 +3016,12 @@ export function App() {
 
   const openArtifactPreview = useCallback((item: AttachmentItem) => {
     const params = new URLSearchParams({ path: item.path, name: item.name });
+    const panelWindow = isPanelWindow();
+    if (panelWindow) {
+      params.set("back", "1");
+      window.location.assign(chrome.runtime.getURL(`src/preview/index.html?${params.toString()}`));
+      return;
+    }
     const url = chrome.runtime.getURL(`src/preview/index.html?${params.toString()}`);
     void chrome.tabs.create({ url, active: true });
   }, []);

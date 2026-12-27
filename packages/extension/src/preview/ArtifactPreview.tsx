@@ -1,8 +1,11 @@
+import { ChevronLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { HostToExt } from "@shared";
+import { automationText } from "../sidepanel/automation-copy";
 import { connectSidebar } from "../sidepanel/bridge";
 import { ImageViewer } from "../sidepanel/components/ImagePreview";
 import { Markdown } from "../sidepanel/components/Markdown";
+import { RippleButton } from "../sidepanel/components/RippleButton";
 import { bytesFromBase64Chunks } from "../sidepanel/image-preview";
 import { detectBrowserLocale, readCachedLocale, t, type Locale } from "../sidepanel/i18n";
 
@@ -16,6 +19,7 @@ const params = new URLSearchParams(window.location.search);
 const path = params.get("path") ?? "";
 const name = params.get("name") || path.split(/[\\/]/).pop() || path;
 const locale: Locale = readCachedLocale() ?? detectBrowserLocale();
+const canGoBack = params.get("back") === "1";
 
 function extensionOf(value: string): string {
   const base = value.split(/[\\/]/).pop() ?? "";
@@ -139,6 +143,14 @@ export function ArtifactPreview() {
     setAttempt((value) => value + 1);
   }, []);
 
+  const goBack = useCallback(() => {
+    if (window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    window.close();
+  }, []);
+
   useEffect(() => {
     document.title = name ? `${name} · OpenSider` : "OpenSider";
     document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
@@ -197,11 +209,24 @@ export function ArtifactPreview() {
   return (
     <div className="preview-shell">
       <header className="preview-header">
-        <div className="preview-title" title={path}>
-          {name}
-        </div>
-        <div className="preview-path" title={path}>
-          {path}
+        {canGoBack ? (
+          <RippleButton
+            hoverBg={false}
+            className="preview-back"
+            aria-label={automationText(locale).back}
+            title={automationText(locale).back}
+            onClick={goBack}
+          >
+            <ChevronLeft size={16} aria-hidden />
+          </RippleButton>
+        ) : null}
+        <div className="preview-heading">
+          <div className="preview-title" title={path}>
+            {name}
+          </div>
+          <div className="preview-path" title={path}>
+            {path}
+          </div>
         </div>
       </header>
       <main className={`preview-main${frame ? " is-frame" : ""}${image ? " is-image" : ""}`}>{body}</main>

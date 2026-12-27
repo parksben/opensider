@@ -18,10 +18,35 @@ body {
 }
 
 .preview-header {
+  display: flex;
   flex: none;
+  align-items: flex-start;
+  gap: 10px;
   padding: 18px 24px 14px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
+}
+
+.preview-back {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin: -4px 0 0 -6px;
+  border-radius: 999px;
+  color: var(--text);
+  transition: background-color 120ms ease;
+}
+
+.preview-back:hover {
+  background: var(--hover);
+}
+
+.preview-heading {
+  min-width: 0;
+  flex: 1;
 }
 
 .preview-title {

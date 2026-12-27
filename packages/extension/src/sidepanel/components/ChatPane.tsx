@@ -34,6 +34,7 @@ import {
 } from "../file-drop";
 import { stripEnvPrompt, textOf, type AgentMode } from "../persist";
 import { detectDesktopOs } from "../platform";
+import { isPanelWindow } from "../panel-host";
 import { useRipple } from "../useRipple";
 import type { QueuedMessage } from "../queued-message";
 import { AttachMenu } from "./AttachMenu";
@@ -890,7 +891,13 @@ export function ChatPane({
           items={artifacts ?? []}
           onReveal={(path) => onRevealArtifact?.(path)}
           onOpenDirectory={(path) => onOpenArtifactDir?.(path)}
-          onPreview={(item) => onPreviewArtifact?.(item)}
+          onPreview={(item) => {
+            if (isPanelWindow() && item.kind === "image") {
+              setPreview({ name: item.name, path: item.path });
+              return;
+            }
+            onPreviewArtifact?.(item);
+          }}
           canPreview={(item) => canPreviewArtifact?.(item) ?? false}
         />
         <QueuedMessageList
