@@ -509,6 +509,7 @@ export type FeishuState = {
   mainAcpSessionId?: string;
   mainAcpSessionProvider?: string;
   mainNeedsContext?: boolean;
+  mainLastNoticeId?: string;
   bindings?: Record<string, FeishuBinding>;
 };
 

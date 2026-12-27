@@ -48,6 +48,7 @@ type FeishuState struct {
 	MainACPSessionID       string                    `json:"mainAcpSessionId,omitempty"`
 	MainACPSessionProvider string                    `json:"mainAcpSessionProvider,omitempty"`
 	MainNeedsContext       bool                      `json:"mainNeedsContext,omitempty"`
+	MainLastNoticeID       string                    `json:"mainLastNoticeId,omitempty"`
 	MainCwd                string                    `json:"mainCwd,omitempty"`
 	Bindings               map[string]*FeishuBinding `json:"bindings"`
 }

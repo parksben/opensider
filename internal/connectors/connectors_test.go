@@ -857,3 +857,58 @@ func TestBuildReplyCardHasNoHeader(t *testing.T) {
 		t.Fatalf("unexpected markdown block: %#v", block)
 	}
 }
+
+func TestCollectMainNoticeContextTracksDeliveredNotices(t *testing.T) {
+	events := []JournalEvent{
+		{Type: "message", ID: "cron-msg-1", Role: "assistant", Text: "定时任务「日报」执行成功：ok", Source: "notification"},
+		{Type: "message", ID: "u1", Role: "user", Text: "hello"},
+		{Type: "message", ID: "a1", Role: "assistant", Text: "hi"},
+		{Type: "message", ID: "cron-msg-2", Role: "assistant", Text: "定时任务「周报」执行失败：boom", Source: "notification"},
+		{Type: "message", ID: "cron-msg-3", Role: "assistant", Text: "legacy notice"},
+		{Type: "message", ID: "u2", Role: "user", Text: "current question"},
+	}
+	text, lastID := collectMainNoticeContext(events, "cron-msg-1", "u2")
+	if !strings.Contains(text, "周报") || !strings.Contains(text, "legacy notice") {
+		t.Fatalf("expected undelivered notices, got %q", text)
+	}
+	if strings.Contains(text, "日报") || strings.Contains(text, "current question") {
+		t.Fatalf("delivered notice or current message leaked: %q", text)
+	}
+	if lastID != "cron-msg-3" {
+		t.Fatalf("lastID = %q, want cron-msg-3", lastID)
+	}
+	text, lastID = collectMainNoticeContext(events, "cron-msg-3", "u2")
+	if text != "" || lastID != "" {
+		t.Fatalf("all notices delivered, got text=%q lastID=%q", text, lastID)
+	}
+}
+
+func TestNotifyCronResultMarksJournalNotification(t *testing.T) {
+	setupTestHome(t)
+	installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		MainChatID:  "oc_main",
+		Bindings:    map[string]*FeishuBinding{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := NotifyCronResult("每日巡检", true, "全部正常", ""); err != nil {
+		t.Fatal(err)
+	}
+	events, err := ReadJournal(FeishuMainSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Source != "notification" || !strings.Contains(events[0].Text, "每日巡检") {
+		t.Fatalf("unexpected notification journal: %#v", events)
+	}
+}

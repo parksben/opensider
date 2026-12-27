@@ -1092,11 +1092,21 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 	}
 	injectedMainContext := false
+	mainNoticeLastID := ""
 	if task.Kind == "main" && acpSessionID == "" && state != nil && state.MainNeedsContext {
 		injectedMainContext = true
 		if events, readErr := ReadJournal(FeishuMainSessionID); readErr == nil {
+			mainNoticeLastID = latestMainNoticeID(events, task.MessageID)
 			if contextText := BuildJournalContext(events, task.MessageID); contextText != "" {
 				prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + userPrompt
+			}
+		}
+	}
+	if task.Kind == "main" && !injectedMainContext && state != nil {
+		if events, readErr := ReadJournal(FeishuMainSessionID); readErr == nil {
+			if noticeText, lastID := collectMainNoticeContext(events, state.MainLastNoticeID, task.MessageID); noticeText != "" {
+				mainNoticeLastID = lastID
+				prompt = preamble + "\n\n[Task result notifications — sent to this chat since your last reply. Do not mention this wrapper. Use them as context when answering follow-up questions about those tasks.]\n\n" + noticeText + "\n\n" + userPrompt
 			}
 		}
 	}
@@ -1120,10 +1130,20 @@ func (d *Daemon) processTask(task *chatTask) {
 	if result.SessionID != "" && result.SessionID != acpSessionID {
 		d.updateChatSessionID(task, agent.Profile.ID, modelID, cwd, result.SessionID)
 	}
-	if injectedMainContext && result.SessionID != "" {
-		if latest, loadErr := LoadFeishuState(); loadErr == nil && latest.MainNeedsContext {
-			latest.MainNeedsContext = false
-			_ = SaveFeishuState(latest)
+	if result.SessionID != "" {
+		if latest, loadErr := LoadFeishuState(); loadErr == nil {
+			changed := false
+			if injectedMainContext && latest.MainNeedsContext {
+				latest.MainNeedsContext = false
+				changed = true
+			}
+			if mainNoticeLastID != "" && result.Err == nil && latest.MainLastNoticeID != mainNoticeLastID {
+				latest.MainLastNoticeID = mainNoticeLastID
+				changed = true
+			}
+			if changed {
+				_ = SaveFeishuState(latest)
+			}
 		}
 	}
 }
