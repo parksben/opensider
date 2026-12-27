@@ -42,6 +42,13 @@ body,
   gap: 2px;
 }
 
+.editor-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
 .editor-title-field {
   display: flex;
   min-width: 0;
@@ -83,7 +90,7 @@ body,
 }
 
 .editor-title-input {
-  width: clamp(140px, 30vw, 360px);
+  width: clamp(120px, 20vw, 220px);
   min-width: 0;
   border: 0;
   outline: none;
@@ -171,25 +178,36 @@ body,
     border-color 120ms ease;
 }
 
-.editor-back {
+.editor-back,
+.editor-title-edit {
   display: inline-flex;
   width: 28px;
   height: 28px;
   flex: none;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel-2);
+  border-radius: 999px;
   color: var(--text);
   transition:
     background-color 120ms ease,
-    border-color 120ms ease;
+    opacity 120ms ease;
 }
 
-.editor-back:hover {
-  border-color: color-mix(in oklab, var(--brass) 45%, var(--line));
-  background: color-mix(in oklab, var(--brass) 10%, var(--panel));
+.editor-back:hover,
+.editor-title-edit:hover {
+  background: var(--hover);
+}
+
+.editor-title-edit {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.editor-topbar:hover .editor-title-edit,
+.editor-topbar:focus-within .editor-title-edit,
+.editor-title-edit:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .editor-action:hover:not(:disabled) {
