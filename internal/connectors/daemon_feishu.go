@@ -564,7 +564,7 @@ func shouldRespondGroup(binding *FeishuBinding, mentionsBot, atAll bool) bool {
 	if binding == nil {
 		return false
 	}
-	if binding.MemberCount <= 1 {
+	if binding.MemberCount == 1 {
 		return true
 	}
 	if mentionsBot {

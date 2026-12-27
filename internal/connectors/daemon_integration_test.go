@@ -93,6 +93,13 @@ func TestShouldRespondGroupRules(t *testing.T) {
 	if !shouldRespondGroup(single, false, true) {
 		t.Fatal("single-user group should respond to @all")
 	}
+	unknown := &FeishuBinding{}
+	if shouldRespondGroup(unknown, false, false) {
+		t.Fatal("unknown member count must not auto-respond without @")
+	}
+	if !shouldRespondGroup(unknown, true, false) {
+		t.Fatal("unknown member count should still respond to explicit @bot")
+	}
 	multi := &FeishuBinding{MemberCount: 2}
 	if shouldRespondGroup(multi, false, false) {
 		t.Fatal("multi-user group must not respond without @")
