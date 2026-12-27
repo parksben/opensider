@@ -1378,3 +1378,8 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - `Header` uses an absolute-centered title overlay over a flex row of left/right control groups; measure both groups via refs + `ResizeObserver`, set symmetric inline padding to `max(leftWidth, rightWidth) + 24px` so the title stays truly centered with ≥24px clearance and ellipsizes via `min-w-0 truncate`.
 - Empty-state greeting spacing: `mb-4` -> `mb-6` (16px -> 24px) above the centered composer.
 - Header title overlay expands to viewport bounds using measured horizontal overflow (including the right NavRail), with symmetric padding derived from side control widths + overflow + 24px so the title centers on the full window/viewport rather than the header row alone.
+
+## Nav rail two-tone icons (2026-12-28 continued)
+
+- Add `nav-icons.tsx` with six iconfont SVG components: sessions `#45168322`, crons `#45168326`, quicks `#45168360`, connectors `#45168717`, agent `#45168739`, settings `#45168372`. Drop the `#D8D8D8` transparent boundary rects; paint primary paths with `currentColor` and accent paths with `var(--brass)` so light/dark themes and active states stay legible.
+- `NavRail` switches `ITEMS` icon type from `LucideIcon` to a local SVG component typed with `size`/`className`, keeping 18px sizing, active background/text color, unread dots, tooltips, aria attributes, the divider and full-color `FeishuIcon` entry unchanged.
