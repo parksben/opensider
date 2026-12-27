@@ -145,6 +145,11 @@ func TestDaemonCreateGroupAndInteractionCallback(t *testing.T) {
 	if !strings.Contains(string(rawLog), "--profile opensider-test im +chat-create") {
 		t.Fatalf("profile was not passed to lark-cli: %s", rawLog)
 	}
+	for _, want := range []string{"--owner ou_owner", "--users ou_owner", "--set-bot-manager"} {
+		if !strings.Contains(string(rawLog), want) {
+			t.Fatalf("expected %q in lark-cli invocation: %s", want, rawLog)
+		}
+	}
 
 	// Interaction: permission card -> user clicks allow -> ACP response shape.
 	hook := d.makeInteractionHook("opensider-test", "oc_123", "", "session-1", map[string]bool{"ou_owner": true})

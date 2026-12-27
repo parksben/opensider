@@ -674,8 +674,8 @@ func CreateChat(profile, name, ownerOpenID string) (ChatInfo, error) {
 	if strings.TrimSpace(name) != "" {
 		args = append(args, "--name", name)
 	}
-	if strings.TrimSpace(ownerOpenID) != "" {
-		args = append(args, "--users", ownerOpenID)
+	if owner := strings.TrimSpace(ownerOpenID); owner != "" {
+		args = append(args, "--owner", owner, "--users", owner)
 	}
 	out, _, err := runLark(profile, args, larkOptions{timeout: 30 * time.Second})
 	if err != nil {
