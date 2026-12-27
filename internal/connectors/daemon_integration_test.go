@@ -438,3 +438,51 @@ func TestRewindMainSessionCancelsActiveTaskSilently(t *testing.T) {
 		t.Fatal("rewind should mark the cancelled task silent")
 	}
 }
+
+func TestDaemonPushMessage(t *testing.T) {
+	setupTestHome(t)
+	logPath, _ := installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		MainChatID:  "oc_main",
+		Bindings: map[string]*FeishuBinding{
+			"oc_group": {ChatID: "oc_group", SessionID: "session-1", Name: "Group"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	res, err := d.pushMessage("session-1", "hello **group**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["chatId"] != "oc_group" || res["messageId"] != "om_card_1" {
+		t.Fatalf("unexpected group push result: %#v", res)
+	}
+	res, err = d.pushMessage(FeishuMainSessionID, "hello main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["chatId"] != "oc_main" {
+		t.Fatalf("unexpected main push result: %#v", res)
+	}
+	if _, err := d.pushMessage("session-missing", "nope"); err == nil {
+		t.Fatal("expected error for unbound session")
+	}
+	logged, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(logged)
+	if !strings.Contains(text, "oc_group") || !strings.Contains(text, "oc_main") || !strings.Contains(text, "hello **group**") {
+		t.Fatalf("unexpected lark log: %s", text)
+	}
+}
