@@ -2134,14 +2134,22 @@ const MessageFrame = memo(
                 label={t(locale, "pushToFeishu")}
                 disabled={!markdown || pushing}
                 onClick={() => void pushMessage()}
-                className={`rounded p-1 disabled:opacity-40 ${
+                className={`group/push rounded p-1 disabled:opacity-40 ${
                   pushed ? "text-[var(--ok)]" : "text-[var(--muted)] hover:text-[var(--text)]"
                 }`}
               >
                 {pushed ? (
                   <Check size={12} />
                 ) : (
-                  <FeishuIcon size={14} className={pushing ? "animate-pulse" : undefined} />
+                  <span className="relative block h-3.5 w-3.5" aria-hidden="true">
+                    <FeishuIcon size={14} mono className={`absolute inset-0 ${pushing ? "animate-pulse" : ""}`} />
+                    <FeishuIcon
+                      size={14}
+                      className={`absolute inset-0 opacity-0 transition-opacity group-hover/push:opacity-100 ${
+                        pushing ? "animate-pulse" : ""
+                      }`}
+                    />
+                  </span>
                 )}
               </IconButton>
             ) : null}
