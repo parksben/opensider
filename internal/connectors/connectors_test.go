@@ -675,6 +675,7 @@ func TestParseGitLabStatus(t *testing.T) {
 
 func TestFeishuStagedConnectAndAutoConfig(t *testing.T) {
 	setupTestHome(t)
+	t.Cleanup(func() { time.Sleep(300 * time.Millisecond) })
 	binDir := t.TempDir()
 	apiLog := filepath.Join(t.TempDir(), "lark-api.log")
 	larkScript := `#!/bin/sh
@@ -757,6 +758,7 @@ esac
 
 func TestMeegleStagedConnect(t *testing.T) {
 	setupTestHome(t)
+	t.Cleanup(func() { time.Sleep(300 * time.Millisecond) })
 	binDir := t.TempDir()
 	meegleScript := `#!/bin/sh
 case "$*" in

@@ -653,6 +653,7 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	h.sendModels()
 	h.sendAgents()
 	h.sendHello()
+	h.syncConnectorMainConfig(map[string]string{"providerId": resolved.Profile.ID})
 	h.setHostState("ready", "")
 	return nil
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parksben/opensider/internal/paths"
 )
 
 func installStubLarkCLI(t *testing.T) (logPath string, binDir string) {
@@ -28,6 +30,12 @@ case "$*" in
     ;;
   *"+messages-send"*)
     printf '%s\n' '{"code":0,"data":{"message_id":"om_card_1"}}'
+    ;;
+  *"im reactions create"*)
+    printf '%s\n' '{"code":0,"data":{"reaction_id":"reaction_1"}}'
+    ;;
+  *"im reactions delete"*)
+    printf '%s\n' '{"code":0}'
     ;;
   *)
     printf '%s\n' '{"code":0}'
@@ -182,5 +190,100 @@ func TestDaemonCreateGroupAndInteractionCallback(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("interaction callback did not resolve the hook")
+	}
+}
+
+func TestMainChatReactionAddedOnReceipt(t *testing.T) {
+	setupTestHome(t)
+	logPath, binDir := installStubLarkCLI(t)
+	t.Setenv("PATH", binDir)
+	if err := os.MkdirAll(paths.SidebarHome(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	allDisabled := `{"ids":["cursor","opencode","copilot","codebuddy","claude","codex","gemini","qwen","kimi","iflow","trae","qoder","hermes"]}`
+	if err := os.WriteFile(filepath.Join(paths.SidebarHome(), "disabled-agents.json"), []byte(allDisabled), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{OwnerOpenID: "ou_owner", OwnerName: "Owner", Bindings: map[string]*FeishuBinding{}}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	d.handleP2PMessage("opensider-test", map[string]any{}, "om_human_1", "oc_main", "ou_owner", "text", map[string]any{"text": "在吗"}, BotIdentity{OpenID: "ou_bot", Name: "OpenSider"})
+	deadline := time.Now().Add(4 * time.Second)
+	var logText string
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(logPath)
+		if err == nil {
+			logText = string(raw)
+			if strings.Contains(logText, "im reactions create") && strings.Contains(logText, "im reactions delete") && strings.Contains(logText, "+messages-send") {
+				break
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !strings.Contains(logText, "im reactions create") {
+		t.Fatalf("main chat message did not get an immediate reaction: %s", logText)
+	}
+	if !strings.Contains(logText, "OnIt") || !strings.Contains(logText, "om_human_1") {
+		t.Fatalf("reaction did not target the message with OnIt: %s", logText)
+	}
+	if createAt, sendAt, deleteAt := strings.Index(logText, "im reactions create"), strings.Index(logText, "+messages-send"), strings.Index(logText, "im reactions delete"); createAt < 0 || sendAt < 0 || deleteAt < 0 || !(createAt < sendAt && sendAt < deleteAt) {
+		t.Fatalf("unexpected reaction lifecycle order:\n%s", logText)
+	}
+	events, err := ReadJournal(FeishuMainSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundUser := false
+	for _, event := range events {
+		if event.Role == "user" && event.Text == "在吗" {
+			foundUser = true
+		}
+	}
+	if !foundUser {
+		t.Fatalf("main chat user message was not journaled: %#v", events)
+	}
+}
+
+func TestResolveAgentForChatSkipsDisabledAgents(t *testing.T) {
+	home := setupTestHome(t)
+	t.Setenv("PATH", t.TempDir())
+	cursorPath := filepath.Join(home, ".local", "bin", "agent")
+	opencodePath := filepath.Join(home, ".opencode", "bin", "opencode")
+	for _, path := range []string{cursorPath, opencodePath} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	disabledPath := filepath.Join(paths.SidebarHome(), "disabled-agents.json")
+	if err := os.MkdirAll(filepath.Dir(disabledPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disabledPath, []byte(`{"ids":["cursor"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	agent, model, driver := d.resolveAgentForChat("", "stale-model")
+	if agent == nil || agent.Profile.ID != "opencode" || model != "" || driver != "OpenCode" {
+		t.Fatalf("expected enabled OpenCode fallback without stale model, got agent=%#v model=%q driver=%q", agent, model, driver)
+	}
+	agent, model, _ = d.resolveAgentForChat("cursor", "stale-model")
+	if agent == nil || agent.Profile.ID != "opencode" || model != "" {
+		t.Fatalf("disabled cursor must not be launched, got agent=%#v model=%q", agent, model)
+	}
+	agent, model, _ = d.resolveAgentForChat("opencode", "deepseek/test")
+	if agent == nil || agent.Profile.ID != "opencode" || model != "deepseek/test" {
+		t.Fatalf("explicit enabled provider/model should be honored, got agent=%#v model=%q", agent, model)
 	}
 }

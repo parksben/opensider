@@ -67,6 +67,9 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 			config[k] = v
 		}
 		h.connectorMu.Unlock()
+		if config["providerId"] == "" {
+			config["providerId"] = h.connectorProviderFallback()
+		}
 		go h.consumeConnectorDaemonEvents(client)
 		if len(config) > 0 {
 			payload := map[string]any{}
@@ -142,6 +145,41 @@ func (h *Host) setConnectorDaemonStatus(status map[string]any) {
 	h.connectorMu.Lock()
 	h.connectorDaemonStatus = status
 	h.connectorMu.Unlock()
+}
+
+func (h *Host) connectorProviderFallback() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.currentAgent != nil {
+		return strings.TrimSpace(h.currentAgent.Profile.ID)
+	}
+	return ""
+}
+
+func (h *Host) syncConnectorMainConfig(fields map[string]string) {
+	h.connectorMu.Lock()
+	if h.connectorClientConfig == nil {
+		h.connectorClientConfig = map[string]string{}
+	}
+	for k, v := range fields {
+		if v = strings.TrimSpace(v); v != "" {
+			h.connectorClientConfig[k] = v
+		}
+	}
+	payload := map[string]any{}
+	for _, key := range []string{"providerId", "modelId", "cwd"} {
+		if v := h.connectorClientConfig[key]; v != "" {
+			payload[key] = v
+		}
+	}
+	client := h.connectorDaemon
+	h.connectorMu.Unlock()
+	if client == nil || len(payload) == 0 {
+		return
+	}
+	if _, err := client.CallTimeout(5*time.Second, "feishu.mainConfig", payload); err != nil {
+		log.Log("connectors: sync client config failed: " + err.Error())
+	}
 }
 
 func (h *Host) connectorDaemonCall(command string, payload any, timeout time.Duration) (any, error) {
@@ -454,18 +492,7 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		} else if dir := paths.WorkspaceDir(); dir != "" {
 			cfg["cwd"] = dir
 		}
-		h.connectorMu.Lock()
-		for k, v := range cfg {
-			h.connectorClientConfig[k] = v
-		}
-		h.connectorMu.Unlock()
-		if raw, err := h.connectorDaemonCall("feishu.mainConfig", map[string]any{
-			"providerId": cfg["providerId"], "modelId": cfg["modelId"], "cwd": cfg["cwd"],
-		}, 5*time.Second); err != nil {
-			log.Log("connectors: sync client config failed: " + err.Error())
-		} else {
-			_ = raw
-		}
+		h.syncConnectorMainConfig(cfg)
 		h.sendConnectorResult(requestID, command, nil, nil)
 		return nil
 	case "feishu.createGroup":

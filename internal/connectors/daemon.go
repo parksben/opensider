@@ -44,6 +44,7 @@ type chatTask struct {
 	ModelID          string
 	Cwd              string
 	ReactionID       string
+	reactionDone     chan struct{}
 	UseReaction      bool
 	Allowed          map[string]bool
 	Origin           string
@@ -546,12 +547,19 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 		state.OwnerName = ownerName
 		changed = true
 	}
-	if strings.TrimSpace(providerID) != "" && state.MainProviderID != providerID {
-		state.MainProviderID = providerID
+	trimmedProvider := strings.TrimSpace(providerID)
+	trimmedModel := strings.TrimSpace(modelID)
+	if trimmedProvider != "" && state.MainProviderID != trimmedProvider {
+		state.MainProviderID = trimmedProvider
+		state.MainACPSessionID = ""
+		state.MainACPSessionProvider = ""
+		if trimmedModel == "" {
+			state.MainModelID = ""
+		}
 		changed = true
 	}
-	if strings.TrimSpace(modelID) != "" && state.MainModelID != modelID {
-		state.MainModelID = modelID
+	if trimmedModel != "" && state.MainModelID != trimmedModel {
+		state.MainModelID = trimmedModel
 		changed = true
 	}
 	if strings.TrimSpace(cwd) != "" && state.MainCwd != cwd {

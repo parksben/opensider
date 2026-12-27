@@ -311,6 +311,50 @@ func (d *Daemon) currentBot() BotIdentity {
 	return d.bot
 }
 
+func (d *Daemon) startTaskReaction(profile string, task *chatTask) {
+	if task == nil || !task.UseReaction || strings.TrimSpace(task.MessageID) == "" {
+		return
+	}
+	done := make(chan struct{})
+	task.reactionDone = done
+	messageID := task.MessageID
+	go func() {
+		defer close(done)
+		reactionID, err := AddReaction(profile, messageID, "OnIt")
+		if err != nil {
+			log.Log("connectors: add reaction failed: " + err.Error())
+			return
+		}
+		task.ReactionID = reactionID
+	}()
+}
+
+func (d *Daemon) waitTaskReaction(task *chatTask) {
+	if task != nil && task.reactionDone != nil {
+		<-task.reactionDone
+	}
+}
+
+func (d *Daemon) removeTaskReaction(profile string, task *chatTask) {
+	if task == nil {
+		return
+	}
+	d.waitTaskReaction(task)
+	if strings.TrimSpace(task.ReactionID) == "" {
+		return
+	}
+	targetProfile := strings.TrimSpace(profile)
+	if targetProfile == "" {
+		targetProfile = strings.TrimSpace(task.Profile)
+	}
+	if targetProfile != "" {
+		if err := RemoveReaction(targetProfile, task.MessageID, task.ReactionID); err != nil {
+			log.Log("connectors: remove reaction failed: " + err.Error())
+		}
+	}
+	task.ReactionID = ""
+}
+
 func (d *Daemon) handleMessageEvent(event map[string]any) {
 	_, profile, err := d.feishuConnector()
 	if err != nil {
@@ -406,8 +450,10 @@ func (d *Daemon) handleP2PMessage(profile string, event map[string]any, messageI
 		SenderID:    senderID,
 		SenderName:  state.OwnerName,
 		Profile:     profile,
+		UseReaction: true,
 		Allowed:     allowed,
 	}
+	d.startTaskReaction(profile, task)
 	d.enqueueTask(task)
 }
 
@@ -476,6 +522,7 @@ func (d *Daemon) handleGroupMessage(profile string, event map[string]any, messag
 		Allowed:     allowed,
 		Origin:      binding.Origin,
 	}
+	d.startTaskReaction(profile, task)
 	d.enqueueTask(task)
 }
 
@@ -852,26 +899,36 @@ func (d *Daemon) enqueueMainPrompt(text, messageID, providerID, modelID, cwd str
 }
 
 func (d *Daemon) resolveAgentForChat(providerID, modelID string) (*detect.ResolvedAgent, string, string) {
-	provider := strings.TrimSpace(providerID)
-	if provider != "" {
-		if resolved := detect.CachedResolved(provider); resolved != nil {
-			return resolved, strings.TrimSpace(modelID), resolved.Profile.Name
+	requested := strings.TrimSpace(providerID)
+	disabled := disabledAgentIDs()
+	resolve := func(id string) *detect.ResolvedAgent {
+		id = strings.TrimSpace(id)
+		if id == "" || disabled[id] {
+			return nil
 		}
-		if resolved := detect.ResolveProfile(provider); resolved != nil {
+		if resolved := detect.CachedResolved(id); resolved != nil {
+			return resolved
+		}
+		return detect.ResolveProfile(id)
+	}
+	if requested != "" && !disabled[requested] {
+		if resolved := resolve(requested); resolved != nil {
 			return resolved, strings.TrimSpace(modelID), resolved.Profile.Name
 		}
 	}
 	for _, profile := range detect.Profiles() {
-		if resolved := detect.CachedResolved(profile.ID); resolved != nil {
-			return resolved, strings.TrimSpace(modelID), resolved.Profile.Name
+		if disabled[profile.ID] {
+			continue
+		}
+		if resolved := resolve(profile.ID); resolved != nil {
+			chosenModel := strings.TrimSpace(modelID)
+			if profile.ID != requested {
+				chosenModel = ""
+			}
+			return resolved, chosenModel, resolved.Profile.Name
 		}
 	}
-	for _, profile := range detect.Profiles() {
-		if resolved := detect.ResolveProfile(profile.ID); resolved != nil {
-			return resolved, strings.TrimSpace(modelID), resolved.Profile.Name
-		}
-	}
-	return nil, strings.TrimSpace(modelID), ""
+	return nil, "", ""
 }
 
 func (d *Daemon) processTask(task *chatTask) {
@@ -880,9 +937,7 @@ func (d *Daemon) processTask(task *chatTask) {
 	}
 	_, profile, err := d.feishuConnector()
 	if err != nil {
-		if task.UseReaction && task.MessageID != "" {
-			_ = RemoveReaction(profile, task.MessageID, task.ReactionID)
-		}
+		d.removeTaskReaction("", task)
 		return
 	}
 	if task.Profile != "" {
@@ -896,12 +951,10 @@ func (d *Daemon) processTask(task *chatTask) {
 		state, _ = LoadFeishuState()
 		bindingSnapshot = BindingBySession(state, task.SessionID)
 		if bindingSnapshot == nil {
-			if task.UseReaction && task.MessageID != "" {
-				_ = RemoveReaction(profile, task.MessageID, task.ReactionID)
-			}
+			d.removeTaskReaction(profile, task)
 			return
 		}
-		task.ProviderID = firstNonEmpty(task.ProviderID, bindingSnapshot.ProviderID)
+		task.ProviderID = firstNonEmpty(task.ProviderID, bindingSnapshot.ProviderID, bindingSnapshot.ACPSessionProvider)
 		task.ModelID = firstNonEmpty(task.ModelID, bindingSnapshot.ModelID)
 		task.Cwd = firstNonEmpty(task.Cwd, bindingSnapshot.Cwd)
 	} else {
@@ -909,7 +962,7 @@ func (d *Daemon) processTask(task *chatTask) {
 		if state == nil {
 			state = &FeishuState{Bindings: map[string]*FeishuBinding{}}
 		}
-		task.ProviderID = firstNonEmpty(task.ProviderID, state.MainProviderID)
+		task.ProviderID = firstNonEmpty(task.ProviderID, state.MainProviderID, state.MainACPSessionProvider)
 		task.ModelID = firstNonEmpty(task.ModelID, state.MainModelID)
 		task.Cwd = firstNonEmpty(task.Cwd, state.MainCwd)
 	}
@@ -939,11 +992,9 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 	}
 
-	if task.UseReaction && task.MessageID != "" {
-		if reactionID, err := AddReaction(profile, task.MessageID, "OnIt"); err == nil {
-			task.ReactionID = reactionID
-			defer RemoveReaction(profile, task.MessageID, task.ReactionID)
-		}
+	d.waitTaskReaction(task)
+	if strings.TrimSpace(task.ReactionID) != "" {
+		defer d.removeTaskReaction(profile, task)
 	}
 
 	agent, modelID, driverName := d.resolveAgentForChat(task.ProviderID, task.ModelID)
@@ -977,9 +1028,13 @@ func (d *Daemon) processTask(task *chatTask) {
 	_ = os.MkdirAll(cwd, 0o755)
 	acpSessionID := ""
 	if task.Kind == "group" && bindingSnapshot != nil {
-		acpSessionID = bindingSnapshot.ACPSessionID
+		if bindingSnapshot.ACPSessionID != "" && (bindingSnapshot.ACPSessionProvider == "" || bindingSnapshot.ACPSessionProvider == agent.Profile.ID) {
+			acpSessionID = bindingSnapshot.ACPSessionID
+		}
 	} else if task.Kind == "main" && state != nil {
-		acpSessionID = state.MainACPSessionID
+		if state.MainACPSessionID != "" && (state.MainACPSessionProvider == "" || state.MainACPSessionProvider == agent.Profile.ID) {
+			acpSessionID = state.MainACPSessionID
+		}
 	}
 	sessionID := task.SessionID
 	d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": true})
