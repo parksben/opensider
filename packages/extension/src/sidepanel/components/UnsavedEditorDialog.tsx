@@ -51,16 +51,18 @@ export function UnsavedEditorDialog({
         </div>
         <div className="flex flex-col gap-3 px-3 py-3">
           <p className="m-0 text-[12px] leading-relaxed text-[var(--text)]">{text.unsavedChangesMessage}</p>
-          <div className="flex flex-wrap justify-end gap-1.5">
-            <RippleButton hoverBg={false} autoFocus onClick={onCancel} className={secondaryBtn}>
-              {text.cancel}
-            </RippleButton>
+          <div className="flex items-center justify-between gap-1.5">
             <RippleButton hoverBg={false} onClick={onDiscard} className={dangerBtn}>
-              {text.discardAndExit}
+              {text.discard}
             </RippleButton>
-            <RippleButton variant="primary" hoverBg={false} onClick={onSave} className={primaryBtn}>
-              {text.saveAndExit}
-            </RippleButton>
+            <div className="flex items-center gap-1.5">
+              <RippleButton hoverBg={false} autoFocus onClick={onCancel} className={secondaryBtn}>
+                {text.cancel}
+              </RippleButton>
+              <RippleButton variant="primary" hoverBg={false} onClick={onSave} className={primaryBtn}>
+                {text.save}
+              </RippleButton>
+            </div>
           </div>
         </div>
       </div>
