@@ -8,8 +8,8 @@ const ITEMS: Array<{ id: MainTab; label: MessageKey; icon: LucideIcon }> = [
   { id: "sessions", label: "drawerTabSessions", icon: MessageSquare },
   { id: "crons", label: "navCrons", icon: Clock },
   { id: "quicks", label: "navQuicks", icon: Zap },
-  { id: "agent", label: "navAgent", icon: Bot },
   { id: "connectors", label: "navConnectors", icon: Plug },
+  { id: "agent", label: "navAgent", icon: Bot },
   { id: "settings", label: "drawerTabSettings", icon: Settings },
 ];
 

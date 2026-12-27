@@ -25,6 +25,7 @@ import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { FeishuIcon, FigmaIcon, GitHubIcon, GitLabIcon, MeegleIcon } from "./brand-icons";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FullscreenTextarea } from "./FullscreenTextarea";
 import { IconButton } from "./IconButton";
 import { ModalShell } from "./ModalShell";
 import { OverlayScrollArea } from "./OverlayScrollbar";
@@ -1001,15 +1002,18 @@ function CustomConnectorModal({
             autoComplete="off"
           />
         </label>
-        <label className="flex flex-col gap-1 text-[11px] text-[var(--muted)]">
-          {t(locale, "connectorsCustomInstructions")}
-          <textarea
-            className={`${inputClass} min-h-[7rem] resize-y leading-relaxed`}
+        <div className="flex flex-col gap-1 text-[11px] text-[var(--muted)]">
+          <span>{t(locale, "connectorsCustomInstructions")}</span>
+          <FullscreenTextarea
+            locale={locale}
+            title={name.trim() || t(locale, "connectorsCustomInstructions")}
             value={instructions}
-            onChange={(event) => setInstructions(event.target.value)}
+            onChange={setInstructions}
             placeholder={t(locale, "connectorsCustomInstructionsHint")}
+            minHeightClass="min-h-[132px]"
+            fullscreenHint="page"
           />
-        </label>
+        </div>
         <div className="flex items-center justify-between">
           <span className="text-[11px] text-[var(--muted)]">{t(locale, "connectorsCredentialKeys")}</span>
           <RippleButton
