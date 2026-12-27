@@ -1353,3 +1353,8 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Feishu group owner on creation (2026-12-28 continued)
 
 - `CreateChat` passes `--owner <owner open_id>` together with `--users <owner open_id>` while keeping `--set-bot-manager`; Feishu's `POST /open-apis/im/v1/chats` then creates the group with the authorized user as `owner_id` and the bot as manager. Update the daemon integration test to assert the create command includes both flags. Existing bindings are reused unchanged.
+
+## Other-user access toggle and Feishu group card layout (2026-12-28 continued)
+
+- `FeishuBinding` adds `respondToOthers` (Go + TS shared type), default false; daemon IPC `feishu.respondToOthers` updates and broadcasts the binding, Host forwards it like `feishu.respondToAll`. In `handleGroupMessage`, resolve owner open_id/name from connector config then Feishu state; if `senderID` is another user and `respondToOthers` is false, return before task enqueue/reaction (when the message explicitly mentions the bot, send the plain-text denial with owner name, fallback `管理员`); owner/unknown-owner/empty-sender remain allowed. Add Go tests for the access rule and denial text plus an integration test asserting the denial is sent and no task is queued.
+- Connectors page renders both checkboxes before their labels and uses `justify-end` for the open/unbind action row; new i18n key `connectorsRespondToOthers` (`是否响应其他用户` / `Respond to other users`); fallback binding in `App.tsx` sets `respondToOthers: false`.
