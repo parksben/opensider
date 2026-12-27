@@ -1431,3 +1431,9 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Spin the Feishu chat button icon while pending (2026-12-28 continued)
 
 - `FeishuChatButton` keeps rendering `FeishuIcon` and adds `animate-spin` to it while `busy` is true (group creation/binding pending); the button stays disabled with its existing opacity and layout unchanged.
+
+## Inject current Feishu group context into group prompts (2026-12-28 continued)
+
+- `daemon_feishu.go` adds `feishuGroupPromptContext(task, binding)` and prepends it to group task prompts in `processTask`: `[Current Feishu group chat]` with `chat_id`, `chat_name` (`task.ChatName` with `binding.Name` fallback), and a rule that references such as "this group"/"当前群"/"这个群"/"本群" mean this chat and should use its `chat_id` directly without listing unrelated groups unless the user names one.
+- `prompt.go` Feishu connector skill adds the same current-chat rule so actions like dissolve/rename/members operate on the supplied current `chat_id` instead of enumerating all bound sessions.
+- Tests cover the group context helper (group/main/empty), binding-name fallback, and the Feishu skill wording.
