@@ -15,11 +15,12 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  ShieldCheck,
+  Search,
   Trash2,
   Unplug,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { automationText } from "../automation-copy";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { FeishuIcon, FigmaIcon, GitHubIcon, GitLabIcon, MeegleIcon } from "./brand-icons";
@@ -111,18 +112,25 @@ export function ConnectorsPage({
   const [deleting, setDeleting] = useState<ConnectorView>();
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState<string>();
+  const [filter, setFilter] = useState("");
 
   const views = data?.views ?? [];
   const selected = selectedId ? views.find((item) => item.id === selectedId) : undefined;
+  const automationCopy = automationText(locale);
+  const needle = filter.trim().toLowerCase();
+  const visibleViews = views.filter((view) => {
+    if (!needle) return true;
+    const name = view.kind === "builtin" ? builtinName(locale, view.id, view.name) : view.name;
+    const description =
+      view.kind === "builtin"
+        ? builtinDescription(locale, view.id, view.description)
+        : view.description || t(locale, "connectorsCustom");
+    return `${name}\n${view.id}\n${description}`.toLowerCase().includes(needle);
+  });
 
   useEffect(() => {
     if (selectedId && !views.some((item) => item.id === selectedId)) setSelectedId(undefined);
   }, [selectedId, views]);
-
-  const refresh = () => {
-    setError(undefined);
-    void onCommand("state").catch(() => undefined);
-  };
 
   const toggleEnabled = async (view: ConnectorView) => {
     if (!view.configured && !view.enabled) {
@@ -157,142 +165,161 @@ export function ConnectorsPage({
   };
 
   return (
-    <OverlayScrollArea wrapperClassName="min-h-0 min-w-0 flex-1">
-      <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-3 px-3.5 py-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-[12px] leading-relaxed text-[var(--muted)]">
-              {t(locale, "connectorsSubtitle")}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <IconButton
-              label={t(locale, "connectorsReconnect")}
-              onClick={refresh}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
-            >
-              <RefreshCw size={13} />
-            </IconButton>
+    <>
+      <div className="shrink-0 px-3.5 pb-2.5 pt-4">
+        <div className="mx-auto w-full max-w-[38rem]">
+          <div className="flex items-center gap-2 px-0.5">
+            <div className="relative min-w-0 flex-1">
+              <Search
+                size={13}
+                aria-hidden
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+              />
+              <input
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                placeholder={automationCopy.filterByName}
+                aria-label={automationCopy.filterByName}
+                className="h-9 w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:border-[var(--brass)]"
+              />
+            </div>
             <RippleButton
+              hoverBg={false}
               onClick={() => {
                 setCreatingCustom(true);
                 setEditingCustom(undefined);
               }}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1.5 text-[12px] text-[var(--text)] hover:border-[var(--brass)]"
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
             >
               <Plus size={13} />
               {t(locale, "connectorsAddCustom")}
             </RippleButton>
           </div>
         </div>
-        {error ? (
-          <p className="rounded-lg border border-[var(--bad)]/40 bg-[var(--bad)]/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--bad)]">
-            {error}
-          </p>
-        ) : null}
-        {!data ? (
-          <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-4 text-[12px] text-[var(--muted)]">
-            <LoaderCircle size={14} className="animate-spin" />
-            {hostReady ? t(locale, "connectorsVerifying") : t(locale, "connectorsDaemonNotRunning")}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {views.map((view) => {
-              const name = view.kind === "builtin" ? builtinName(locale, view.id, view.name) : view.name;
-              const description =
-                view.kind === "builtin"
-                  ? builtinDescription(locale, view.id, view.description)
-                  : view.description || t(locale, "connectorsCustom");
-              const busy = busyId === view.id;
-              return (
-                <div
-                  key={view.id}
-                  data-connector-card={view.id}
-                  className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-2.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedId(view.id)}
-                    className="flex min-w-0 flex-1 items-start gap-3 text-left"
+      </div>
+      <OverlayScrollArea wrapperClassName="min-h-0 min-w-0 flex-1">
+        <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 pb-4">
+          {error ? (
+            <p className="rounded-lg border border-[var(--bad)]/40 bg-[var(--bad)]/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--bad)]">
+              {error}
+            </p>
+          ) : null}
+          {!data ? (
+            <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-4 text-[12px] text-[var(--muted)]">
+              <LoaderCircle size={14} className="animate-spin" />
+              {hostReady ? t(locale, "connectorsVerifying") : t(locale, "connectorsDaemonNotRunning")}
+            </div>
+          ) : visibleViews.length === 0 ? (
+            <p className="m-0 px-4 py-8 text-center text-[11.5px] text-[var(--muted)]">
+              {automationCopy.notFound}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {visibleViews.map((view) => {
+                const name = view.kind === "builtin" ? builtinName(locale, view.id, view.name) : view.name;
+                const description =
+                  view.kind === "builtin"
+                    ? builtinDescription(locale, view.id, view.description)
+                    : view.description || t(locale, "connectorsCustom");
+                const busy = busyId === view.id;
+                return (
+                  <div
+                    key={view.id}
+                    data-connector-card={view.id}
+                    className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-2.5"
                   >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel-2)] text-[var(--text)]">
-                      <ConnectorIcon id={view.id} icon={view.icon} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text)]">
-                          {name}
-                        </span>
-                        {view.enabled ? (
-                          <span className="shrink-0 rounded-md bg-[color-mix(in_oklab,var(--brass)_14%,var(--panel))] px-1.5 py-px text-[10px] font-medium leading-4 text-[var(--brass)]">
-                            {t(locale, "connectorsEnabledLabel")}
-                          </span>
-                        ) : (
-                          <span className="shrink-0 rounded-md bg-[var(--hover)] px-1.5 py-px text-[10px] leading-4 text-[var(--muted)]">
-                            {view.configured ? t(locale, "connectorsDisabledLabel") : t(locale, "connectorsNotConfigured")}
-                          </span>
-                        )}
-                      </span>
-                      <span className="mt-0.5 block text-[11.5px] leading-relaxed text-[var(--muted)]">
-                        {description}
-                      </span>
-                    </span>
-                  </button>
-                  <div className="flex shrink-0 items-center gap-1 pt-0.5">
-                    {view.kind === "custom" ? (
-                      <>
-                        <IconButton
-                          label={t(locale, "connectorsEdit")}
-                          onClick={() => {
-                            setEditingCustom(view);
-                            setCreatingCustom(false);
-                          }}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
-                        >
-                          <Pencil size={13} />
-                        </IconButton>
-                        <IconButton
-                          label={t(locale, "connectorsDelete")}
-                          onClick={() => setDeleting(view)}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--bad)]"
-                        >
-                          <Trash2 size={13} />
-                        </IconButton>
-                      </>
-                    ) : null}
                     <button
                       type="button"
-                      role="switch"
-                      aria-checked={view.enabled}
-                      aria-label={name}
-                      disabled={busy || (!view.configured && !view.enabled)}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void toggleEnabled(view);
-                      }}
-                      className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
-                        view.enabled
-                          ? "border-[var(--brass)] bg-[var(--brass)]"
-                          : "border-[var(--line)] bg-[var(--panel-2)]"
-                      } disabled:opacity-45`}
+                      onClick={() => setSelectedId(view.id)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
-                      <span
-                        className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-all ${
-                          view.enabled ? "left-[1.15rem]" : "left-0.5"
-                        }`}
-                      />
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel-2)] text-[var(--text)]">
+                        <ConnectorIcon id={view.id} icon={view.icon} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text)]">
+                            {name}
+                          </span>
+                          {view.enabled ? (
+                            <span className="shrink-0 rounded-md bg-[color-mix(in_oklab,var(--brass)_14%,var(--panel))] px-1.5 py-px text-[10px] font-medium leading-4 text-[var(--brass)]">
+                              {t(locale, "connectorsEnabledLabel")}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded-md bg-[var(--hover)] px-1.5 py-px text-[10px] leading-4 text-[var(--muted)]">
+                              {view.configured ? t(locale, "connectorsDisabledLabel") : t(locale, "connectorsNotConfigured")}
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-0.5 block text-[11.5px] leading-relaxed text-[var(--muted)]">
+                          {description}
+                        </span>
+                      </span>
                     </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {view.kind === "custom" ? (
+                        <>
+                          <IconButton
+                            label={t(locale, "connectorsEdit")}
+                            onClick={() => {
+                              setEditingCustom(view);
+                              setCreatingCustom(false);
+                            }}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+                          >
+                            <Pencil size={13} />
+                          </IconButton>
+                          <IconButton
+                            label={t(locale, "connectorsDelete")}
+                            onClick={() => setDeleting(view)}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--bad)]"
+                          >
+                            <Trash2 size={13} />
+                          </IconButton>
+                        </>
+                      ) : null}
+                      {view.configured ? (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={view.enabled}
+                          aria-label={name}
+                          disabled={busy}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void toggleEnabled(view);
+                          }}
+                          className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                            view.enabled
+                              ? "border-[var(--brass)] bg-[var(--brass)]"
+                              : "border-[var(--line)] bg-[var(--panel-2)]"
+                          } disabled:opacity-45`}
+                        >
+                          <span
+                            className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-all ${
+                              view.enabled ? "left-[1.15rem]" : "left-0.5"
+                            }`}
+                          />
+                        </button>
+                      ) : (
+                        <RippleButton
+                          variant="primary"
+                          hoverBg={false}
+                          disabled={busy}
+                          onClick={() => setSelectedId(view.id)}
+                          className="inline-flex h-7 shrink-0 items-center justify-center rounded-md bg-[var(--brass)] px-4 text-[11.5px] font-medium text-[var(--on-brass)] transition-colors disabled:cursor-default disabled:opacity-50"
+                        >
+                          {t(locale, "connectorsConfigure")}
+                        </RippleButton>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-        <p className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
-          <ShieldCheck size={12} className="shrink-0" />
-          {t(locale, "connectorsSecretStorage")}
-        </p>
-      </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </OverlayScrollArea>
 
       {selected ? (
         <ConnectorDetailModal
@@ -326,7 +353,7 @@ export function ConnectorsPage({
           onConfirm={() => void removeCustom()}
         />
       ) : null}
-    </OverlayScrollArea>
+    </>
   );
 }
 

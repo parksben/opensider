@@ -136,7 +136,17 @@ func connectorRunEnv(store *Store, c Connector) (map[string]string, []string, er
 			if err := addSecret("token"); err != nil {
 				return nil, nil, err
 			}
+			configDir, err := connectorProfileDir(store, c.ID)
+			if err != nil {
+				return nil, nil, err
+			}
 			token, _ := store.GetSecret(c.ID, "token")
+			// Keep gh's state and credentials entirely inside OpenSider's data directory.
+			env["GH_CONFIG_DIR"] = configDir
+			env["GH_HOST"] = ""
+			env["GITHUB_HOST"] = ""
+			env["GH_ENTERPRISE_TOKEN"] = ""
+			env["GITHUB_ENTERPRISE_TOKEN"] = ""
 			env["GH_TOKEN"] = token
 			env["GITHUB_TOKEN"] = token
 			env["GH_PROMPT_DISABLED"] = "1"
@@ -145,9 +155,22 @@ func connectorRunEnv(store *Store, c Connector) (map[string]string, []string, er
 			if err := addSecret("token"); err != nil {
 				return nil, nil, err
 			}
+			configDir, err := connectorProfileDir(store, c.ID)
+			if err != nil {
+				return nil, nil, err
+			}
 			token, _ := store.GetSecret(c.ID, "token")
+			// Keep glab's config and credentials isolated from the user's local glab setup.
+			env["GLAB_CONFIG_DIR"] = configDir
 			env["GITLAB_TOKEN"] = token
 			env["GLAB_TOKEN"] = token
+			env["GITLAB_ACCESS_TOKEN"] = ""
+			env["OAUTH_TOKEN"] = ""
+			env["CI_JOB_TOKEN"] = ""
+			env["GITLAB_API_HOST"] = ""
+			env["GITLAB_SSH_HOST"] = ""
+			env["GITLAB_HOST"] = ""
+			env["GITLAB_PROTOCOL"] = ""
 			base := strings.TrimSpace(c.Config["baseUrl"])
 			if base == "" {
 				base = "https://gitlab.com"
@@ -159,6 +182,9 @@ func connectorRunEnv(store *Store, c Connector) (map[string]string, []string, er
 				}
 			}
 			env["GLAB_NO_PROMPT"] = "1"
+			env["NO_PROMPT"] = "true"
+			env["GLAB_CHECK_UPDATE"] = "0"
+			env["GLAB_SEND_TELEMETRY"] = "false"
 		case IDFigma:
 			if err := addSecret("token"); err != nil {
 				return nil, nil, err
@@ -177,6 +203,17 @@ func connectorRunEnv(store *Store, c Connector) (map[string]string, []string, er
 		}
 	}
 	return env, secrets, nil
+}
+
+func connectorProfileDir(store *Store, id string) (string, error) {
+	dir := filepath.Join(store.dir, "profiles", id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("prepare isolated config dir for %s: %w", id, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil && runtime.GOOS != "windows" {
+		return "", fmt.Errorf("secure isolated config dir for %s: %w", id, err)
+	}
+	return dir, nil
 }
 
 func prepareCommand(c Connector, args []string) ([]string, error) {

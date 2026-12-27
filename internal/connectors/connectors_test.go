@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +117,70 @@ func TestPrepareCommandGuards(t *testing.T) {
 	}
 	if _, err := prepareCommand(feishu, []string{"sh", "-c", "echo hi"}); err == nil {
 		t.Fatal("expected sh to be blocked")
+	}
+}
+
+func TestConnectorEnvIsolatesUserCLIConfig(t *testing.T) {
+	setupTestHome(t)
+	t.Setenv("GH_CONFIG_DIR", "/user/gh-config")
+	t.Setenv("GH_HOST", "enterprise.example.com")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "user-enterprise-token")
+	t.Setenv("GLAB_CONFIG_DIR", "/user/glab-config")
+	t.Setenv("GITLAB_API_HOST", "api.user.example")
+	store := NewStore()
+	enabled := true
+	gh, err := store.SaveBuiltin(IDGitHub, nil, map[string]string{"token": "ghp_opensider_token"}, nil, &enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghEnv, _, err := connectorRunEnv(store, *gh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantGHConfig := filepath.Join(store.dir, "profiles", "github")
+	if ghEnv["GH_CONFIG_DIR"] != wantGHConfig {
+		t.Fatalf("GH_CONFIG_DIR = %q, want %q", ghEnv["GH_CONFIG_DIR"], wantGHConfig)
+	}
+	if ghEnv["GH_TOKEN"] != "ghp_opensider_token" || ghEnv["GITHUB_TOKEN"] != "ghp_opensider_token" {
+		t.Fatalf("OpenSider token was not injected: %#v", ghEnv)
+	}
+	if ghEnv["GH_HOST"] != "" || ghEnv["GH_ENTERPRISE_TOKEN"] != "" || ghEnv["GITHUB_ENTERPRISE_TOKEN"] != "" {
+		t.Fatalf("user host/token overrides leaked into gh env: %#v", ghEnv)
+	}
+	merged := strings.Join(mergedEnv(ghEnv), "\n")
+	if !strings.Contains(merged, "GH_CONFIG_DIR="+wantGHConfig) || strings.Contains(merged, "/user/gh-config") ||
+		strings.Contains(merged, "enterprise.example.com") || strings.Contains(merged, "user-enterprise-token") {
+		t.Fatalf("merged gh env still contains user config overrides:\n%s", merged)
+	}
+	info, err := os.Stat(wantGHConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Fatalf("GH_CONFIG_DIR mode = %o, want 700", info.Mode().Perm())
+	}
+
+	gl, err := store.SaveBuiltin(IDGitLab, map[string]string{"baseUrl": "https://gitlab.example.com"}, map[string]string{"token": "glpat_opensider_token"}, nil, &enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	glEnv, _, err := connectorRunEnv(store, *gl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantGLConfig := filepath.Join(store.dir, "profiles", "gitlab")
+	if glEnv["GLAB_CONFIG_DIR"] != wantGLConfig || glEnv["GITLAB_HOST"] != "gitlab.example.com" {
+		t.Fatalf("unexpected glab isolation env: %#v", glEnv)
+	}
+	if glEnv["GITLAB_TOKEN"] != "glpat_opensider_token" || glEnv["GLAB_TOKEN"] != "glpat_opensider_token" {
+		t.Fatalf("OpenSider glab token was not injected: %#v", glEnv)
+	}
+	if glEnv["GITLAB_API_HOST"] != "" || glEnv["GITLAB_ACCESS_TOKEN"] != "" || glEnv["OAUTH_TOKEN"] != "" {
+		t.Fatalf("user glab overrides leaked into env: %#v", glEnv)
+	}
+	mergedGL := strings.Join(mergedEnv(glEnv), "\n")
+	if strings.Contains(mergedGL, "/user/glab-config") || strings.Contains(mergedGL, "api.user.example") {
+		t.Fatalf("merged glab env still contains user config overrides:\n%s", mergedGL)
 	}
 }
 
