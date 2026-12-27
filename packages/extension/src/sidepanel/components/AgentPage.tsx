@@ -171,14 +171,14 @@ export function AgentPage({
                         }}
                         className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
                           !agent.disabled
-                            ? "border-[color-mix(in_oklab,var(--brass)_55%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_35%,var(--panel))]"
+                            ? "border-[var(--brass)] bg-[var(--brass)]"
                             : "border-[var(--line)] bg-[var(--panel-2)]"
                         } ${locked ? "cursor-not-allowed opacity-60" : ""}`}
                       >
                         <span
                           aria-hidden
-                          className={`absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-[var(--text)] shadow-sm transition-transform ${
-                            !agent.disabled ? "translate-x-4" : "translate-x-0"
+                          className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-all ${
+                            !agent.disabled ? "left-[1.15rem]" : "left-0.5"
                           }`}
                         />
                       </IconButton>
