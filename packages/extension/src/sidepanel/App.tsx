@@ -4228,7 +4228,18 @@ export function App() {
   const selectedBinding = connectorsData?.feishu.bindings.find((item) => item.sessionId === selected.id);
 
   const handleFeishuChat = async () => {
-    if (!selected || selected.feishuMain || !connectorsDataRef.current?.feishu.enabled) return;
+    if (!selected || !connectorsDataRef.current?.feishu.enabled) return;
+    if (selected.feishuMain) {
+      const mainChatId = connectorsDataRef.current.feishu.state?.mainChatId?.trim();
+      if (!mainChatId) {
+        setError(t(locale, "connectorsFeishuUnavailable"));
+        return;
+      }
+      openExternalUrl(
+        `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(mainChatId)}`,
+      );
+      return;
+    }
     const groupName = selected.title.trim() || t(locale, "untitled");
     setFeishuCreating(true);
     setError(undefined);
@@ -4307,10 +4318,12 @@ export function App() {
           drawerPinned={drawerPinned}
           detailHeader={automationHistoryHeader}
           feishuChat={
-            activeTab === "sessions" && selected && !selected.feishuMain && connectorsData?.feishu.enabled
+            activeTab === "sessions" && selected && connectorsData?.feishu.enabled
               ? {
                   label: t(locale, "connectorsOpenInFeishu"),
-                  active: Boolean(selectedBinding),
+                  active: selected.feishuMain
+                    ? Boolean(connectorsData?.feishu.state?.mainChatId)
+                    : Boolean(selectedBinding),
                   busy: feishuCreating,
                   onChat: () => void handleFeishuChat(),
                 }
