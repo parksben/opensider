@@ -1441,3 +1441,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Replace connectors nav icon with puzzle piece (2026-12-28 continued)
 
 - `nav-icons.tsx`: update `ConnectorsNavIcon` to iconfont `#45168373` (`基础图标-拼图`), with primary path `currentColor` and accent `var(--brass)`; replace the `#45168744` node-network icon that users found too abstract to recognize as connectors, keeping 28px rendering and the existing rail button layout.
+
+## Restore plug icon for connectors nav entry (2026-12-28 continued)
+
+- `nav-icons.tsx`: restore `ConnectorsNavIcon` to iconfont `#45168717` (`设备与通讯-插头`) after both the node-network and puzzle icons proved insufficiently recognizable for connectors; keep primary `currentColor` and accent `var(--brass)` and 28px rendering.
