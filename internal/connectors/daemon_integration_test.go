@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parksben/opensider/internal/agentrun"
 	"github.com/parksben/opensider/internal/paths"
 )
 
@@ -27,6 +28,13 @@ case "$*" in
     ;;
   *"/open-apis/bot/v3/info"*)
     printf '%s\n' '{"code":0,"bot":{"open_id":"ou_bot","app_name":"OpenSider"}}'
+    ;;
+  *"+messages-reply"*)
+    if [ -n "$STUB_LARK_FAIL_REPLY" ]; then
+      printf '%s\n' '{"code":1,"msg":"reply failed"}'
+      exit 1
+    fi
+    printf '%s\n' '{"code":0,"data":{"message_id":"om_reply_1"}}'
     ;;
   *"+messages-send"*)
     printf '%s\n' '{"code":0,"data":{"message_id":"om_card_1"}}'
@@ -223,7 +231,7 @@ func TestMainChatReactionAddedOnReceipt(t *testing.T) {
 		raw, err := os.ReadFile(logPath)
 		if err == nil {
 			logText = string(raw)
-			if strings.Contains(logText, "im reactions create") && strings.Contains(logText, "im reactions delete") && strings.Contains(logText, "+messages-send") {
+			if strings.Contains(logText, "im reactions create") && strings.Contains(logText, "im reactions delete") && strings.Contains(logText, "+messages-reply") {
 				break
 			}
 		}
@@ -235,7 +243,10 @@ func TestMainChatReactionAddedOnReceipt(t *testing.T) {
 	if !strings.Contains(logText, "OnIt") || !strings.Contains(logText, "om_human_1") {
 		t.Fatalf("reaction did not target the message with OnIt: %s", logText)
 	}
-	if createAt, sendAt, deleteAt := strings.Index(logText, "im reactions create"), strings.Index(logText, "+messages-send"), strings.Index(logText, "im reactions delete"); createAt < 0 || sendAt < 0 || deleteAt < 0 || !(createAt < sendAt && sendAt < deleteAt) {
+	if !strings.Contains(logText, "+messages-reply") || !strings.Contains(logText, "--message-id om_human_1") {
+		t.Fatalf("main chat reply should quote the incoming message:\n%s", logText)
+	}
+	if createAt, sendAt, deleteAt := strings.Index(logText, "im reactions create"), strings.Index(logText, "+messages-reply"), strings.Index(logText, "im reactions delete"); createAt < 0 || sendAt < 0 || deleteAt < 0 || !(createAt < sendAt && sendAt < deleteAt) {
 		t.Fatalf("unexpected reaction lifecycle order:\n%s", logText)
 	}
 	events, err := ReadJournal(FeishuMainSessionID)
@@ -484,5 +495,68 @@ func TestDaemonPushMessage(t *testing.T) {
 	text := string(logged)
 	if !strings.Contains(text, "oc_group") || !strings.Contains(text, "oc_main") || !strings.Contains(text, "hello **group**") {
 		t.Fatalf("unexpected lark log: %s", text)
+	}
+}
+
+func TestFinishTaskQuotesFeishuMessagesOnly(t *testing.T) {
+	setupTestHome(t)
+	logPath, _ := installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{OwnerOpenID: "ou_owner", MainChatID: "oc_main", Bindings: map[string]*FeishuBinding{}}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	quoted := &chatTask{Kind: "main", SessionID: FeishuMainSessionID, MessageID: "om_user_1", ReplyToMessage: true, ReplyChatID: "oc_main", UserID: "ou_owner"}
+	d.finishTask(quoted, "opensider-test", "quoted answer", agentrun.Result{})
+	panel := &chatTask{Kind: "main", SessionID: FeishuMainSessionID, MessageID: "local-uuid", ReplyToMessage: false, ReplyChatID: "oc_main", UserID: "ou_owner"}
+	d.finishTask(panel, "opensider-test", "panel answer", agentrun.Result{})
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "+messages-reply") || !strings.Contains(text, "--message-id om_user_1") {
+		t.Fatalf("expected quoted reply for Feishu message:\n%s", text)
+	}
+	if !strings.Contains(text, "+messages-send") || !strings.Contains(text, "panel answer") {
+		t.Fatalf("expected normal send for panel prompt:\n%s", text)
+	}
+	if strings.Contains(text, "--message-id local-uuid") {
+		t.Fatalf("panel prompt must not use the reply endpoint:\n%s", text)
+	}
+}
+
+func TestFinishTaskFallsBackWhenQuotedReplyFails(t *testing.T) {
+	setupTestHome(t)
+	logPath, _ := installStubLarkCLI(t)
+	t.Setenv("STUB_LARK_FAIL_REPLY", "1")
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{OwnerOpenID: "ou_owner", MainChatID: "oc_main", Bindings: map[string]*FeishuBinding{}}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	task := &chatTask{Kind: "main", SessionID: FeishuMainSessionID, MessageID: "om_user_2", ReplyToMessage: true, ReplyChatID: "oc_main", UserID: "ou_owner"}
+	d.finishTask(task, "opensider-test", "fallback answer", agentrun.Result{})
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "+messages-reply") || !strings.Contains(text, "+messages-send") || !strings.Contains(text, "oc_main") {
+		t.Fatalf("expected reply attempt followed by fallback send:\n%s", text)
 	}
 }

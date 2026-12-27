@@ -722,6 +722,33 @@ func SendCard(profile, chatID, userID string, card map[string]any, idempotencyKe
 	return findStringDeep(parsed, "message_id", "messageId"), nil
 }
 
+func SendReplyCard(profile, messageID string, card map[string]any, idempotencyKey string) (string, error) {
+	raw, err := json.Marshal(card)
+	if err != nil {
+		return "", err
+	}
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return "", errors.New("message_id is required")
+	}
+	args := []string{"im", "+messages-reply", "--as", "bot", "--msg-type", "interactive", "--content", string(raw), "--format", "json", "--message-id", messageID}
+	if idempotencyKey != "" {
+		if len(idempotencyKey) > 50 {
+			idempotencyKey = idempotencyKey[:50]
+		}
+		args = append(args, "--idempotency-key", idempotencyKey)
+	}
+	out, _, err := runLark(profile, args, larkOptions{timeout: 30 * time.Second})
+	if err != nil {
+		return "", err
+	}
+	parsed, err := parseJSONOutput(out)
+	if err != nil {
+		return "", err
+	}
+	return findStringDeep(parsed, "message_id", "messageId"), nil
+}
+
 func SendText(profile, chatID, userID, text string) (string, error) {
 	content, _ := json.Marshal(map[string]string{"text": text})
 	args := []string{"im", "+messages-send", "--as", "bot", "--msg-type", "text", "--content", string(content), "--format", "json"}

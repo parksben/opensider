@@ -32,6 +32,7 @@ type chatTask struct {
 	SessionID        string
 	ChatName         string
 	MessageID        string
+	ReplyToMessage   bool
 	UserText         string
 	PromptText       string
 	AlreadyJournaled bool

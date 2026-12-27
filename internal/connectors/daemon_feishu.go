@@ -439,19 +439,20 @@ func (d *Daemon) handleP2PMessage(profile string, event map[string]any, messageI
 		allowed[owner] = true
 	}
 	task := &chatTask{
-		Kind:        "main",
-		ChatID:      FeishuMainSessionID,
-		ReplyChatID: chatID,
-		SessionID:   FeishuMainSessionID,
-		MessageID:   messageID,
-		UserText:    displayText,
-		PromptText:  parsed.Text,
-		Media:       parsed.Media,
-		SenderID:    senderID,
-		SenderName:  state.OwnerName,
-		Profile:     profile,
-		UseReaction: true,
-		Allowed:     allowed,
+		Kind:           "main",
+		ChatID:         FeishuMainSessionID,
+		ReplyChatID:    chatID,
+		SessionID:      FeishuMainSessionID,
+		MessageID:      messageID,
+		ReplyToMessage: true,
+		UserText:       displayText,
+		PromptText:     parsed.Text,
+		Media:          parsed.Media,
+		SenderID:       senderID,
+		SenderName:     state.OwnerName,
+		Profile:        profile,
+		UseReaction:    true,
+		Allowed:        allowed,
 	}
 	d.startTaskReaction(profile, task)
 	d.enqueueTask(task)
@@ -504,23 +505,24 @@ func (d *Daemon) handleGroupMessage(profile string, event map[string]any, messag
 		allowed[senderID] = true
 	}
 	task := &chatTask{
-		Kind:        "group",
-		ChatID:      chatID,
-		ReplyChatID: chatID,
-		SessionID:   binding.SessionID,
-		ChatName:    binding.Name,
-		MessageID:   messageID,
-		UserText:    displayText,
-		PromptText:  parsed.Text,
-		Media:       parsed.Media,
-		SenderID:    senderID,
-		Profile:     profile,
-		ProviderID:  binding.ProviderID,
-		ModelID:     binding.ModelID,
-		Cwd:         binding.Cwd,
-		UseReaction: true,
-		Allowed:     allowed,
-		Origin:      binding.Origin,
+		Kind:           "group",
+		ChatID:         chatID,
+		ReplyChatID:    chatID,
+		SessionID:      binding.SessionID,
+		ChatName:       binding.Name,
+		MessageID:      messageID,
+		ReplyToMessage: true,
+		UserText:       displayText,
+		PromptText:     parsed.Text,
+		Media:          parsed.Media,
+		SenderID:       senderID,
+		Profile:        profile,
+		ProviderID:     binding.ProviderID,
+		ModelID:        binding.ModelID,
+		Cwd:            binding.Cwd,
+		UseReaction:    true,
+		Allowed:        allowed,
+		Origin:         binding.Origin,
 	}
 	d.startTaskReaction(profile, task)
 	d.enqueueTask(task)
@@ -1259,10 +1261,22 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 	d.appendJournalMessage(task.SessionID, assistant)
 	card := BuildReplyCard(display)
 	var sendErr error
-	if task.Kind == "main" {
-		_, sendErr = SendCard(profile, task.ReplyChatID, task.UserID, card, "result-"+task.MessageID)
-	} else {
-		_, sendErr = SendCard(profile, task.ReplyChatID, "", card, "result-"+task.MessageID)
+	sent := false
+	if task.ReplyToMessage && strings.TrimSpace(task.MessageID) != "" {
+		_, sendErr = SendReplyCard(profile, task.MessageID, card, "result-"+task.MessageID)
+		if sendErr == nil {
+			sent = true
+		} else {
+			log.Log("connectors: quoted reply failed, falling back to send: " + sendErr.Error())
+			sendErr = nil
+		}
+	}
+	if !sent {
+		if task.Kind == "main" {
+			_, sendErr = SendCard(profile, task.ReplyChatID, task.UserID, card, "result-"+task.MessageID)
+		} else {
+			_, sendErr = SendCard(profile, task.ReplyChatID, "", card, "result-"+task.MessageID)
+		}
 	}
 	if sendErr != nil {
 		log.Log("connectors: send result failed: " + sendErr.Error())
