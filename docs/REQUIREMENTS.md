@@ -442,6 +442,9 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 8. 飞书会话交互请求适配原生 Card 2.0 卡片：`cursor/ask_question`（单选按钮/多选表单）、`session/request_permission`（权限选项按钮）、`cursor/create_plan`（接受/拒绝）通过 `card.action.trigger` 长连接回调回填 ACP 并更新卡片为已回答/已选择/已过期；默认 10 分钟超时并回填取消；仅 owner 与触发本轮的用户可操作。定时任务等无界面流程保持自动应答。
 9. 飞书项目空间（Meegle）连接器基于官方 `meegle` CLI（`@lark-project/meegle`）：站点可选 `project.feishu.cn` / `meegle.com` / 自定义域名；自动安装/升级 CLI、建立隔离 profile、通过官方 Device Code 分包流程（`--phase init/poll`）自动打开授权页并轮询完成；Token 存 Meegle CLI 钥匙串，OpenSider 只存 host/profile，Agent 通过 `connectors run meegle -- meegle ...` 强制 profile 并拦截敏感子命令。
 10. 飞书连接器保持长连接（应用关闭也在线）：由用户级后台服务运行 daemon（macOS LaunchAgent / Linux systemd user / Windows 登录任务），服务注册失败时退化为宿主子进程并在 UI 提示；daemon 负责事件消费（消息、成员变更、卡片回调）、群列表轮询、会话执行、journal 历史、通知与卡片更新；多窗口/多实例共享 daemon，同 Feishu AppID 做机器级消费锁避免重复回复。桌面/移动小程序入口结构跨会话共享。
+11. 连接器列表页顶部仅保留与定时任务列表一致的按名称筛选框和「添加自定义连接器」按钮，不展示简介行、底部安全提示行或刷新按钮；未配置/未连接成功的连接器不展示启用开关，右侧改为「配置」按钮（样式对齐设置页系统权限授权按钮），配置完成后展示启用开关。图标、配置按钮和开关均相对卡片垂直居中。
+12. 内置连接器品牌图标采用 iconfont 彩色 SVG 资源：Feishu 使用官方三色标志（iconfont #35160190），Meegle 使用紫蓝标志（iconfont #43756102）。
+13. 内置连接器与用户本机已有 CLI/Skill/MCP 配置严格隔离：OpenSider 凭证只注入连接器封装子进程，不写入或覆盖用户已有配置；GitHub/GitLab 使用独立配置目录（`GH_CONFIG_DIR`/`GLAB_CONFIG_DIR`）并清空外部 host/token 覆盖项，Feishu/Meegle 使用 OpenSider 专属 profile。
 
 ## 决策记录
 
