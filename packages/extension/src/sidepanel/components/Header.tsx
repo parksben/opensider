@@ -131,14 +131,26 @@ export function Header({
   const rowRef = useRef<HTMLDivElement>(null);
   const leftRef = useRef<HTMLDivElement>(null);
   const rightRef = useRef<HTMLDivElement>(null);
-  const [titleInset, setTitleInset] = useState(24);
+  const [titleLayout, setTitleLayout] = useState({ leftOverflow: 0, rightOverflow: 0, inset: 24 });
 
   useLayoutEffect(() => {
     const update = () => {
+      const row = rowRef.current;
+      if (!row) return;
+      const rect = row.getBoundingClientRect();
+      const viewport = window.innerWidth;
+      const leftOverflow = Math.max(0, Math.round(rect.left));
+      const rightOverflow = Math.max(0, Math.round(viewport - rect.right));
       const left = leftRef.current?.offsetWidth ?? 0;
       const right = rightRef.current?.offsetWidth ?? 0;
-      const next = Math.max(left, right) + 24;
-      setTitleInset((current) => (current === next ? current : next));
+      const inset = Math.max(leftOverflow + left, rightOverflow + right) + 24;
+      setTitleLayout((current) =>
+        current.leftOverflow === leftOverflow &&
+        current.rightOverflow === rightOverflow &&
+        current.inset === inset
+          ? current
+          : { leftOverflow, rightOverflow, inset },
+      );
     };
     update();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
@@ -161,8 +173,13 @@ export function Header({
           </div>
         ) : null}
         <div
-          className="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-center"
-          style={{ paddingLeft: titleInset, paddingRight: titleInset }}
+          className="pointer-events-none absolute top-1/2 flex -translate-y-1/2 justify-center"
+          style={{
+            left: -titleLayout.leftOverflow,
+            right: -titleLayout.rightOverflow,
+            paddingLeft: titleLayout.inset,
+            paddingRight: titleLayout.inset,
+          }}
         >
           <div className="pointer-events-none flex w-full min-w-0 items-center justify-center gap-1.5">
             <div
