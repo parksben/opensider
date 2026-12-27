@@ -4083,7 +4083,11 @@ export function App() {
               ? automation.crons.length
               : activeTab === "quicks"
                 ? automation.quicks.length
-                : undefined
+                : activeTab === "agent"
+                  ? agents.length
+                  : activeTab === "connectors"
+                    ? (connectorsData?.views.length ?? 0)
+                    : undefined
           }
           drawerPinned={drawerPinned}
           detailHeader={automationHistoryHeader}
