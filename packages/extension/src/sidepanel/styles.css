@@ -112,8 +112,14 @@ body {
 
 .cs-main-pane {
   position: relative;
-  margin: 0 0 8px 8px;
+  margin: 0 0 4px 4px;
+  border-radius: 5px;
   background: var(--content-surface);
+  transition: margin-left 300ms ease-out;
+}
+
+.cs-main-pane[data-drawer-pinned="true"] {
+  margin-left: 0;
 }
 
 .cs-main-pane::after {
@@ -121,6 +127,7 @@ body {
   position: absolute;
   inset: 0;
   z-index: 20;
+  border-radius: inherit;
   pointer-events: none;
   box-shadow: inset 0 0 0 0.5px var(--line);
 }
