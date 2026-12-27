@@ -1,4 +1,5 @@
 import type { AgentProgress, HostStatusState } from "@shared";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, RotateCw, Unplug } from "lucide-react";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
@@ -127,33 +128,57 @@ export function Header({
 
   const leftControl = backButton ?? drawerButton;
   const hasLeftControl = Boolean(leftControl);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const leftRef = useRef<HTMLDivElement>(null);
+  const rightRef = useRef<HTMLDivElement>(null);
+  const [titleInset, setTitleInset] = useState(24);
+
+  useLayoutEffect(() => {
+    const update = () => {
+      const left = leftRef.current?.offsetWidth ?? 0;
+      const right = rightRef.current?.offsetWidth ?? 0;
+      const next = Math.max(left, right) + 24;
+      setTitleInset((current) => (current === next ? current : next));
+    };
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    if (rowRef.current) observer?.observe(rowRef.current);
+    if (leftRef.current) observer?.observe(leftRef.current);
+    if (rightRef.current) observer?.observe(rightRef.current);
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [hasLeftControl, showStatus, Boolean(retryButton)]);
 
   return (
     <header className="relative z-40 bg-[var(--surface)] px-3 py-2.5">
-      <div
-        className={`grid min-h-7 min-w-0 items-center gap-2 ${
-          hasLeftControl
-            ? "grid-cols-[1.75rem_minmax(0,1fr)_minmax(1.75rem,auto)]"
-            : "grid-cols-[minmax(0,1fr)_auto]"
-        }`}
-      >
-        {hasLeftControl ? <div className="flex items-center justify-start">{leftControl}</div> : null}
-        <div className="relative flex min-w-0 items-center justify-center px-5">
-          <div className="flex min-w-0 max-w-full items-center justify-center gap-1.5">
+      <div ref={rowRef} className="relative flex min-h-7 min-w-0 items-center">
+        {hasLeftControl ? (
+          <div ref={leftRef} className="flex shrink-0 items-center justify-start">
+            {leftControl}
+          </div>
+        ) : null}
+        <div
+          className="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-center"
+          style={{ paddingLeft: titleInset, paddingRight: titleInset }}
+        >
+          <div className="pointer-events-none flex w-full min-w-0 items-center justify-center gap-1.5">
             <div
               title={title}
-              className="min-w-0 truncate whitespace-nowrap text-center text-[14px] font-medium tracking-tight text-[var(--text)]"
+              className="pointer-events-auto min-w-0 truncate whitespace-nowrap text-center text-[14px] font-medium tracking-tight text-[var(--text)]"
             >
               {title}
             </div>
             {!detailHeader && typeof count === "number" ? (
-              <span className="shrink-0 rounded-full bg-[var(--hover)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--muted)]">
+              <span className="pointer-events-auto shrink-0 rounded-full bg-[var(--hover)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--muted)]">
                 {count}
               </span>
             ) : null}
           </div>
         </div>
-        <div className="flex min-w-0 shrink-0 items-center justify-end gap-1.5">
+        <div ref={rightRef} className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
           {statusChip}
           {retryButton}
         </div>
