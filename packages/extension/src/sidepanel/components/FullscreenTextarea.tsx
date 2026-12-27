@@ -1,6 +1,7 @@
 import { Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { EditorPage } from "../../editor/EditorPage";
 import { automationText, validateEditorTitle } from "../automation-copy";
 import {
   clearEditorSession,
@@ -12,75 +13,12 @@ import {
   type EditorTitleMode,
 } from "../editor-session";
 import type { Locale } from "../i18n";
+import { isPanelWindow } from "../panel-host";
 import { RippleButton } from "./RippleButton";
+import { UnsavedEditorDialog } from "./UnsavedEditorDialog";
 
 const textareaCls =
   "relative w-full resize-y rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2 pr-28 text-[12px] leading-relaxed text-[var(--text)] outline-none transition-colors focus:border-[var(--brass)] disabled:opacity-50";
-const primaryBtn =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-[var(--brass)] px-3 text-[12px] font-medium text-[var(--on-brass)] disabled:opacity-50";
-const secondaryBtn =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] disabled:opacity-50";
-const dangerBtn =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-[color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 text-[12px] text-[var(--bad)] transition-colors hover:border-[color-mix(in_oklab,var(--bad)_65%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_18%,var(--panel))] disabled:opacity-50";
-
-function UnsavedExitDialog({
-  locale,
-  onCancel,
-  onDiscard,
-  onSave,
-}: {
-  locale: Locale;
-  onCancel: () => void;
-  onDiscard: () => void;
-  onSave: () => void;
-}) {
-  const text = automationText(locale);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopImmediatePropagation();
-      onCancel();
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, [onCancel]);
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-[var(--overlay)] p-4 backdrop-blur-[2px]"
-      onClick={onCancel}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={text.unsavedChangesTitle}
-        onClick={(event) => event.stopPropagation()}
-        className="flex w-full max-w-[22rem] flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-xl"
-      >
-        <div className="flex shrink-0 items-center border-b border-[var(--line)] px-3 py-2.5">
-          <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">
-            {text.unsavedChangesTitle}
-          </span>
-        </div>
-        <div className="flex flex-col gap-3 px-3 py-3">
-          <p className="m-0 text-[12px] leading-relaxed text-[var(--text)]">{text.unsavedChangesMessage}</p>
-          <div className="flex flex-wrap justify-end gap-1.5">
-            <RippleButton hoverBg={false} autoFocus onClick={onCancel} className={secondaryBtn}>
-              {text.cancel}
-            </RippleButton>
-            <RippleButton hoverBg={false} onClick={onDiscard} className={dangerBtn}>
-              {text.discardAndExit}
-            </RippleButton>
-            <RippleButton variant="primary" hoverBg={false} onClick={onSave} className={primaryBtn}>
-              {text.saveAndExit}
-            </RippleButton>
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 export function FullscreenTextarea({
   locale,
   title,
@@ -172,8 +110,12 @@ export function FullscreenTextarea({
     const next = createEditorSession({ id, title, titleMode, locale, value });
     activeIdRef.current = id;
     sessionRef.current = next;
-    setSession(next);
     await writeEditorSession(next);
+    setSession(next);
+    if (isPanelWindow()) {
+      tabIdRef.current = null;
+      return;
+    }
     try {
       const tab = await chrome.tabs.create({
         url: chrome.runtime.getURL(`src/editor/index.html?${new URLSearchParams({ id }).toString()}`),
@@ -215,6 +157,24 @@ export function FullscreenTextarea({
     }
   }, [locale]);
 
+  const closeInlineEditor = useCallback(
+    async (result: { commit: boolean; draft: string; title: string }) => {
+      const current = sessionRef.current;
+      if (!current) return;
+      if (result.commit) {
+        onChangeRef.current(result.draft);
+        if (current.titleMode !== "static") onTitleChangeRef.current?.(result.title.trim());
+      }
+      activeIdRef.current = null;
+      tabIdRef.current = null;
+      sessionRef.current = null;
+      setConfirmOpen(false);
+      setSession(null);
+      await clearEditorSession();
+    },
+    [],
+  );
+
   const onExit = useCallback(() => {
     const current = sessionRef.current;
     if (!current) return;
@@ -225,6 +185,7 @@ export function FullscreenTextarea({
     void closeEditor(false);
   }, [closeEditor]);
 
+  const inlineEditor = isPanelWindow();
   const hint = fullscreenHint === "editor" ? text.fullscreenHintEditor : text.fullscreenHintPage;
 
   return (
@@ -251,37 +212,44 @@ export function FullscreenTextarea({
         </RippleButton>
       </div>
       {session
-        ? createPortal(
-            <>
-              <div
-                data-fullscreen-editor-active=""
-                className="fixed inset-0 z-[120] flex items-center justify-center bg-[var(--overlay)] p-6 backdrop-blur-[8px]"
-                role="dialog"
-                aria-modal="true"
-                aria-label={hint}
-              >
-                <div className="flex flex-col items-center gap-4 px-4 text-center">
-                  <p className="m-0 max-w-[18rem] text-[12px] leading-relaxed text-[var(--text)]">{hint}</p>
-                  <RippleButton
-                    hoverBg={false}
-                    className="inline-flex h-8 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] shadow-sm transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
-                    onClick={onExit}
-                  >
-                    {text.exitFullscreen}
-                  </RippleButton>
+        ? inlineEditor
+          ? createPortal(
+              <div className="fixed inset-0 z-[140]" data-fullscreen-editor-active="">
+                <EditorPage inline sessionId={session.id} onInlineExit={closeInlineEditor} />
+              </div>,
+              document.body,
+            )
+          : createPortal(
+              <>
+                <div
+                  data-fullscreen-editor-active=""
+                  className="fixed inset-0 z-[120] flex items-center justify-center bg-[var(--overlay)] p-6 backdrop-blur-[8px]"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={hint}
+                >
+                  <div className="flex flex-col items-center gap-4 px-4 text-center">
+                    <p className="m-0 max-w-[18rem] text-[12px] leading-relaxed text-[var(--text)]">{hint}</p>
+                    <RippleButton
+                      hoverBg={false}
+                      className="inline-flex h-8 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] shadow-sm transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
+                      onClick={onExit}
+                    >
+                      {text.exitFullscreen}
+                    </RippleButton>
+                  </div>
                 </div>
-              </div>
-              {confirmOpen ? (
-                <UnsavedExitDialog
-                  locale={locale}
-                  onCancel={() => setConfirmOpen(false)}
-                  onDiscard={() => void closeEditor(false)}
-                  onSave={() => void closeEditor(true)}
-                />
-              ) : null}
-            </>,
-            document.body,
-          )
+                {confirmOpen ? (
+                  <UnsavedEditorDialog
+                    locale={locale}
+                    onCancel={() => setConfirmOpen(false)}
+                    onDiscard={() => void closeEditor(false)}
+                    onSave={() => void closeEditor(true)}
+                  />
+                ) : null}
+              </>,
+              document.body,
+            )
         : null}
     </div>
   );

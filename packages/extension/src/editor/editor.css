@@ -106,13 +106,6 @@ body,
   white-space: nowrap;
 }
 
-.editor-meta {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-}
-
 .editor-status {
   display: inline-flex;
   align-items: center;
@@ -132,6 +125,11 @@ body,
   flex: none;
   align-items: center;
   gap: 5px;
+}
+
+/* 5px flex gap + 19px = 24px between the status label and Undo. */
+.editor-actions .editor-status {
+  margin-right: 19px;
 }
 
 .editor-action-wrap {
@@ -171,6 +169,27 @@ body,
   transition:
     background-color 120ms ease,
     border-color 120ms ease;
+}
+
+.editor-back {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.editor-back:hover {
+  border-color: color-mix(in oklab, var(--brass) 45%, var(--line));
+  background: color-mix(in oklab, var(--brass) 10%, var(--panel));
 }
 
 .editor-action:hover:not(:disabled) {

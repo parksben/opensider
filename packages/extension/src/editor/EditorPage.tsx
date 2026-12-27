@@ -2,12 +2,13 @@ import { redo, undo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
-import { Redo2, Save, Undo2 } from "lucide-react";
+import { ArrowLeft, Redo2, Save, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { automationText, validateEditorTitle } from "../sidepanel/automation-copy";
 import { Markdown } from "../sidepanel/components/Markdown";
 import { RippleButton } from "../sidepanel/components/RippleButton";
+import { UnsavedEditorDialog } from "../sidepanel/components/UnsavedEditorDialog";
 import {
   readEditorSession,
   writeEditorSession,
@@ -106,13 +107,24 @@ function EditorActionButton({
   );
 }
 
-export function EditorPage() {
+type InlineEditorExit = { commit: boolean; draft: string; title: string };
+
+export function EditorPage({
+  inline = false,
+  sessionId,
+  onInlineExit,
+}: {
+  inline?: boolean;
+  sessionId?: string;
+  onInlineExit?: (result: InlineEditorExit) => void;
+} = {}) {
   const [session, setSession] = useState<EditorSession | null | undefined>(undefined);
   const [doc, setDoc] = useState("");
   const [baseline, setBaseline] = useState("");
   const [title, setTitle] = useState("");
   const [titleBaseline, setTitleBaseline] = useState("");
   const [savedAt, setSavedAt] = useState(0);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const sessionRef = useRef<EditorSession | null>(null);
   const docRef = useRef("");
@@ -122,14 +134,18 @@ export function EditorPage() {
   const savedAtRef = useRef(0);
   const persistTimerRef = useRef(0);
   const viewRef = useRef<EditorView | null>(null);
+  const onInlineExitRef = useRef(onInlineExit);
+  const originalTitleRef = useRef(typeof document !== "undefined" ? document.title : "");
+  onInlineExitRef.current = onInlineExit;
 
   useEffect(() => {
     let cancelled = false;
-    const id = new URLSearchParams(window.location.search).get("id") ?? "";
+    const id = sessionId ?? new URLSearchParams(window.location.search).get("id") ?? "";
     void readEditorSession().then((stored) => {
       if (cancelled) return;
       if (!stored || stored.id !== id) {
-        window.close();
+        if (inline) onInlineExitRef.current?.({ commit: false, draft: "", title: "" });
+        else window.close();
         setSession(null);
         return;
       }
@@ -150,8 +166,9 @@ export function EditorPage() {
     return () => {
       cancelled = true;
       window.clearTimeout(persistTimerRef.current);
+      if (inline) document.title = originalTitleRef.current;
     };
-  }, []);
+  }, [inline, sessionId]);
 
   const persist = useCallback((patch: Partial<Pick<EditorSession, "title" | "titleBaseline" | "draft" | "baseline" | "savedAt">> = {}) => {
     const current = sessionRef.current;
@@ -242,6 +259,39 @@ export function EditorPage() {
     view.focus();
   }, []);
 
+  const finishInline = useCallback(
+    (commit: boolean) => {
+      if (!inline) return;
+      const current = sessionRef.current;
+      if (!current) return;
+      if (commit) {
+        if (validateEditorTitle(current.titleMode, titleRef.current, current.locale)) {
+          setConfirmOpen(false);
+          return;
+        }
+        const nextTitle = current.titleMode === "static" ? titleRef.current : titleRef.current.trim();
+        onInlineExitRef.current?.({ commit: true, draft: docRef.current, title: nextTitle });
+        return;
+      }
+      onInlineExitRef.current?.({ commit: false, draft: docRef.current, title: titleRef.current });
+    },
+    [inline],
+  );
+
+  const requestBack = useCallback(() => {
+    if (!inline) return;
+    const current = sessionRef.current;
+    if (!current) return;
+    const bodyDirty = docRef.current !== baselineRef.current;
+    const titleDirty = current.titleMode !== "static" && titleRef.current !== titleBaselineRef.current;
+    if (bodyDirty || titleDirty) {
+      setConfirmOpen(true);
+      return;
+    }
+    const nextTitle = current.titleMode === "static" ? titleRef.current : titleRef.current.trim();
+    onInlineExitRef.current?.({ commit: true, draft: docRef.current, title: nextTitle });
+  }, [inline]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -297,9 +347,23 @@ export function EditorPage() {
   const saveShortcut = isMac ? "⌘S" : "Ctrl+S";
 
   return (
-    <div className="editor-shell">
+    <div
+      className={`editor-shell${inline ? " editor-shell--inline" : ""}`}
+      data-fullscreen-editor-active={inline ? "" : undefined}
+    >
       <header className="editor-topbar">
         <div className="editor-summary">
+          {inline ? (
+            <RippleButton
+              hoverBg={false}
+              className="editor-back"
+              aria-label={text.back}
+              title={text.back}
+              onClick={requestBack}
+            >
+              <ArrowLeft size={14} aria-hidden />
+            </RippleButton>
+          ) : null}
           <div className="editor-title-block">
             <div className={`editor-title-field ${titleError ? "editor-title-field--invalid" : ""}`}>
               {session.titleMode === "quick" ? (
@@ -325,14 +389,12 @@ export function EditorPage() {
             </div>
             {titleError ? <span className="editor-title-error">{titleError}</span> : null}
           </div>
-          <div className="editor-meta">
-            <span className="editor-status" style={{ color: statusColor }}>
-              <span className="editor-status-dot" style={{ background: statusColor }} aria-hidden />
-              {statusLabel}
-            </span>
-          </div>
         </div>
         <div className="editor-actions">
+          <span className="editor-status" style={{ color: statusColor }}>
+            <span className="editor-status-dot" style={{ background: statusColor }} aria-hidden />
+            {statusLabel}
+          </span>
           <EditorActionButton label={text.undo} shortcut={undoShortcut} onClick={doUndo}>
             <Undo2 size={12} aria-hidden />
             {text.undo}
@@ -374,6 +436,14 @@ export function EditorPage() {
           </div>
         </section>
       </main>
+      {inline && confirmOpen ? (
+        <UnsavedEditorDialog
+          locale={session.locale}
+          onCancel={() => setConfirmOpen(false)}
+          onDiscard={() => finishInline(false)}
+          onSave={() => finishInline(true)}
+        />
+      ) : null}
     </div>
   );
 }
