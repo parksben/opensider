@@ -1,17 +1,27 @@
-import { ArrowRightToLine, Bot, Clock, MessageSquare, PictureInPicture2, Plug, Settings, Zap, type LucideIcon } from "lucide-react";
+import type { ComponentType } from "react";
+import { ArrowRightToLine, PictureInPicture2 } from "lucide-react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import type { MainTab } from "../persist";
 import { FeishuIcon } from "./brand-icons";
 import { IconButton } from "./IconButton";
+import {
+  AgentNavIcon,
+  ConnectorsNavIcon,
+  CronsNavIcon,
+  QuicksNavIcon,
+  SessionsNavIcon,
+  SettingsNavIcon,
+  type NavIconProps,
+} from "./nav-icons";
 
-const ITEMS: Array<{ id: MainTab; label: MessageKey; icon: LucideIcon }> = [
-  { id: "sessions", label: "drawerTabSessions", icon: MessageSquare },
-  { id: "crons", label: "navCrons", icon: Clock },
-  { id: "quicks", label: "navQuicks", icon: Zap },
-  { id: "connectors", label: "navConnectors", icon: Plug },
-  { id: "agent", label: "navAgent", icon: Bot },
-  { id: "settings", label: "drawerTabSettings", icon: Settings },
+const ITEMS: Array<{ id: MainTab; label: MessageKey; icon: ComponentType<NavIconProps> }> = [
+  { id: "sessions", label: "drawerTabSessions", icon: SessionsNavIcon },
+  { id: "crons", label: "navCrons", icon: CronsNavIcon },
+  { id: "quicks", label: "navQuicks", icon: QuicksNavIcon },
+  { id: "connectors", label: "navConnectors", icon: ConnectorsNavIcon },
+  { id: "agent", label: "navAgent", icon: AgentNavIcon },
+  { id: "settings", label: "drawerTabSettings", icon: SettingsNavIcon },
 ];
 
 export function NavRail({
