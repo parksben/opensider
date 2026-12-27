@@ -444,6 +444,22 @@ var FeishuRequiredScopes = []string{
 	"im:chat:create",
 	"im:chat:update",
 	"im:chat.members:read",
+	"im:chat.members:write_only",
+	"im:resource",
+	"application:application:patch",
+	"application:application:self_manage",
+}
+
+var FeishuRequiredUserScopes = []string{
+	"docx:document:readonly",
+	"docs:document.content:read",
+	"drive:drive.metadata:readonly",
+	"drive:file:download",
+	"wiki:node:read",
+	"wiki:space:read",
+	"sheets:spreadsheet:read",
+	"base:app:read",
+	"base:record:read",
 }
 
 var FeishuRequiredEvents = []string{
@@ -458,7 +474,7 @@ func FeishuLauncherURL(appID string) string {
 	addons := ManifestAddons{
 		Scopes: &AddonsScopes{
 			Tenant: append([]string(nil), FeishuRequiredScopes...),
-			User:   []string{},
+			User:   append([]string(nil), FeishuRequiredUserScopes...),
 		},
 		Events: &AddonsEvents{
 			Items: AddonsEventItems{

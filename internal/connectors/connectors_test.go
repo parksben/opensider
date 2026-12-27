@@ -541,3 +541,298 @@ func TestJournalAndProcessedState(t *testing.T) {
 		t.Fatal("second mark should be true")
 	}
 }
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = writer
+	defer func() { os.Stdout = old }()
+	fn()
+	_ = writer.Close()
+	data, _ := io.ReadAll(reader)
+	_ = reader.Close()
+	return string(data)
+}
+
+func TestImportAuthGitHubAndGitLab(t *testing.T) {
+	setupTestHome(t)
+	binDir := t.TempDir()
+	ghScript := `#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "token" ]; then
+  printf '%s\n' 'ghp_imported_secret_123456'
+  exit 0
+fi
+exit 1
+`
+	glabScript := `#!/bin/sh
+printf '%s\n' 'gitlab.com' '  ✓ Logged in to gitlab.com account tester (/tmp/config)' '  ✓ Token found: glpat-imported_secret_123456'
+`
+	if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte(ghScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "glab"), []byte(glabScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	store := NewStore()
+	out := captureStdout(t, func() {
+		if code := cmdImportAuth(store, []string{"github"}); code != 0 {
+			t.Fatalf("import-auth github exit = %d", code)
+		}
+	})
+	if strings.Contains(out, "ghp_imported_secret_123456") {
+		t.Fatalf("github token leaked in output: %s", out)
+	}
+	gh, err := store.Get(IDGitHub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gh.Enabled || !store.HasSecret(IDGitHub, "token") {
+		t.Fatalf("github not imported/enabled: %#v", gh)
+	}
+	token, _ := store.GetSecret(IDGitHub, "token")
+	if token != "ghp_imported_secret_123456" {
+		t.Fatalf("unexpected stored github token")
+	}
+	out = captureStdout(t, func() {
+		if code := cmdImportAuth(store, []string{"gitlab"}); code != 0 {
+			t.Fatalf("import-auth gitlab exit = %d", code)
+		}
+	})
+	if strings.Contains(out, "glpat-imported_secret_123456") {
+		t.Fatalf("gitlab token leaked in output: %s", out)
+	}
+	gl, err := store.Get(IDGitLab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gl.Enabled || gl.Config["baseUrl"] != "https://gitlab.com" || !store.HasSecret(IDGitLab, "token") {
+		t.Fatalf("gitlab not imported/enabled: %#v", gl)
+	}
+	token, _ = store.GetSecret(IDGitLab, "token")
+	if token != "glpat-imported_secret_123456" {
+		t.Fatalf("unexpected stored gitlab token")
+	}
+}
+
+func TestImportClipboardTokenAndClear(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("clipboard stub test is not supported on Windows")
+	}
+	home := setupTestHome(t)
+	binDir := t.TempDir()
+	readCmd, clearCmd := "pbpaste", "pbcopy"
+	if runtime.GOOS != "darwin" {
+		readCmd, clearCmd = "wl-paste", "wl-copy"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, readCmd), []byte("#!/bin/sh\nprintf '%s' 'figd_clipboard_secret_123456'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clearScript := "#!/bin/sh\ncat >/dev/null\ntouch \"$HOME/clipboard-cleared\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, clearCmd), []byte(clearScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	store := NewStore()
+	out := captureStdout(t, func() {
+		if code := cmdImportClipboard(store, []string{"figma", "--key", "token"}); code != 0 {
+			t.Fatalf("import-clipboard exit = %d", code)
+		}
+	})
+	if strings.Contains(out, "figd_clipboard_secret_123456") {
+		t.Fatalf("clipboard token leaked in output: %s", out)
+	}
+	figma, err := store.Get(IDFigma)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !figma.Enabled || !store.HasSecret(IDFigma, "token") {
+		t.Fatalf("figma not imported/enabled: %#v", figma)
+	}
+	if _, err := os.Stat(filepath.Join(home, "clipboard-cleared")); err != nil {
+		t.Fatalf("clipboard was not cleared: %v", err)
+	}
+	if _, err := validateImportedToken("first line\nsecond line"); err == nil {
+		t.Fatal("multi-line clipboard content should be rejected")
+	}
+}
+
+func TestParseGitLabStatus(t *testing.T) {
+	raw := "gitlab.com\n  ✓ Logged in to gitlab.com account alice\n  ✓ Token found: glpat-abc123456789\n"
+	host, token := parseGitLabStatus(raw, "")
+	if host != "gitlab.com" || token != "glpat-abc123456789" {
+		t.Fatalf("unexpected parsed status: host=%q token=%q", host, token)
+	}
+	host, token = parseGitLabStatus("gitlab.example.com\n  Token: glpat-other123456789\n", "gitlab.example.com")
+	if host != "gitlab.example.com" || token != "glpat-other123456789" {
+		t.Fatalf("unexpected host-specific status: host=%q token=%q", host, token)
+	}
+}
+
+func TestFeishuStagedConnectAndAutoConfig(t *testing.T) {
+	setupTestHome(t)
+	binDir := t.TempDir()
+	apiLog := filepath.Join(t.TempDir(), "lark-api.log")
+	larkScript := `#!/bin/sh
+case "$*" in
+  *"config init --new"*)
+    printf '%s\n' 'https://open.feishu.cn/page/cli?user_code=TEST-CODE'
+    printf '%s\n' 'created app cli_staged123'
+    ;;
+  *"auth login --recommend"*)
+    printf '%s\n' '{"device_code":"dev-1","user_code":"USER-1","verification_url":"https://open.feishu.cn/auth/device"}'
+    ;;
+  *"auth login --device-code"*)
+    printf '%s\n' '{}'
+    ;;
+  *"auth status"*)
+    printf '%s\n' '{"identity":"user","verified":true,"identities":{"user":{"available":true,"openId":"ou_owner","userName":"Owner"}}}'
+    ;;
+  *"auth scopes"*)
+    printf '%s\n' '{}'
+    ;;
+  *"event consume"*)
+    printf '%s\n' '{"ok":true,"dry_run":true,"data":{"decision":{"status":"ready"}}}'
+    ;;
+  *"api "*)
+    printf '%s\n' "$*" >> "$API_LOG"
+    printf '%s\n' '{"ok":true,"data":{"url":"https://example.com/opensider-avatar.png"}}'
+    ;;
+  *)
+    printf '%s\n' '{}'
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "lark-cli"), []byte(larkScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("API_LOG", apiLog)
+	store := NewStore()
+	if code := cmdConnectFeishu(store, []string{"--start"}); code != 0 {
+		t.Fatalf("connect feishu --start exit = %d", code)
+	}
+	if _, err := store.Get(IDFeishu); err != nil {
+		t.Fatal("expected partial feishu config after start")
+	}
+	if code := cmdConnectFeishu(store, []string{"--poll"}); code != 0 {
+		t.Fatalf("connect feishu --poll exit = %d", code)
+	}
+	if code := cmdConnectFeishu(store, []string{"--finish"}); code != 0 {
+		t.Fatalf("connect feishu --finish exit = %d", code)
+	}
+	c, err := store.Get(IDFeishu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Enabled || c.Config["permissionsOk"] != "1" || c.Config["ownerOpenId"] != "ou_owner" || c.Config["branded"] != "1" {
+		t.Fatalf("unexpected connected feishu config: %#v", c.Config)
+	}
+	if _, err := os.Stat(connectorStatePath(feishuConnectStateFile)); !os.IsNotExist(err) {
+		t.Fatalf("feishu connect state should be removed after completion, err=%v", err)
+	}
+	raw, err := os.ReadFile(apiLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(raw)
+	for _, expected := range []string{
+		"/open-apis/application/v7/app_avatar/upload",
+		"/open-apis/application/v7/applications/cli_staged123/base",
+		"/open-apis/application/v7/applications/cli_staged123/ability",
+		"/open-apis/application/v7/applications/cli_staged123/config",
+		"/open-apis/application/v7/applications/cli_staged123/publish",
+		"--file avatar=",
+		`"name":"OpenSider"`,
+	} {
+		if !strings.Contains(log, expected) {
+			t.Fatalf("expected auto-config API call %q, got:\n%s", expected, log)
+		}
+	}
+}
+
+func TestMeegleStagedConnect(t *testing.T) {
+	setupTestHome(t)
+	binDir := t.TempDir()
+	meegleScript := `#!/bin/sh
+case "$*" in
+  *"config init"*)
+    printf '%s\n' '{}'
+    ;;
+  *"auth login"*"phase init"*)
+    printf '%s\n' '{"device_code":"dev-1","user_code":"USER-1","verification_uri_complete":"https://project.feishu.cn/auth","client_id":"client-1","interval":1,"expires_in":60}'
+    ;;
+  *"auth login"*"phase poll"*)
+    printf '%s\n' '{}'
+    ;;
+  *"auth status"*)
+    printf '%s\n' '{"authenticated":true,"host":"project.feishu.cn"}'
+    ;;
+  *)
+    printf '%s\n' '{}'
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "meegle"), []byte(meegleScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	store := NewStore()
+	if code := cmdConnectMeegle(store, []string{"--host", "project.feishu.cn", "--start"}); code != 0 {
+		t.Fatalf("connect meegle --start exit = %d", code)
+	}
+	if code := cmdConnectMeegle(store, []string{"--poll"}); code != 0 {
+		t.Fatalf("connect meegle --poll exit = %d", code)
+	}
+	if code := cmdConnectMeegle(store, []string{"--finish"}); code != 0 {
+		t.Fatalf("connect meegle --finish exit = %d", code)
+	}
+	c, err := store.Get(IDMeegle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Enabled || c.Config["authenticated"] != "1" || c.Config["host"] != "project.feishu.cn" {
+		t.Fatalf("unexpected meegle config: %#v", c.Config)
+	}
+	if _, err := os.Stat(connectorStatePath(meegleConnectStateFile)); !os.IsNotExist(err) {
+		t.Fatalf("meegle connect state should be removed after completion, err=%v", err)
+	}
+}
+
+func TestFeishuLauncherURLIncludesAutoConfigScopes(t *testing.T) {
+	url := FeishuLauncherURL("cli_test123")
+	encoded := url[strings.Index(url, "addons=")+len("addons="):]
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest ManifestAddons
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Scopes == nil {
+		t.Fatal("missing scopes")
+	}
+	joinedTenant := strings.Join(manifest.Scopes.Tenant, ",")
+	for _, scope := range []string{"im:resource", "im:chat.members:write_only", "application:application:patch"} {
+		if !strings.Contains(joinedTenant, scope) {
+			t.Fatalf("missing tenant scope %s in %v", scope, manifest.Scopes.Tenant)
+		}
+	}
+	if len(manifest.Scopes.User) == 0 || !strings.Contains(strings.Join(manifest.Scopes.User, ","), "docx:document:readonly") {
+		t.Fatalf("missing user document scopes in %v", manifest.Scopes.User)
+	}
+}

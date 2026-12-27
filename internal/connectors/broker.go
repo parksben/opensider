@@ -46,6 +46,10 @@ func RunCLI(args []string) int {
 		return cmdDelete(store, args[1:])
 	case "connect":
 		return cmdConnect(store, args[1:])
+	case "import-auth":
+		return cmdImportAuth(store, args[1:])
+	case "import-clipboard":
+		return cmdImportClipboard(store, args[1:])
 	case "daemon":
 		return RunDaemon()
 	case "service":
@@ -68,13 +72,15 @@ func printConnectorUsage() {
   %s connectors enable <connector-id>
   %s connectors disable <connector-id>
   %s connectors delete <custom-connector-id>
-  %s connectors connect feishu [--manual --app-id <id> --app-secret-stdin | --recheck]
-  %s connectors connect meegle [--host <host> | --recheck]
+  %s connectors connect feishu [--manual --app-id <id> --app-secret-stdin | --recheck | --start | --poll | --finish]
+  %s connectors connect meegle [--host <host> | --recheck | --start | --poll | --finish]
+  %s connectors import-auth github|gitlab [--hostname <host>]
+  %s connectors import-clipboard github|gitlab|figma --key token [--hostname <host>]
   %s connectors run <connector-id> -- <command> [args...]
   %s connectors request <connector-id> --method <METHOD> --url <URL> [--data <JSON>] [--header name=value]
 
 Credentials are stored securely and injected only into wrapper child processes; they are never printed.
-`, binary, binary, binary, binary, binary, binary, binary, binary, binary)
+`, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary)
 }
 
 func cmdRun(store *Store, args []string) int {

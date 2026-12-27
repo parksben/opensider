@@ -688,7 +688,7 @@ func (h *Host) runFeishuOnboarding(ctx context.Context, mode, appID, appSecret s
 			return
 		}
 	}
-	h.finishFeishuAuthorization(ctx, mode, profile, appID, permissionLink)
+	h.finishFeishuAuthorization(ctx, mode, profile, appID, permissionLink, mode == "managed")
 }
 
 func (h *Host) recheckFeishuOnboarding() {
@@ -714,10 +714,11 @@ func (h *Host) recheckFeishuOnboarding() {
 		"mode":      mode,
 		"appId":     appID,
 	})
-	h.finishFeishuAuthorization(context.Background(), mode, profile, appID, permissionLink)
+	brand := mode == "managed" && strings.TrimSpace(c.Config["branded"]) != "1"
+	h.finishFeishuAuthorization(context.Background(), mode, profile, appID, permissionLink, brand)
 }
 
-func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, appID, permissionLink string) {
+func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, appID, permissionLink string, brand bool) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -743,13 +744,19 @@ func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, app
 		h.failConnectorOnboarding("feishu", "Feishu authorization succeeded but user open_id was missing")
 		return
 	}
+	warnings, branded := connectors.AutoConfigureFeishuApp(profile, appID, brand)
 	failures := connectors.CheckEventSubscriptions(profile)
+	for key, msg := range connectors.CheckFeishuScopes(profile) {
+		if _, exists := failures[key]; !exists {
+			failures[key] = msg
+		}
+	}
 	if len(failures) > 0 {
 		details := make([]string, 0, len(failures))
 		for key, msg := range failures {
 			details = append(details, key+": "+msg)
 		}
-		if _, err := store.SaveBuiltin(connectors.IDFeishu, map[string]string{
+		partial := map[string]string{
 			"profile":        profile,
 			"appId":          appID,
 			"authMode":       mode,
@@ -757,10 +764,14 @@ func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, app
 			"ownerOpenId":    info.UserOpenID,
 			"ownerName":      info.UserName,
 			"permissionsOk":  "0",
-		}, nil, nil, nil); err != nil {
+		}
+		if branded {
+			partial["branded"] = "1"
+		}
+		if _, err := store.SaveBuiltin(connectors.IDFeishu, partial, nil, nil, nil); err != nil {
 			log.Log("connectors: save partial Feishu config failed: " + err.Error())
 		}
-		h.updateConnectorOnboarding(map[string]any{
+		status := map[string]any{
 			"connector":        "feishu",
 			"step":             "permissions",
 			"mode":             mode,
@@ -769,12 +780,16 @@ func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, app
 			"permissionLink":   permissionLink,
 			"permissionsError": strings.Join(details, "\n"),
 			"manual":           mode == "manual",
-		})
+		}
+		if len(warnings) > 0 {
+			status["warnings"] = warnings
+		}
+		h.updateConnectorOnboarding(status)
 		h.sendConnectorsState()
 		return
 	}
 	enabledTrue := true
-	if _, err := store.SaveBuiltin(connectors.IDFeishu, map[string]string{
+	fields := map[string]string{
 		"profile":        profile,
 		"appId":          appID,
 		"authMode":       mode,
@@ -783,7 +798,11 @@ func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, app
 		"ownerName":      info.UserName,
 		"permissionsOk":  "1",
 		"authorized":     "1",
-	}, nil, nil, &enabledTrue); err != nil {
+	}
+	if branded {
+		fields["branded"] = "1"
+	}
+	if _, err := store.SaveBuiltin(connectors.IDFeishu, fields, nil, nil, &enabledTrue); err != nil {
 		h.failConnectorOnboarding("feishu", err.Error())
 		return
 	}
@@ -794,7 +813,7 @@ func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, app
 		log.Log("connectors: ensure service failed: " + err.Error())
 	}
 	go h.afterFeishuChanged()
-	h.updateConnectorOnboarding(map[string]any{
+	doneStatus := map[string]any{
 		"connector":      "feishu",
 		"step":           "done",
 		"mode":           mode,
@@ -803,7 +822,11 @@ func (h *Host) finishFeishuAuthorization(ctx context.Context, mode, profile, app
 		"permissionLink": permissionLink,
 		"ownerName":      info.UserName,
 		"daemonWarning":  daemonWarning,
-	})
+	}
+	if len(warnings) > 0 {
+		doneStatus["warnings"] = warnings
+	}
+	h.updateConnectorOnboarding(doneStatus)
 	h.sendConnectorsState()
 }
 

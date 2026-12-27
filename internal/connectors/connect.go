@@ -13,18 +13,22 @@ import (
 )
 
 type connectOutput struct {
-	Connector        string `json:"connector"`
-	Step             string `json:"step"`
-	AppID            string `json:"appId,omitempty"`
-	Host             string `json:"host,omitempty"`
-	Profile          string `json:"profile,omitempty"`
-	PermissionLink   string `json:"permissionLink,omitempty"`
-	AuthURL          string `json:"authUrl,omitempty"`
-	UserCode         string `json:"userCode,omitempty"`
-	OwnerName        string `json:"ownerName,omitempty"`
-	PermissionsError string `json:"permissionsError,omitempty"`
-	DaemonWarning    string `json:"daemonWarning,omitempty"`
-	Error            string `json:"error,omitempty"`
+	Connector        string   `json:"connector"`
+	Step             string   `json:"step"`
+	AppID            string   `json:"appId,omitempty"`
+	Host             string   `json:"host,omitempty"`
+	Profile          string   `json:"profile,omitempty"`
+	CreationURL      string   `json:"creationUrl,omitempty"`
+	PermissionLink   string   `json:"permissionLink,omitempty"`
+	AuthURL          string   `json:"authUrl,omitempty"`
+	UserCode         string   `json:"userCode,omitempty"`
+	Authorized       bool     `json:"authorized,omitempty"`
+	Branded          bool     `json:"branded,omitempty"`
+	Warnings         []string `json:"warnings,omitempty"`
+	OwnerName        string   `json:"ownerName,omitempty"`
+	PermissionsError string   `json:"permissionsError,omitempty"`
+	DaemonWarning    string   `json:"daemonWarning,omitempty"`
+	Error            string   `json:"error,omitempty"`
 }
 
 func emitConnect(out connectOutput, code int) int {
@@ -51,12 +55,18 @@ func cmdConnectFeishu(store *Store, args []string) int {
 	recheck := false
 	appID := ""
 	secretFromStdin := false
+	agentStep := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--manual":
 			manual = true
 		case "--recheck":
 			recheck = true
+		case "--start", "--poll", "--finish":
+			if agentStep != "" {
+				return emitConnect(connectOutput{Connector: IDFeishu, Step: "error", Error: "use only one of --start, --poll, --finish"}, 2)
+			}
+			agentStep = strings.TrimPrefix(args[i], "--")
 		case "--app-secret-stdin":
 			secretFromStdin = true
 		case "--app-id":
@@ -67,6 +77,19 @@ func cmdConnectFeishu(store *Store, args []string) int {
 			appID = strings.TrimSpace(args[i])
 		default:
 			return emitConnect(connectOutput{Connector: IDFeishu, Step: "error", Error: fmt.Sprintf("unknown option %q", args[i])}, 2)
+		}
+	}
+	if agentStep != "" {
+		if manual || recheck || secretFromStdin {
+			return emitConnect(connectOutput{Connector: IDFeishu, Step: "error", Error: "--start/--poll/--finish cannot be combined with manual or recheck options"}, 2)
+		}
+		switch agentStep {
+		case "start":
+			return feishuAgentStart()
+		case "poll":
+			return feishuAgentPoll()
+		case "finish":
+			return feishuAgentFinish(store)
 		}
 	}
 	if recheck {
@@ -87,7 +110,8 @@ func cmdConnectFeishu(store *Store, args []string) int {
 		if link == "" {
 			link = FeishuLauncherURL(appID)
 		}
-		return finishFeishuConnect(store, mode, profile, appID, link)
+		out, code := finishFeishuConnectCore(store, mode, profile, appID, link, false, false)
+		return emitConnect(out, code)
 	}
 	if _, err := EnsureLarkCLI(true); err != nil {
 		return emitConnect(connectOutput{Connector: IDFeishu, Step: "error", Error: err.Error()}, 1)
@@ -154,24 +178,36 @@ func cmdConnectFeishu(store *Store, args []string) int {
 	if err := WaitAuth(profile, auth.DeviceCode, 10*time.Minute); err != nil {
 		return emitConnect(connectOutput{Connector: IDFeishu, Step: "error", AppID: appID, Profile: profile, AuthURL: auth.VerifyURL, Error: err.Error()}, 1)
 	}
-	return finishFeishuConnect(store, mode, profile, appID, permissionLink)
+	out, code := finishFeishuConnectCore(store, mode, profile, appID, permissionLink, mode == "managed", false)
+	return emitConnect(out, code)
 }
 
 func finishFeishuConnect(store *Store, mode, profile, appID, permissionLink string) int {
+	out, code := finishFeishuConnectCore(store, mode, profile, appID, permissionLink, false, false)
+	return emitConnect(out, code)
+}
+
+func finishFeishuConnectCore(store *Store, mode, profile, appID, permissionLink string, brand, suppressBrowser bool) (connectOutput, int) {
 	info, err := AuthStatus(profile, true)
 	if err != nil {
-		return emitConnect(connectOutput{Connector: IDFeishu, Step: "authorize", AppID: appID, Profile: profile, PermissionLink: permissionLink, Error: err.Error()}, 1)
+		return connectOutput{Connector: IDFeishu, Step: "authorize", AppID: appID, Profile: profile, PermissionLink: permissionLink, Error: err.Error()}, 1
 	}
 	if !info.IsAuthorized() || strings.TrimSpace(info.UserOpenID) == "" {
-		return emitConnect(connectOutput{Connector: IDFeishu, Step: "authorize", AppID: appID, Profile: profile, PermissionLink: permissionLink, Error: "Feishu account is not authorized yet"}, 1)
+		return connectOutput{Connector: IDFeishu, Step: "authorize", AppID: appID, Profile: profile, PermissionLink: permissionLink, Error: "Feishu account is not authorized yet"}, 1
 	}
+	warnings, branded := AutoConfigureFeishuApp(profile, appID, brand)
 	failures := CheckEventSubscriptions(profile)
+	for key, message := range CheckFeishuScopes(profile) {
+		if _, exists := failures[key]; !exists {
+			failures[key] = message
+		}
+	}
 	if len(failures) > 0 {
 		details := make([]string, 0, len(failures))
 		for key, msg := range failures {
 			details = append(details, key+": "+msg)
 		}
-		_, _ = store.SaveBuiltin(IDFeishu, map[string]string{
+		partial := map[string]string{
 			"profile":        profile,
 			"appId":          appID,
 			"authMode":       mode,
@@ -179,22 +215,28 @@ func finishFeishuConnect(store *Store, mode, profile, appID, permissionLink stri
 			"ownerOpenId":    info.UserOpenID,
 			"ownerName":      info.UserName,
 			"permissionsOk":  "0",
-		}, nil, nil, nil)
-		if permissionLink != "" && mode == "managed" {
+		}
+		if branded {
+			partial["branded"] = "1"
+		}
+		_, _ = store.SaveBuiltin(IDFeishu, partial, nil, nil, nil)
+		if permissionLink != "" && mode == "managed" && !suppressBrowser {
 			fmt.Fprintln(os.Stderr, "Open this Feishu page to finish app permissions and events:", permissionLink)
 			openExternalURL(permissionLink)
 		}
-		return emitConnect(connectOutput{
+		return connectOutput{
 			Connector:        IDFeishu,
 			Step:             "permissions",
 			AppID:            appID,
 			Profile:          profile,
 			PermissionLink:   permissionLink,
+			Branded:          branded,
+			Warnings:         warnings,
 			PermissionsError: strings.Join(details, "\n"),
-		}, 2)
+		}, 2
 	}
 	enabledTrue := true
-	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+	fields := map[string]string{
 		"profile":        profile,
 		"appId":          appID,
 		"authMode":       mode,
@@ -203,31 +245,43 @@ func finishFeishuConnect(store *Store, mode, profile, appID, permissionLink stri
 		"ownerName":      info.UserName,
 		"permissionsOk":  "1",
 		"authorized":     "1",
-	}, nil, nil, &enabledTrue); err != nil {
-		return emitConnect(connectOutput{Connector: IDFeishu, Step: "error", AppID: appID, Profile: profile, Error: err.Error()}, 1)
+	}
+	if branded {
+		fields["branded"] = "1"
+	}
+	if _, err := store.SaveBuiltin(IDFeishu, fields, nil, nil, &enabledTrue); err != nil {
+		return connectOutput{Connector: IDFeishu, Step: "error", AppID: appID, Profile: profile, Error: err.Error()}, 1
 	}
 	warning := ""
 	if err := EnsureServiceAndDaemon(paths.RuntimeBinaryPath()); err != nil {
 		warning = err.Error()
 	}
-	return emitConnect(connectOutput{
+	return connectOutput{
 		Connector:      IDFeishu,
 		Step:           "done",
 		AppID:          appID,
 		Profile:        profile,
 		PermissionLink: permissionLink,
+		Branded:        branded,
+		Warnings:       warnings,
 		OwnerName:      info.UserName,
 		DaemonWarning:  warning,
-	}, 0)
+	}, 0
 }
 
 func cmdConnectMeegle(store *Store, args []string) int {
 	host := "project.feishu.cn"
 	recheck := false
+	agentStep := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--recheck":
 			recheck = true
+		case "--start", "--poll", "--finish":
+			if agentStep != "" {
+				return emitConnect(connectOutput{Connector: IDMeegle, Step: "error", Error: "use only one of --start, --poll, --finish"}, 2)
+			}
+			agentStep = strings.TrimPrefix(args[i], "--")
 		case "--host":
 			if i+1 >= len(args) {
 				return emitConnect(connectOutput{Connector: IDMeegle, Step: "error", Error: "missing value for --host"}, 2)
@@ -236,6 +290,19 @@ func cmdConnectMeegle(store *Store, args []string) int {
 			host = strings.TrimSpace(args[i])
 		default:
 			return emitConnect(connectOutput{Connector: IDMeegle, Step: "error", Error: fmt.Sprintf("unknown option %q", args[i])}, 2)
+		}
+	}
+	if agentStep != "" {
+		if recheck {
+			return emitConnect(connectOutput{Connector: IDMeegle, Step: "error", Error: "--start/--poll/--finish cannot be combined with --recheck"}, 2)
+		}
+		switch agentStep {
+		case "start":
+			return meegleAgentStart(host)
+		case "poll":
+			return meegleAgentPoll()
+		case "finish":
+			return meegleAgentFinish(store)
 		}
 	}
 	if recheck {
@@ -275,12 +342,17 @@ func cmdConnectMeegle(store *Store, args []string) int {
 }
 
 func finishMeegleConnect(store *Store, host, profile string) int {
+	out, code := finishMeegleConnectCore(store, host, profile)
+	return emitConnect(out, code)
+}
+
+func finishMeegleConnectCore(store *Store, host, profile string) (connectOutput, int) {
 	status, err := GetMeegleAuthStatus(profile)
 	if err != nil {
-		return emitConnect(connectOutput{Connector: IDMeegle, Step: "authorize", Profile: profile, Error: err.Error()}, 1)
+		return connectOutput{Connector: IDMeegle, Step: "authorize", Profile: profile, Error: err.Error()}, 1
 	}
 	if !status.Authenticated {
-		return emitConnect(connectOutput{Connector: IDMeegle, Step: "authorize", Profile: profile, Error: "Meegle authorization did not complete"}, 1)
+		return connectOutput{Connector: IDMeegle, Step: "authorize", Profile: profile, Error: "Meegle authorization did not complete"}, 1
 	}
 	enabledTrue := true
 	if _, err := store.SaveBuiltin(IDMeegle, map[string]string{
@@ -288,14 +360,14 @@ func finishMeegleConnect(store *Store, host, profile string) int {
 		"profile":       profile,
 		"authenticated": "1",
 	}, nil, nil, &enabledTrue); err != nil {
-		return emitConnect(connectOutput{Connector: IDMeegle, Step: "error", Profile: profile, Error: err.Error()}, 1)
+		return connectOutput{Connector: IDMeegle, Step: "error", Profile: profile, Error: err.Error()}, 1
 	}
-	return emitConnect(connectOutput{
+	return connectOutput{
 		Connector: IDMeegle,
 		Step:      "done",
 		Host:      host,
 		Profile:   profile,
-	}, 0)
+	}, 0
 }
 
 func scrubValue(message, secret string) string {

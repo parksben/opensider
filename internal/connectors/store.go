@@ -442,6 +442,7 @@ var allowedConfigKeys = map[string]map[string]bool{
 	IDFeishu: {
 		"profile": true, "appId": true, "authMode": true, "ownerOpenId": true,
 		"ownerName": true, "permissionsOk": true, "authorized": true, "permissionLink": true,
+		"branded": true,
 	},
 	IDMeegle: {
 		"host": true, "profile": true, "account": true, "authenticated": true,
