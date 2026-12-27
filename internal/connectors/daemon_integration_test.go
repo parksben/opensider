@@ -23,6 +23,13 @@ case "$*" in
   *"+chat-create"*)
     printf '%s\n' '{"code":0,"data":{"chat_id":"oc_123"}}'
     ;;
+  *"+chat-list"*)
+    if [ -n "$STUB_LARK_CHATS" ]; then
+      printf '%s\n' "$STUB_LARK_CHATS"
+    else
+      printf '%s\n' '{"code":0,"data":{"chats":[]}}'
+    fi
+    ;;
   *"+chat-members-list"*)
     printf '%s\n' '{"code":0,"users":[{"member_id":"ou_owner","name":"Owner"}],"bots":[{"member_id":"bot_1","name":"OpenSider"}]}'
     ;;
@@ -133,7 +140,7 @@ func TestDaemonCreateGroupAndInteractionCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := BindingBySession(state, "session-1")
-	if binding == nil || binding.ChatID != "oc_123" || binding.MemberCount != 1 {
+	if binding == nil || binding.ChatID != "oc_123" || binding.MemberCount != 1 || !binding.CanDissolve {
 		t.Fatalf("unexpected binding: %#v", binding)
 	}
 	events, err := ReadJournal("session-1")
@@ -152,10 +159,13 @@ func TestDaemonCreateGroupAndInteractionCallback(t *testing.T) {
 	if !strings.Contains(string(rawLog), "--profile opensider-test im +chat-create") {
 		t.Fatalf("profile was not passed to lark-cli: %s", rawLog)
 	}
-	for _, want := range []string{"--owner ou_owner", "--users ou_owner", "--set-bot-manager"} {
+	for _, want := range []string{"--users ou_owner", "--set-bot-manager", "chat.managers add_managers", "--chat-id oc_123", `{"manager_ids":["ou_owner"]}`} {
 		if !strings.Contains(string(rawLog), want) {
 			t.Fatalf("expected %q in lark-cli invocation: %s", want, rawLog)
 		}
+	}
+	if strings.Contains(string(rawLog), "--owner ") {
+		t.Fatalf("creating bot must stay group owner: %s", rawLog)
 	}
 
 	// Interaction: permission card -> user clicks allow -> ACP response shape.
@@ -215,6 +225,65 @@ func TestDaemonCreateGroupAndInteractionCallback(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("interaction callback did not resolve the hook")
+	}
+}
+
+func TestDaemonSyncGroupsDiscoversAllBotChats(t *testing.T) {
+	setupTestHome(t)
+	installStubLarkCLI(t)
+	t.Setenv("STUB_LARK_CHATS", `{"code":0,"data":{"chats":[
+		{"chat_id":"oc_session","name":"Session group","owner_id":"ou_owner","chat_mode":"group"},
+		{"chat_id":"oc_bot","name":"Bot owned","owner_id":"ou_bot","chat_mode":"group"},
+		{"chat_id":"oc_external","name":"User owned","owner_id":"ou_owner","chat_mode":"group"}
+	]}}`)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		OwnerName:   "Owner",
+		Bindings: map[string]*FeishuBinding{
+			"oc_session": {ChatID: "oc_session", Name: "Old session", SessionID: "session-1", Origin: "session"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	if _, err := d.syncGroups(context.Background(), "opensider-test", true); err != nil {
+		t.Fatal(err)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionBinding := BindingByChat(state, "oc_session")
+	if sessionBinding == nil || sessionBinding.Name != "Session group" || !sessionBinding.CanDissolve || sessionBinding.SessionID != "session-1" {
+		t.Fatalf("unexpected session binding: %#v", sessionBinding)
+	}
+	botOwned := BindingByChat(state, "oc_bot")
+	if botOwned == nil || botOwned.Origin != "external" || !botOwned.CanDissolve || botOwned.SessionID != "feishu-group-oc_bot" {
+		t.Fatalf("unexpected bot-owned binding: %#v", botOwned)
+	}
+	external := BindingByChat(state, "oc_external")
+	if external == nil || external.Origin != "external" || external.CanDissolve || external.SessionID != "feishu-group-oc_external" {
+		t.Fatalf("unexpected external binding: %#v", external)
+	}
+	payload, _ := json.Marshal(map[string]any{"chatId": "oc_external", "value": true})
+	resp := d.handleIPC(IPCMessage{Event: "feishu.respondToAll", Payload: payload})
+	if resp.Error != "" {
+		t.Fatalf("respondToAll failed: %s", resp.Error)
+	}
+	state, err = LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding := BindingByChat(state, "oc_external"); binding == nil || !binding.RespondToAll || binding.CanDissolve {
+		t.Fatalf("external binding config update failed: %#v", binding)
 	}
 }
 

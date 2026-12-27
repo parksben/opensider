@@ -174,23 +174,25 @@ export function FeishuGroupsPage({
                       <ExternalLink size={11} />
                       {t(locale, "connectorsOpenGroup")}
                     </RippleButton>
-                    <RippleButton
-                      disabled={Boolean(dissolving)}
-                      aria-haspopup="dialog"
-                      aria-expanded={confirmDissolve?.chatId === binding.chatId}
-                      onClick={(event) => {
-                        dissolveAnchorRef.current = event.currentTarget;
-                        setConfirmDissolve(binding);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--bad)] disabled:cursor-default disabled:opacity-50"
-                    >
-                      {dissolving === binding.chatId ? (
-                        <LoaderCircle size={11} className="animate-spin" />
-                      ) : (
-                        <Trash2 size={11} />
-                      )}
-                      {t(locale, "connectorsDissolveGroup")}
-                    </RippleButton>
+                    {binding.canDissolve ? (
+                      <RippleButton
+                        disabled={Boolean(dissolving)}
+                        aria-haspopup="dialog"
+                        aria-expanded={confirmDissolve?.chatId === binding.chatId}
+                        onClick={(event) => {
+                          dissolveAnchorRef.current = event.currentTarget;
+                          setConfirmDissolve(binding);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--bad)] disabled:cursor-default disabled:opacity-50"
+                      >
+                        {dissolving === binding.chatId ? (
+                          <LoaderCircle size={11} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={11} />
+                        )}
+                        {t(locale, "connectorsDissolveGroup")}
+                      </RippleButton>
+                    ) : null}
                   </div>
                 </div>
               ))}

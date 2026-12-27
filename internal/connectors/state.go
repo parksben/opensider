@@ -22,7 +22,8 @@ type FeishuBinding struct {
 	ChatID             string   `json:"chatId"`
 	Name               string   `json:"name"`
 	SessionID          string   `json:"sessionId"`
-	Origin             string   `json:"origin"` // session | bridge
+	Origin             string   `json:"origin"` // session | bridge | external
+	CanDissolve        bool     `json:"canDissolve,omitempty"`
 	Cwd                string   `json:"cwd,omitempty"`
 	ProviderID         string   `json:"providerId,omitempty"`
 	ModelID            string   `json:"modelId,omitempty"`
@@ -111,6 +112,11 @@ func LoadFeishuState() (*FeishuState, error) {
 	if state.Bindings == nil {
 		state.Bindings = map[string]*FeishuBinding{}
 	}
+	for _, binding := range state.Bindings {
+		if binding != nil && !binding.CanDissolve && (binding.Origin == "session" || binding.Origin == "bridge") {
+			binding.CanDissolve = true
+		}
+	}
 	return state, nil
 }
 
@@ -142,6 +148,14 @@ func BindingByChat(state *FeishuState, chatID string) *FeishuBinding {
 		return nil
 	}
 	return state.Bindings[chatID]
+}
+
+func feishuGroupSessionID(chatID string) string {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return ""
+	}
+	return "feishu-group-" + chatID
 }
 
 func RemoveBinding(state *FeishuState, chatID string) *FeishuBinding {

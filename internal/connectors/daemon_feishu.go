@@ -693,6 +693,7 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 	if err != nil {
 		return nil, err
 	}
+	bot := d.ensureBotIdentity(profile)
 	removed := []map[string]any{}
 	changed := false
 	for chatID, binding := range state.Bindings {
@@ -717,8 +718,36 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 			d.broadcastEvent("feishu.binding.removed", info)
 			continue
 		}
-		if chat := live[chatID]; chat.Name != "" && binding.Name == "" {
+	}
+	now := time.Now().UnixMilli()
+	for chatID, chat := range live {
+		binding := state.Bindings[chatID]
+		if binding == nil {
+			if strings.EqualFold(strings.TrimSpace(chat.Mode), "p2p") {
+				continue
+			}
+			binding = &FeishuBinding{
+				ChatID:            chatID,
+				Name:              chat.Name,
+				SessionID:         feishuGroupSessionID(chatID),
+				Origin:            "external",
+				MultiUserNotified: true,
+				CreatedAt:         now,
+				UpdatedAt:         now,
+			}
+			state.Bindings[chatID] = binding
+			changed = true
+		}
+		if chat.Name != "" && binding.Name != chat.Name {
 			binding.Name = chat.Name
+			binding.UpdatedAt = now
+			changed = true
+		}
+		canDissolve := binding.Origin == "session" || binding.Origin == "bridge" ||
+			(bot.OpenID != "" && strings.TrimSpace(chat.OwnerID) == bot.OpenID)
+		if binding.CanDissolve != canDissolve {
+			binding.CanDissolve = canDissolve
+			binding.UpdatedAt = now
 			changed = true
 		}
 		if forceMembers || binding.MembersCheckedAt == 0 || time.Since(time.UnixMilli(binding.MembersCheckedAt)) > 2*time.Minute {
@@ -823,6 +852,9 @@ func (d *Daemon) createGroup(ctx context.Context, sessionID, title, cwd, provide
 	if err != nil {
 		return nil, err
 	}
+	if err := AddChatManager(profile, chat.ID, owner); err != nil {
+		log.Log("connectors: add group manager failed: " + err.Error())
+	}
 	bot := d.currentBot()
 	if bot.OpenID == "" {
 		if info, err := GetBotInfo(profile); err == nil {
@@ -837,6 +869,7 @@ func (d *Daemon) createGroup(ctx context.Context, sessionID, title, cwd, provide
 		Name:               name,
 		SessionID:          sessionID,
 		Origin:             strings.TrimSpace(origin),
+		CanDissolve:        true,
 		Cwd:                strings.TrimSpace(cwd),
 		ProviderID:         strings.TrimSpace(providerID),
 		ModelID:            strings.TrimSpace(modelID),

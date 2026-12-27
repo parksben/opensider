@@ -3977,6 +3977,7 @@ export function App() {
                       name: data.name?.trim() || title || t(localeRef.current, "untitled"),
                       sessionId: created.id,
                       origin: "session",
+                      canDissolve: true,
                       respondToAll: false,
                       respondToOthers: false,
                       memberCount: 0,

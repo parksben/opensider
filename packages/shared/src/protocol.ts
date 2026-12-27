@@ -484,7 +484,8 @@ export type FeishuBinding = {
   chatId: string;
   name: string;
   sessionId: string;
-  origin: "session" | "bridge" | string;
+  origin: "session" | "bridge" | "external" | string;
+  canDissolve?: boolean;
   cwd?: string;
   providerId?: string;
   modelId?: string;
