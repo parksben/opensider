@@ -1395,3 +1395,8 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Compact Feishu footer button label (2026-12-28 continued)
 
 - Update the Chinese `connectorsOpenInFeishu` i18n value from `在飞书中聊天` to `飞书聊天`; `App.tsx` passes this key to `ChatPane`'s footer `feishuChat.label`, so only the footer pill text changes while its icon-only narrow behavior, tooltip and other Feishu copy keys remain untouched.
+
+## Feishu operations stay on wrapped lark-cli (2026-12-28 continued)
+
+- Rewrite the `IDFeishu` branch in `internal/connectors/prompt.go`: require every Feishu operation to run through `connectors run feishu -- lark-cli ...` (shortcuts > typed commands > `lark-cli api`), explicitly forbid curl/raw OpenAPI and `connectors request feishu` while lark-cli is available, require inspecting `lark-cli --help` / `skills` / `schema` before claiming unsupported, list common IM shortcuts, document user-confirmed group dissolve via `lark-cli api DELETE /open-apis/im/v1/chats/<chat_id> --as bot`, and remove the Feishu REST fallback line. The text is injected through `PromptPreamble` (host/daemon/automation) and `WorkspaceAppendix`.
+- Add a Go unit test enabling Feishu and asserting the skill contains the CLI-only policy, capability-discovery rule, group dissolve command, and no `connectors request feishu` fallback; mirror both repos.

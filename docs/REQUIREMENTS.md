@@ -629,3 +629,9 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 ## 输入框底部飞书入口文案精简（2026-12-28）
 
 - **「在飞书中聊天」改为「飞书聊天」**：将输入框底部操作栏的飞书入口按钮文案精简为「飞书聊天」，保持原有图标、宽度不足时仅显示图标并展示 tooltip 的交互不变；其他位置（如提示弹窗标题、群卡片操作按钮）的文案保持不变。
+
+## 飞书连接器优先使用 lark-cli（2026-12-28）
+
+- **飞书操作统一走连接器封装的 lark-cli**：Agent 执行任何飞书操作时必须通过 OpenSider 连接器包装器调用官方 `lark-cli`，不得直接用 curl/HTTP 或 `connectors request feishu` 调 OpenAPI；按 `+shortcuts` → 类型化命令 → `lark-cli api` 原始兜底的优先级选择。
+- **先查 CLI 能力再回答**：在回答能力范围或声称某操作不支持前，必须先查看 `lark-cli <domain> --help`、`lark-cli skills list/read` 与 `lark-cli schema`，以 lark-cli 的帮助和内置 skills 为准，而不是凭 OpenAPI 记忆判断。
+- **补充群聊操作指引**：列出常用群聊/消息 shortcut（`+chat-list`、`+chat-search`、`+chat-members-list`、`+chat-update`、`+messages-send`）；解散/删除群聊当前无内置 shortcut，需先经用户确认，再通过 `lark-cli api DELETE /open-apis/im/v1/chats/<chat_id> --as bot` 兜底，并移除旧的 Feishu REST fallback 文案。
