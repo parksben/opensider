@@ -83,7 +83,7 @@ export function NavRail({
               active ? "bg-[var(--hover-strong)] text-[var(--brass)]" : "text-[var(--muted)]"
             }`}
           >
-            <Icon size={18} className="shrink-0" />
+            <Icon size={28} className="shrink-0" />
             {showDot ? (
               <span
                 aria-hidden
