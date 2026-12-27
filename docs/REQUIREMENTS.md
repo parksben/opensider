@@ -523,3 +523,9 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 
 - 内置 Agent 指引必须要求：当用户让 Agent 修改本地代码仓库时，先判断是否有其他 Agent 任务正在同一工程里做修改（例如其他活跃会话、`git worktree list`、未提交改动等）。若存在或不确定是否有并发修改，优先为本任务创建独立分支的 `git worktree` 进行并行开发，不直接改共享 checkout，也不动其他 worktree 及其未提交改动。开发完成后汇报 worktree 路径、分支、改动与测试摘要，再请用户确认是否提交和合并；未经用户确认不得自行提交或合并。
 - 浏览器端把该指引同时写入生成的 workspace `AGENTS.md` / `CLAUDE.md`，并在每轮 prompt 中由 Host 注入（不主动读取工作区指引的 Agent 也能收到）；VS Code 端在每轮 ACP prompt 中前置注入同等指引，不修改用户项目 `AGENTS.md`。
+
+## 连接器（2026-12-27 续）
+
+- **内置连接器一键配置并连接（Agent 会话）**：所有内置连接器（Feishu、Meegle、GitHub、GitLab、Figma）都支持「一键配置并连接」。点击后新建一个 OpenSider 会话并自动发送对应配置消息，由 Agent 先检查并复用浏览器及本机 CLI 的现有登录态，再通过安全命令完成配置与启用；不再要求用户在表单里逐步操作。配置过程不得让模型、日志或聊天出现明文凭据；遇到管理员审批、验证码、登录或必须人工上传等情况，由 Agent 说明原因并引导用户完成。自定义连接器仍走编辑表单。
+- **飞书应用自动配置与品牌**：自动创建飞书应用时默认应用名为 `OpenSider`，头像使用 OpenSider logo。连接流程自动核实并补齐机器人能力、所需权限、事件订阅（长连接）和卡片回调；可自动配置的直接完成，需要发布或管理员审批的给出明确引导。已有飞书应用手动配置渠道同样执行配置检查与自动补齐，但不修改应用名称和头像。
+- **Agent 安全导入与分步连接**：新增 `connectors import-auth`（复用本机 `gh`/`glab` 登录态且不回显 token）、`connectors import-clipboard`（从剪贴板导入 token 并清空）和 `connectors connect feishu|meegle --start/--poll/--finish` 分步命令，避免阻塞式命令及强制打开本机浏览器。
