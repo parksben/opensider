@@ -1455,3 +1455,9 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - Root cause: `createGroup` and other Feishu state mutations wrote the whole state without the `groupMu` used by `syncGroups`, and `syncGroups` removed bindings missing from a temporarily stale `ChatList`; a session-created group could be replaced by an `external` synthetic binding (`feishu-group-<chatId>`), so the UI lost `selectedBinding` and hid the push-to-Feishu and dissolve actions.
 - Serialize Feishu state mutations (`createGroup`, `handleP2PMessage`, `syncMainConfig`, `unbind`, `dissolveGroup`, `updateFeishuBinding`, `updateChatSessionID`, main task state updates) with `groupMu`; keep bindings whose `CreatedAt` is within a 2-minute grace window when missing from `ChatList`.
 - Add `repairExternalBindingsLocked`: scan session journals' `binding` events and migrate an external synthetic binding back to the journal's real session ID/origin session (`canDissolve=true`, backfill provider/model/ACP metadata); run on Feishu reload and in every `syncGroups`. Tests cover repair, metadata preservation, fresh-binding retention and stale removal.
+
+## Feishu empty copy, model picker icon, and permission detail punctuation (2026-12-28 continued)
+
+- `packages/extension/src/sidepanel/i18n.ts`: update `connectorsNoGroups` zh copy to point at the composer's 「飞书聊天」 action and align the English copy with `connectorsOpenInFeishu` ("Chat in Feishu").
+- `packages/extension/src/sidepanel/components/ChatPane.tsx`: replace the model selector button's lucide `Cpu` icon with `BrainCircuit` and remove the unused `Cpu` import.
+- `internal/sysperm/platform_*.go`: strip trailing `。`/`.` from every permission row `Detail` string (granted/needs-action, zh/en, all platforms); keep `Report.Note` wording and punctuation unchanged.
