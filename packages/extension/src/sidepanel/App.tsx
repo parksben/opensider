@@ -36,6 +36,7 @@ import {
   createUserMessage,
   usageFromUpdate,
 } from "./acp-messages";
+import { applyTurnSnapshot } from "./turn-replay";
 import { canPreviewArtifact } from "./artifact-preview";
 import { browserToolId, browserUpdateAccepted } from "./tool-presence";
 import { ARCHIVE_CHECK_MS, ARCHIVE_REQUEST_TIMEOUT_MS, ARCHIVE_RETRY_MS, pickSessionsToArchive } from "./archive";
@@ -161,6 +162,8 @@ const SESSION_SCOPED_TYPES: ReadonlySet<string> = new Set([
   "update",
   "turn.replay",
   "turns.running",
+  "connectors.feishuReplay",
+  "replay.done",
   "turn.end",
   "permission",
   "cursor",
@@ -196,6 +199,7 @@ function selectableFallback(sessions: Session[]): { sessions: Session[]; selecte
 
 export function App() {
   const [hydrated, setHydrated] = useState(false);
+  const replayReadyRef = useRef(false);
   const [hostMirrorReady, setHostMirrorReady] = useState(false);
   const loadedRef = useRef<LoadedState | null>(null);
   // 本地热缓存读完之前收到的宿主镜像先存这里：等两边都到齐再按 preferHostState 定胜负，
@@ -370,6 +374,7 @@ export function App() {
     text: string;
     attachments: AttachmentItem[];
     context?: string;
+    messageId?: string;
   }>());
   const localeRef = useRef(locale);
   const selectedModelRef = useRef(selectedModelId);
@@ -682,6 +687,11 @@ export function App() {
       sessionId,
       requestId,
       interrupt,
+      localSessionId: localId,
+      modelId: selectedModelRef.current,
+      ...(meta?.messageId ? { messageId: meta.messageId } : {}),
+      ...(meta?.userText !== undefined ? { userText: meta.userText } : {}),
+      ...(meta?.userAttachments?.length ? { userAttachments: meta.userAttachments } : {}),
       ...(steer ? { steer } : {}),
       ...(skillPrefix ? { skillPrefix } : {}),
       currentPage: pageRef.current
@@ -692,6 +702,7 @@ export function App() {
   };
 
   const tryBindCurrent = () => {
+    if (!replayReadyRef.current) return;
     if (statusRef.current !== "ready") return;
     if (bindRegistry.current.hasPendingBinds()) return;
     const list = sessionsRef.current;
@@ -770,6 +781,7 @@ export function App() {
    * 状态的沙箱能稳定复现）。所以：两条消息分支与 hydration 完成之后都调它。
    */
   const autoConnectTarget = (list: AgentInfo[] = agentsRef.current): string => {
+    if (!replayReadyRef.current) return "";
     if (!onboardingRef.current) return "";
     // 用户刚取消过：不要再自动连（这个标记由用户自己的动作解除，见 requestConnect）。
     if (skipIdleConnectRef.current) return "";
@@ -1268,6 +1280,7 @@ export function App() {
 
   /** hydration 完成前到达的会话消息先存这儿，见 SESSION_SCOPED_TYPES。 */
   const deferredRef = useRef<HostToExt[]>([]);
+  const replayingDeferredRef = useRef(false);
 
   const requeueRejectedPrompt = (requestId: string, steerFailure: boolean) => {
     const ticket = bindRegistry.current.take(requestId);
@@ -1818,6 +1831,15 @@ export function App() {
       if (deferredRef.current.length < MAX_DEFERRED_MESSAGES) deferredRef.current.push(msg);
       return;
     }
+    if (msg.type === "replay.done") {
+      replayReadyRef.current = true;
+      if (hydratedRef.current && !replayingDeferredRef.current) {
+        tryBindCurrent();
+        const target = autoConnectTarget();
+        if (target) requestConnect(target, "auto");
+      }
+      return;
+    }
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
     if (msg.type === "sessions.command") {
       sessionCommandHandlerRef.current(msg);
@@ -1872,6 +1894,104 @@ export function App() {
     }
     if (msg.type === "connectors.daemonEvent") {
       handleConnectorDaemonEvent(msg.event, msg.payload);
+      return;
+    }
+    if (msg.type === "connectors.feishuReplay") {
+      const sessionId = msg.sessionId;
+      const groups = new Map<string, { assistantId?: string; modelId?: string; updates: Array<Record<string, unknown>> }>();
+      let usage: ReturnType<typeof usageFromUpdate>;
+      for (const item of msg.updates) {
+        const key = item.assistantId ?? "";
+        let group = groups.get(key);
+        if (!group) {
+          group = { assistantId: item.assistantId, modelId: item.modelId, updates: [] };
+          groups.set(key, group);
+        }
+        group.updates.push(item.update);
+        const parsed = usageFromUpdate(item.update);
+        if (parsed) usage = parsed;
+      }
+      setSessions((current) => {
+        let list = current;
+        let index = list.findIndex((item) => item.id === sessionId);
+        if (index < 0) {
+          const created =
+            sessionId === "feishu-main"
+              ? buildFeishuMainSession([], undefined)
+              : emptySession({
+                  id: sessionId,
+                  title: sessionId.replace(/^feishu-group-/, ""),
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                });
+          list = [created, ...list];
+          index = 0;
+        }
+        let session = list[index];
+        let messages = session.messages;
+        for (const group of groups.values()) {
+          const assistantId = group.assistantId;
+          if (assistantId) {
+            const before = messages.length;
+            messages = messages.filter((item) => item.id !== assistantId);
+            if (messages.length === before) {
+              const last = messages[messages.length - 1];
+              if (last?.role === "assistant" && last.durationMs == null) messages = messages.slice(0, -1);
+            }
+          } else {
+            const last = messages[messages.length - 1];
+            if (last?.role === "assistant" && last.durationMs == null) messages = messages.slice(0, -1);
+          }
+          const modelId = group.modelId || selectedModelRef.current;
+          const modelName =
+            models.find((entry) => entry.id === modelId)?.name ||
+            (!modelId || modelId === "auto" ? "Auto" : modelId);
+          for (const update of group.updates) {
+            if (usageFromUpdate(update)) continue;
+            messages = applyAcpUpdate(messages, update, { modelId, modelName, assistantId });
+          }
+        }
+        if (!msg.running) {
+          const last = messages[messages.length - 1];
+          if (last?.role === "assistant" && last.durationMs == null) {
+            messages = [
+              ...messages.slice(0, -1),
+              { ...last, durationMs: msg.durationMs ?? 0, content: settleFinishedContent(last.content) },
+            ];
+          }
+        }
+        const updated: Session = { ...session, messages, updatedAt: new Date().toISOString() };
+        list = list.map((item, at) => (at === index ? updated : item));
+        return list;
+      });
+      if (usage) setContextUsage(usage);
+      wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
+      for (const message of msg.messages ?? []) appendFeishuJournalMessage(sessionId, message);
+      for (const group of groups.values()) {
+        if (!group.assistantId) continue;
+        if (msg.running) feishuStreamingAssistantIdsRef.current.set(group.assistantId, sessionId);
+        else feishuStreamingAssistantIdsRef.current.delete(group.assistantId);
+      }
+      if (msg.running) {
+        if (!runningIdsRef.current.has(sessionId)) {
+          const next = new Set(runningIdsRef.current);
+          next.add(sessionId);
+          syncRunning(next);
+        }
+        if (!turnStartedAt.current.has(sessionId)) {
+          turnStartedAt.current.set(sessionId, msg.startedAt ?? Date.now());
+        }
+      } else {
+        for (const [assistantId, target] of feishuStreamingAssistantIdsRef.current) {
+          if (target === sessionId) feishuStreamingAssistantIdsRef.current.delete(assistantId);
+        }
+        if (runningIdsRef.current.has(sessionId)) {
+          const next = new Set(runningIdsRef.current);
+          next.delete(sessionId);
+          syncRunning(next);
+          turnStartedAt.current.delete(sessionId);
+        }
+      }
       return;
     }
     if (msg.type === "peer.probed") {
@@ -2097,6 +2217,11 @@ export function App() {
           false,
           true,
           skillPrefix,
+          {
+            messageId: regen.messageId,
+            userText: regen.text,
+            userAttachments: regen.attachments,
+          },
         );
       }
       return;
@@ -2556,9 +2681,58 @@ export function App() {
       return;
     }
     if (msg.type === "turn.replay") {
-      // 面板关着时跑出来的整轮内容（SW 攒下的增量批次）：按顺序补进这条会话。
-      const localId = localIdForAcp(msg.sessionId);
+      const snapshot = msg.snapshot;
+      const fallbackLocal = snapshot?.localSessionId;
+      const localId =
+        localIdForAcp(msg.sessionId) ??
+        (fallbackLocal && sessionsRef.current.some((item) => item.id === fallbackLocal)
+          ? fallbackLocal
+          : undefined);
       if (!localId) return;
+      if (snapshot) {
+        const existing = sessionsRef.current.find((item) => item.id === localId);
+        if (!existing || existing.archivedAt) return;
+        let target = existing;
+        const bound = sessionAcpIds(existing);
+        if (snapshot.localSessionId === localId && msg.sessionId && !bound.includes(msg.sessionId)) {
+          target = bindAcpSession(existing, selectedProviderRef.current, msg.sessionId);
+        } else if (bound.length > 0 && !bound.includes(msg.sessionId)) {
+          return;
+        }
+        const modelId = snapshot.modelId || selectedModelRef.current;
+        const modelName =
+          models.find((item) => item.id === modelId)?.name ||
+          (!modelId || modelId === "auto" ? "Auto" : modelId);
+        const applied = applyTurnSnapshot(target.messages, msg.updates, snapshot, { modelId, modelName });
+        const updated: Session = {
+          ...target,
+          messages: applied.messages,
+          updatedAt: new Date().toISOString(),
+        };
+        const nextSessions = sessionsRef.current.map((item) => (item.id === localId ? updated : item));
+        sessionsRef.current = nextSessions;
+        setSessions(nextSessions);
+        if (applied.usage) setContextUsage(applied.usage);
+        wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
+        if (snapshot.running) {
+          if (!runningIdsRef.current.has(localId)) {
+            const next = new Set(runningIdsRef.current);
+            next.add(localId);
+            syncRunning(next);
+          }
+          if (!turnStartedAt.current.has(localId)) {
+            turnStartedAt.current.set(localId, snapshot.startedAt ?? Date.now());
+          }
+        } else if (runningIdsRef.current.has(localId)) {
+          const next = new Set(runningIdsRef.current);
+          next.delete(localId);
+          syncRunning(next);
+          turnStartedAt.current.delete(localId);
+        }
+        for (const item of msg.messages ?? []) handleHostRef.current(item);
+        return;
+      }
+      // Legacy delta replay (no snapshot metadata): append to the current transcript.
       const modelId = selectedModelRef.current;
       const modelName =
         models.find((item) => item.id === modelId)?.name ||
@@ -2796,7 +2970,12 @@ export function App() {
     const deferred = deferredRef.current;
     if (deferred.length === 0) return;
     deferredRef.current = [];
-    for (const msg of deferred) handleHostRef.current(msg);
+    replayingDeferredRef.current = true;
+    try {
+      for (const msg of deferred) handleHostRef.current(msg);
+    } finally {
+      replayingDeferredRef.current = false;
+    }
   }, [hydrated]);
 
   useLayoutEffect(() => {
@@ -3118,6 +3297,18 @@ export function App() {
     if (target) requestConnect(target, "auto");
   }, [hydrated, onboardingCompleted, selectedProviderId, sawAgents, status, agents]);
 
+  useEffect(() => {
+    if (!hydrated || replayReadyRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (replayReadyRef.current) return;
+      replayReadyRef.current = true;
+      tryBindCurrent();
+      const target = autoConnectTarget();
+      if (target) requestConnect(target, "auto");
+    }, 5_000);
+    return () => window.clearTimeout(timer);
+  }, [hydrated]);
+
   const setSessionQueue = (sessionId: string, list: QueuedMessage[]) => {
     const next = { ...queuesRef.current };
     if (list.length) next[sessionId] = list;
@@ -3236,7 +3427,7 @@ export function App() {
     if (!running || (!options.steer && !options.interrupt)) beginTurn(localId);
     setError(undefined);
     if (!session?.acpSessionId) {
-      pendingRegen.current.set(localId, { text, attachments, context });
+      pendingRegen.current.set(localId, { text, attachments, context, messageId: user.id });
       if (!bindRegistry.current.hasLocal(localId)) requestSession("new", localId);
       return;
     }
@@ -3982,11 +4173,12 @@ export function App() {
     }
     const locale = localeRef.current;
     const prompt = connectorSetupPrompt(view.id, displayName, locale, options);
+    const initialMessage = createUserMessage(prompt);
     const created = emptySession({
       title: `${t(locale, "connectorsAgentSetupSessionTitle")} · ${displayName}`,
-      messages: [createUserMessage(prompt)],
+      messages: [initialMessage],
     });
-    pendingRegen.current.set(created.id, { text: prompt, attachments: [] });
+    pendingRegen.current.set(created.id, { text: prompt, attachments: [], messageId: initialMessage.id });
     setSessions((current) => [
       ...current.filter((session) => session.feishuMain),
       created,
@@ -4252,6 +4444,7 @@ export function App() {
       text: textOf(user.content),
       attachments: user.attachments ?? [],
       context: prior.length > 0 ? buildForkContext(prior) : undefined,
+      messageId: user.id,
     });
     patchSession(source.id, (session) => ({
       ...session,

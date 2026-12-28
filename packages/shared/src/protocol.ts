@@ -640,6 +640,12 @@ export type ExtToHost =
        * Host 只在 Agent 声明 `caps.steer` 时接受；不支持时回 `prompt.steerFailed`。
        */
       steer?: boolean;
+      /** Extension-only metadata used to rebuild the active turn after a panel refresh/detach. */
+      localSessionId?: string;
+      messageId?: string;
+      userText?: string;
+      userAttachments?: AttachmentItem[];
+      modelId?: string;
     }
   | { type: "cancel"; sessionId?: string }
   | { type: "session.new"; requestId?: string }
@@ -867,6 +873,27 @@ export type FsPickMode = "mixed" | "files" | "folders";
 /** 一条 ACP 会话增量（`session/update` 原样转发）。单独取名字是为了 `turn.replay` 能引用它。 */
 export type AcpUpdateMessage = { type: "update"; update: Record<string, unknown>; sessionId?: string };
 
+export type TurnReplayPrompt = {
+  messageId?: string;
+  text?: string;
+  attachments?: AttachmentItem[];
+};
+
+export type TurnReplaySnapshot = {
+  localSessionId?: string;
+  running: boolean;
+  startedAt?: number;
+  durationMs?: number;
+  modelId?: string;
+  prompt?: TurnReplayPrompt;
+};
+
+export type FeishuReplayUpdate = {
+  assistantId?: string;
+  modelId?: string;
+  update: Record<string, unknown>;
+};
+
 export type HostToExt =
   | { type: "hello"; workspace: string; agentPath: string; providerId?: string; version?: string }
   | { type: "ui.state"; state: Record<string, unknown> | null }
@@ -898,10 +925,29 @@ export type HostToExt =
       error?: string;
     }
   | AcpUpdateMessage
-  /** 侧栏关闭期间跑出的增量：SW 缓存后并成一条补发给新连接的面板（见 background.ts）。 */
-  | { type: "turn.replay"; sessionId: string; updates: AcpUpdateMessage[]; messages?: HostToExt[] }
+  /** 侧栏关闭/重建期间跑出的整轮增量：SW 或 VS Code 主进程缓存后补发给新面板（见 background.ts / extension.ts）。 */
+  | {
+      type: "turn.replay";
+      sessionId: string;
+      updates: AcpUpdateMessage[];
+      messages?: HostToExt[];
+      /** Present when this is a complete active/recent turn snapshot that should rebuild the tail. */
+      snapshot?: TurnReplaySnapshot;
+    }
   /** 当前有轮次在飞的会话（ACP sessionId 列表）；用于徽标与重开面板的进行中状态对齐。 */
   | { type: "turns.running"; sessionIds: string[] }
+  /** All updates/messages of a Feishu main/group task for rebuilding it in a new panel. */
+  | {
+      type: "connectors.feishuReplay";
+      sessionId: string;
+      running: boolean;
+      startedAt?: number;
+      durationMs?: number;
+      updates: FeishuReplayUpdate[];
+      messages?: ConnectorJournalEvent[];
+    }
+  /** All session-scoped replay messages were posted before this. */
+  | { type: "replay.done" }
   | { type: "permission"; id: number; params: Record<string, unknown>; sessionId?: string }
   | { type: "cursor"; id?: number; method: string; params: Record<string, unknown>; sessionId?: string }
   | { type: "turn.end"; stopReason: string; sessionId?: string; error?: string; interrupted?: boolean }

@@ -4,9 +4,11 @@ import type {
   BrowserCommand,
   BrowserResult,
   ClipRect,
+  ConnectorJournalEvent,
   CurrentPage,
   DialogPolicy,
   ExtToHost,
+  FeishuReplayUpdate,
   FormField,
   HostStatusState,
   HostToExt,
@@ -18,6 +20,7 @@ import type {
   TabControlState,
   TabRecord,
   TabsSnapshot,
+  TurnReplayPrompt,
 } from "@shared";
 import {
   FORM_CARD_TTL_MS,
@@ -326,10 +329,11 @@ function replay(port: chrome.runtime.Port): void {
       if (Date.now() - lastFormAt <= FORM_CARD_TTL_MS) port.postMessage(lastFormRequest);
       else lastFormRequest = undefined;
     }
-    // 后台任务的两块补发（见「background tasks」小节）：进行中集合，以及面板关闭期间
-    // 跑出来的增量与仍在等回答的交互卡。
+    // Full snapshots for active/recent turns + pending interaction cards, followed by a
+    // marker so the panel waits for replay before trying to bind or auto-connect.
     if (lastTurnsRunning) port.postMessage(lastTurnsRunning);
-    replayMissedTurn(port);
+    replayTurnSnapshots(port);
+    port.postMessage({ type: "replay.done" } satisfies HostToExt);
   } catch {
     sidebars.delete(port);
   }
@@ -513,6 +517,7 @@ function connectNative(force = false): void {
       void parkControlFor(msg.sessionId);
       // 后台任务的在跑集合：interrupted 的那一轮不算结束（新一轮已经接上，见 trackTurnEnd）。
       trackTurnEnd(msg.sessionId, msg.interrupted === true);
+      finishTurnReplay(msg.sessionId, msg.interrupted === true);
       // An interrupted turn hands over to the next one, which is already running.
       if (msg.interrupted !== true) endedTurns.add(msg.sessionId);
       // 该轮的交互卡不会再有回音；已结束的轮次不重发。
@@ -520,15 +525,11 @@ function connectNative(force = false): void {
         if ((pending as { sessionId?: string }).sessionId === msg.sessionId) pendingHitl.delete(id);
       }
     }
-    // 面板不在时没人看得到的东西先存着，等面板连上再一次补发（见 replayMissedTurn）：
-    // 流式增量 / 会改变会话侧状态的消息（如 todo），以及还没回答的交互卡。
-    if (
-      sidebars.size === 0 &&
-      (msg.type === "update" || (msg.type === "cursor" && typeof msg.id !== "number")) &&
-      msg.sessionId &&
-      liveTurns.has(msg.sessionId)
-    ) {
-      rememberMissed(msg);
+    // Record the whole turn independently of panel connectivity so any panel that connects
+    // or reloads mid-turn can rebuild the tail instead of missing chunks in a port race.
+    recordTurnMessage(msg);
+    if (msg.type === "connectors.daemonEvent") {
+      recordFeishuDaemonEvent(msg.event, msg.payload);
     }
     if ((msg.type === "permission" || msg.type === "cursor") && typeof msg.id === "number") {
       pendingHitl.set(msg.id, msg);
@@ -597,13 +598,17 @@ function sendNative(msg: ExtToHost): void {
   if (msg.type === "prompt") {
     clearHandoffForSession(msg.sessionId);
     trackTurnStart(msg.sessionId);
+    beginTurnReplay(msg);
     if (msg.sessionId) endedTurns.delete(msg.sessionId);
   }
   connectNative();
   if (!nativePort) {
     if (statusForced) {
       // 测试态里这条 prompt 根本没出去：别把在跑集合留成幽灵项。
-      if (msg.type === "prompt") trackTurnEnd(msg.sessionId, false);
+      if (msg.type === "prompt") {
+        trackTurnEnd(msg.sessionId, false);
+        finishTurnReplay(msg.sessionId ?? "", false);
+      }
       return;
     }
     const missing = lastStatus.type === "status" && lastStatus.state === "missing";
@@ -618,6 +623,7 @@ function sendNative(msg: ExtToHost): void {
     }
     if (msg.type === "prompt") {
       trackTurnEnd(msg.sessionId, false);
+      finishTurnReplay(msg.sessionId ?? "", false);
       broadcast({ type: "turn.end", stopReason: "error" });
     }
     return;
@@ -639,6 +645,7 @@ function sendNative(msg: ExtToHost): void {
     broadcast({ type: "status", state: "error", error: String(error) });
     if (msg.type === "prompt") {
       trackTurnEnd(msg.sessionId, false);
+      finishTurnReplay(msg.sessionId ?? "", false);
       broadcast({ type: "turn.end", stopReason: "error" });
     }
   }
@@ -791,7 +798,7 @@ const KEEPALIVE_MS = 20_000;
 let keepAliveTimer = 0;
 
 function syncKeepAlive(): void {
-  if (liveTurns.size > 0 || automationRunning > 0) {
+  if (hasLiveWork() || automationRunning > 0) {
     if (keepAliveTimer) return;
     keepAliveTimer = setInterval(() => {
       void chrome.runtime.getPlatformInfo().catch(() => undefined);
@@ -807,12 +814,169 @@ let lastActionState: { count: number; locale: "zh" | "en" } | undefined;
 let actionLocale: "zh" | "en" = "en";
 /** Running scheduled-task runs reported by the host's automation.state pushes. */
 let automationRunning = 0;
-/** What arrived while no panel was connected, per ACP session (see replayMissedTurn). */
-const missedTurns = new Map<string, { updates: AcpUpdateMessage[]; messages: HostToExt[]; bytes: number }>();
+
+type TurnReplayBuffer = {
+  sessionId: string;
+  localSessionId?: string;
+  prompt?: TurnReplayPrompt;
+  modelId?: string;
+  updates: AcpUpdateMessage[];
+  messages: HostToExt[];
+  bytes: number;
+  running: boolean;
+  startedAt: number;
+  durationMs?: number;
+  cleanupTimer?: number;
+};
+
+type FeishuReplayBuffer = {
+  sessionId: string;
+  running: boolean;
+  startedAt: number;
+  durationMs?: number;
+  updates: FeishuReplayUpdate[];
+  messages: ConnectorJournalEvent[];
+  bytes: number;
+  cleanupTimer?: number;
+};
+
+/** Whole-turn buffers, keyed by ACP session id; survive panel close/refresh while running. */
+const turnReplays = new Map<string, TurnReplayBuffer>();
+/** Whole-task buffers for Feishu main/group tasks, keyed by local Feishu session id. */
+const feishuReplays = new Map<string, FeishuReplayBuffer>();
+const feishuBusy = new Set<string>();
 /** Anything above this is not worth holding in the worker's memory; new items stop piling. */
-const MISSED_MAX_BYTES = 4 * 1024 * 1024;
+const REPLAY_MAX_BYTES = 4 * 1024 * 1024;
+const REPLAY_GRACE_MS = 10_000;
 /** permission / cursor requests still waiting for an answer, by ACP request id. */
 const pendingHitl = new Map<number, HostToExt>();
+
+function hasLiveWork(): boolean {
+  return liveTurns.size > 0 || feishuBusy.size > 0;
+}
+
+function scheduleReplayCleanup(entry: { cleanupTimer?: number }, drop: () => void): void {
+  if (entry.cleanupTimer) clearTimeout(entry.cleanupTimer);
+  entry.cleanupTimer = setTimeout(() => {
+    entry.cleanupTimer = undefined;
+    drop();
+  }, REPLAY_GRACE_MS) as unknown as number;
+}
+
+function beginTurnReplay(msg: Extract<ExtToHost, { type: "prompt" }>): void {
+  const sessionId = msg.sessionId;
+  if (!sessionId || msg.steer) return;
+  const previous = turnReplays.get(sessionId);
+  if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
+  const prompt =
+    msg.messageId || msg.userText !== undefined
+      ? { messageId: msg.messageId, text: msg.userText, attachments: msg.userAttachments }
+      : undefined;
+  turnReplays.set(sessionId, {
+    sessionId,
+    localSessionId: msg.localSessionId,
+    prompt,
+    modelId: msg.modelId,
+    updates: [],
+    messages: [],
+    bytes: 0,
+    running: true,
+    startedAt: Date.now(),
+  });
+}
+
+function finishTurnReplay(sessionId: string, interrupted: boolean): void {
+  if (!sessionId || interrupted) return;
+  const buffer = turnReplays.get(sessionId);
+  if (!buffer || !buffer.running) return;
+  buffer.running = false;
+  buffer.durationMs = Math.max(0, Date.now() - buffer.startedAt);
+  if (sidebars.size > 0) scheduleReplayCleanup(buffer, () => turnReplays.delete(sessionId));
+}
+
+function recordTurnMessage(msg: HostToExt): void {
+  const sessionId = (msg as { sessionId?: unknown }).sessionId;
+  if (typeof sessionId !== "string" || !sessionId) return;
+  const buffer = turnReplays.get(sessionId);
+  if (!buffer || buffer.bytes >= REPLAY_MAX_BYTES) return;
+  if (msg.type === "update") {
+    buffer.updates.push(msg as AcpUpdateMessage);
+    buffer.bytes += JSON.stringify(msg.update ?? {}).length;
+    return;
+  }
+  if (msg.type === "cursor" && typeof msg.id !== "number") {
+    buffer.messages.push(msg);
+    buffer.bytes += JSON.stringify(msg).length;
+  }
+}
+
+function recordFeishuDaemonEvent(event: string, payload: unknown): void {
+  const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+  if (!sessionId) return;
+  if (event === "feishu.busy") {
+    if (data.busy === true) {
+      const previous = feishuReplays.get(sessionId);
+      if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
+      feishuReplays.set(sessionId, {
+        sessionId,
+        running: true,
+        startedAt: Date.now(),
+        updates: [],
+        messages: [],
+        bytes: 0,
+      });
+      feishuBusy.add(sessionId);
+      syncKeepAlive();
+      updateActionBadge();
+      return;
+    }
+    const buffer = feishuReplays.get(sessionId);
+    if (buffer?.running) {
+      buffer.running = false;
+      buffer.durationMs = Math.max(0, Date.now() - buffer.startedAt);
+      if (sidebars.size > 0) scheduleReplayCleanup(buffer, () => feishuReplays.delete(sessionId));
+    }
+    if (feishuBusy.delete(sessionId)) {
+      syncKeepAlive();
+      updateActionBadge();
+      if (!hasLiveWork() && sidebars.size === 0) void releaseActivity();
+    }
+    return;
+  }
+  const buffer = feishuReplays.get(sessionId);
+  if (!buffer || buffer.bytes >= REPLAY_MAX_BYTES) return;
+  if (event === "feishu.update") {
+    const update = data.update;
+    if (!update || typeof update !== "object") return;
+    const item: FeishuReplayUpdate = {
+      assistantId: typeof data.assistantMessageId === "string" ? data.assistantMessageId : undefined,
+      modelId: typeof data.modelId === "string" ? data.modelId : undefined,
+      update: update as Record<string, unknown>,
+    };
+    buffer.updates.push(item);
+    buffer.bytes += JSON.stringify(update).length;
+    return;
+  }
+  if (event === "feishu.message") {
+    const raw = data.message && typeof data.message === "object" ? (data.message as Record<string, unknown>) : undefined;
+    if (!raw) return;
+    const message: ConnectorJournalEvent = {
+      type: "message",
+      id: typeof raw.id === "string" ? raw.id : undefined,
+      role: raw.role === "assistant" ? "assistant" : "user",
+      text: typeof raw.text === "string" ? raw.text : undefined,
+      attachments: Array.isArray(raw.attachments)
+        ? (raw.attachments as ConnectorJournalEvent["attachments"])
+        : undefined,
+      sender: typeof raw.sender === "string" ? raw.sender : undefined,
+      source: typeof raw.source === "string" ? raw.source : undefined,
+      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : undefined,
+    };
+    buffer.messages.push(message);
+    buffer.bytes += JSON.stringify(message).length;
+  }
+}
 
 async function loadActionLocale(): Promise<void> {
   try {
@@ -836,7 +1000,7 @@ function setAutomationRunning(next: number): void {
 
 /** Paint the toolbar badge / tooltip from live chat turns + running scheduled tasks. */
 function updateActionBadge(force = false): void {
-  const count = liveTurns.size + automationRunning;
+  const count = liveTurns.size + feishuBusy.size + automationRunning;
   if (!force && lastActionState?.count === count && lastActionState.locale === actionLocale) return;
   lastActionState = { count, locale: actionLocale };
   const running = count > 0;
@@ -872,7 +1036,7 @@ function publishTurnsRunning(): void {
   updateActionBadge();
   // The pages were kept armed for the background task; with everything finished and the
   // panel still closed, now is the time to put them back (see releaseActivity).
-  if (liveTurns.size === 0 && sidebars.size === 0) void releaseActivity();
+  if (!hasLiveWork() && sidebars.size === 0) void releaseActivity();
 }
 
 function trackTurnStart(sessionId: string | undefined): void {
@@ -889,13 +1053,30 @@ function trackTurnEnd(sessionId: string | undefined, interrupted: boolean): void
 
 /** The host is gone or switching: no turn can still be alive; drop every trace of them. */
 function clearLiveTracking(): void {
-  const had = liveTurns.size > 0 || missedTurns.size > 0 || pendingHitl.size > 0;
+  const had =
+    liveTurns.size > 0 ||
+    feishuBusy.size > 0 ||
+    turnReplays.size > 0 ||
+    feishuReplays.size > 0 ||
+    pendingHitl.size > 0;
   liveTurns.clear();
   endedTurns.clear();
-  missedTurns.clear();
+  for (const buffer of turnReplays.values()) {
+    if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+  }
+  for (const buffer of feishuReplays.values()) {
+    if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+  }
+  turnReplays.clear();
+  feishuReplays.clear();
+  feishuBusy.clear();
   pendingHitl.clear();
   resetHandoffCards();
-  if (had) publishTurnsRunning();
+  if (had) {
+    syncKeepAlive();
+    updateActionBadge();
+    publishTurnsRunning();
+  }
 }
 
 /** Scheduled runs live outside the chat runtime; only a host disconnect invalidates their count. */
@@ -933,36 +1114,36 @@ function resetHandoffCards(): void {
   pendingForms.clear();
 }
 
-function rememberMissed(msg: HostToExt): void {
-  const sessionId = (msg as { sessionId?: unknown }).sessionId;
-  if (typeof sessionId !== "string" || !sessionId) return;
-  let bucket = missedTurns.get(sessionId);
-  if (!bucket) {
-    bucket = { updates: [], messages: [], bytes: 0 };
-    missedTurns.set(sessionId, bucket);
+/** Hand a newly-connected panel full snapshots of active/recent turns and pending cards. */
+function replayTurnSnapshots(port: chrome.runtime.Port): void {
+  for (const [sessionId, buffer] of turnReplays) {
+    port.postMessage({
+      type: "turn.replay",
+      sessionId,
+      updates: buffer.updates,
+      ...(buffer.messages.length > 0 ? { messages: buffer.messages } : {}),
+      snapshot: {
+        localSessionId: buffer.localSessionId,
+        running: buffer.running,
+        startedAt: buffer.startedAt,
+        durationMs: buffer.durationMs,
+        modelId: buffer.modelId,
+        prompt: buffer.prompt,
+      },
+    } satisfies HostToExt);
+    if (!buffer.running) scheduleReplayCleanup(buffer, () => turnReplays.delete(sessionId));
   }
-  if (bucket.bytes >= MISSED_MAX_BYTES) return;
-  if (msg.type === "update") {
-    bucket.updates.push(msg as AcpUpdateMessage);
-    bucket.bytes += JSON.stringify((msg as AcpUpdateMessage).update ?? {}).length;
-    return;
-  }
-  bucket.messages.push(msg);
-  bucket.bytes += JSON.stringify(msg).length;
-}
-
-/** Hand a newly-connected panel what it missed while none was listening, once. */
-function replayMissedTurn(port: chrome.runtime.Port): void {
-  for (const [sessionId, bucket] of missedTurns) {
-    if (bucket.updates.length > 0 || bucket.messages.length > 0) {
-      port.postMessage({
-        type: "turn.replay",
-        sessionId,
-        updates: bucket.updates,
-        ...(bucket.messages.length > 0 ? { messages: bucket.messages } : {}),
-      } satisfies HostToExt);
-    }
-    missedTurns.delete(sessionId);
+  for (const [sessionId, buffer] of feishuReplays) {
+    port.postMessage({
+      type: "connectors.feishuReplay",
+      sessionId,
+      running: buffer.running,
+      startedAt: buffer.startedAt,
+      durationMs: buffer.durationMs,
+      updates: buffer.updates,
+      ...(buffer.messages.length > 0 ? { messages: buffer.messages } : {}),
+    } satisfies HostToExt);
+    if (!buffer.running) scheduleReplayCleanup(buffer, () => feishuReplays.delete(sessionId));
   }
   for (const msg of pendingHitl.values()) port.postMessage(msg);
 }
@@ -2213,7 +2394,7 @@ async function callNativeUi<T>(
     // running — the Agent's commands are the only thing that reads these events.
     if (
       inject &&
-      (sidebars.size > 0 || liveTurns.size > 0) &&
+      (sidebars.size > 0 || hasLiveWork()) &&
       !frames.some((frame) => frame.ok) &&
       (await injectPageHook(tabId, "native-ui-hook"))
     ) {
@@ -2419,7 +2600,7 @@ async function callActivity(tabId: number, enabled: boolean, inject: boolean): P
 /** Arm the shim on a tab the Agent is about to work with. No-op while neither the panel
  * is open nor a background task is running (see the requirement on release). */
 async function armActivity(tabId: number): Promise<void> {
-  if (sidebars.size === 0 && liveTurns.size === 0) return;
+  if (sidebars.size === 0 && !hasLiveWork()) return;
   // Re-armed (and thus refreshed) on every touch: arming carries a TTL so a panel that
   // disappears without us noticing cannot leave pages faking visibility forever.
   const armed = await callActivity(tabId, true, true);
@@ -2911,7 +3092,7 @@ chrome.runtime.onConnect.addListener((port) => {
     queueSelectionGatePublish();
     // Last panel gone: the pages should stop pretending to be visible — unless a task is
     // still running in the background, in which case they stay armed until it finishes.
-    if (sidebars.size === 0 && liveTurns.size === 0) void releaseActivity();
+    if (sidebars.size === 0 && !hasLiveWork()) void releaseActivity();
   });
 });
 
