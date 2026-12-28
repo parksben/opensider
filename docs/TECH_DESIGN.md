@@ -1461,3 +1461,8 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - `packages/extension/src/sidepanel/i18n.ts`: update `connectorsNoGroups` zh copy to point at the composer's 「飞书聊天」 action and align the English copy with `connectorsOpenInFeishu` ("Chat in Feishu").
 - `packages/extension/src/sidepanel/components/ChatPane.tsx`: replace the model selector button's lucide `Cpu` icon with `BrainCircuit` and remove the unused `Cpu` import.
 - `internal/sysperm/platform_*.go`: strip trailing `。`/`.` from every permission row `Detail` string (granted/needs-action, zh/en, all platforms); keep `Report.Note` wording and punctuation unchanged.
+
+## Show the Feishu groups rail entry only when Feishu is connected (2026-12-28 continued)
+
+- `NavRail.tsx`: accept `showFeishuGroups` and conditionally render the divider and Feishu groups button only when true; when hidden they take no layout space.
+- `App.tsx`: derive `feishuGroupsAvailable = Boolean(connectorsData?.feishu.enabled)` from the same host flag used by the composer's Feishu chat button, pass it to `NavRail`, guard the `FeishuGroupsPage` render, and add an effect that redirects `activeTab === "feishuGroups"` to `"connectors"` once connector state resolves with Feishu disabled/unconfigured.
