@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/parksben/opensider/internal/detect"
@@ -34,11 +35,21 @@ func TestRunIgnoresSessionLoadReplayInFinalText(t *testing.T) {
 		Command: os.Args[0],
 		Args:    []string{"-test.run=^TestAgentrunFakeACPHelper$"},
 	}
+	var mu sync.Mutex
+	var streamed []string
 	result := Run(context.Background(), Options{
 		ProviderID: "fake",
 		Agent:      agent,
 		SessionID:  "existing-session",
 		Prompt:     "hello",
+		OnUpdate: func(update map[string]any, _ string) {
+			if str(update["sessionUpdate"]) != "agent_message_chunk" {
+				return
+			}
+			mu.Lock()
+			streamed = append(streamed, extractChunkText(update["content"]))
+			mu.Unlock()
+		},
 	})
 	if result.Err != nil {
 		t.Fatal(result.Err)
@@ -48,6 +59,11 @@ func TestRunIgnoresSessionLoadReplayInFinalText(t *testing.T) {
 	}
 	if result.FinalText != "NEW REPLY" {
 		t.Fatalf("replay leaked into final text: %q", result.FinalText)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(streamed) != 1 || streamed[0] != "NEW REPLY" {
+		t.Fatalf("expected only the current-turn update, got %#v", streamed)
 	}
 }
 

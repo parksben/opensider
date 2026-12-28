@@ -26,7 +26,9 @@ type Options struct {
 	Prompt      string
 	Timeout     time.Duration
 	Interactive InteractionHook
-	OnUpdate    func(update map[string]any, sessionID string)
+	// OnUpdate receives current-turn ACP updates once the prompt starts; replay emitted
+	// while binding session/load or session/new is intentionally skipped.
+	OnUpdate func(update map[string]any, sessionID string)
 }
 
 type Result struct {
@@ -88,6 +90,12 @@ func (r *tailRecorder) finalText() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return strings.TrimSpace(r.tail.String())
+}
+
+func (r *tailRecorder) recording() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.active
 }
 
 func str(value any) string {
@@ -237,7 +245,7 @@ func Run(parent context.Context, opts Options) Result {
 			case "tool_call", "tool_call_update":
 				recorder.noteTool(update)
 			}
-			if opts.OnUpdate != nil {
+			if opts.OnUpdate != nil && recorder.recording() {
 				opts.OnUpdate(update, sessionID)
 			}
 		},

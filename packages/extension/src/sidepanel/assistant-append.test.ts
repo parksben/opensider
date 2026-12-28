@@ -68,4 +68,16 @@ describe("lastAssistant", () => {
     assert.equal(next.messages.length, 2);
     assert.equal(next.messages[1].role, "assistant");
   });
+
+  it("uses and reuses a fixed assistant id without touching an earlier live answer", () => {
+    const messages = [user("first"), assistant("a1", "working")];
+    const first = lastAssistant(messages, { modelId: "m1", modelName: "M1" }, "u2-assistant");
+    assert.equal(first.messages.length, 3);
+    assert.equal(first.messages[2].id, "u2-assistant");
+
+    const next = lastAssistant(first.messages, { modelId: "m1", modelName: "M1" }, "u2-assistant");
+    assert.equal(next.messages.length, 3);
+    assert.equal(next.index, 2);
+    assert.equal(next.messages[1].content[0].text, "working");
+  });
 });

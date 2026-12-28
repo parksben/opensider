@@ -133,6 +133,7 @@ import {
 } from "./persist";
 import { isFeishuGroupWelcomeMessage } from "./feishu-welcome";
 import { detachFeishuBinding } from "./feishu-detach";
+import { mergeFeishuAssistantMessage, mergeFeishuJournalMessages, parseFeishuStreamEvent } from "./feishu-stream";
 import { pickSelectableSessionId } from "./session-selection";
 
 /** 扩展自己的版本（manifest version）。模块级取一次：侧栏多处要拿它和最新 release 比。 */
@@ -178,6 +179,9 @@ type TitleRequest = {
   contentKey: string;
   attemptKey: string;
 };
+
+type StreamBatchOptions = { modelId?: string; modelName?: string; assistantId?: string };
+type StreamBatchItem = { update: Record<string, unknown>; options?: StreamBatchOptions };
 
 function formatTitleText(text: string): string {
   return displayMentionText(stripEnvPrompt(text)).trim();
@@ -335,7 +339,7 @@ export function App() {
   const statusRef = useRef(status);
   const selectedIdRef = useRef(selectedId);
   const sessionsRef = useRef(sessions);
-  const streamBatchRef = useRef(new Map<string, Record<string, unknown>[]>());
+  const streamBatchRef = useRef(new Map<string, StreamBatchItem[]>());
   const streamBatchFrameRef = useRef<number>(0);
   const streamBatchTimerRef = useRef<number>(0);
   /** 卡片要跟着「该卡片所属的会话」走，发送/删除时按会话收掉（见 settleCardsForSession）。 */
@@ -434,6 +438,8 @@ export function App() {
   /** Feishu main session: optimistic user messages not yet journaled, and messages removed by rewind. */
   const feishuMainPendingIdsRef = useRef<Set<string>>(new Set());
   const feishuMainRemovedIdsRef = useRef<Set<string>>(new Set());
+  /** In-flight Feishu streamed assistant messages: assistant message id → local session id. */
+  const feishuStreamingAssistantIdsRef = useRef<Map<string, string>>(new Map());
   const editingQueueRef = useRef<{ sessionId: string; id: string } | null>(null);
   const flushQueueRef = useRef<(sessionId: string) => void>(() => undefined);
   const flushSteerHoldRef = useRef<(sessionId: string) => void>(() => undefined);
@@ -1364,22 +1370,28 @@ export function App() {
     const modelName =
       models.find((item) => item.id === modelId)?.name ||
       (!modelId || modelId === "auto" ? "Auto" : modelId);
-    batch.forEach((updates, localId) => {
+    const defaultModel = { modelId, modelName };
+    batch.forEach((items, localId) => {
       updateSessionMessages(localId, (current) => {
         let next = current;
-        for (const update of updates) {
-          next = applyAcpUpdate(next, update, { modelId, modelName });
+        for (const item of items) {
+          next = applyAcpUpdate(next, item.update, item.options ?? defaultModel);
         }
         return next;
       });
     });
   };
 
-  const queueStreamUpdate = (localId: string, update: Record<string, unknown>) => {
+  const queueStreamUpdate = (
+    localId: string,
+    update: Record<string, unknown>,
+    options?: StreamBatchOptions,
+  ) => {
     const batch = streamBatchRef.current;
-    const updates = batch.get(localId);
-    if (updates) updates.push(update);
-    else batch.set(localId, [update]);
+    const items = batch.get(localId);
+    const item: StreamBatchItem = { update, options };
+    if (items) items.push(item);
+    else batch.set(localId, [item]);
     if (streamBatchFrameRef.current) return;
     streamBatchFrameRef.current = requestAnimationFrame(flushStreamBatch);
     streamBatchTimerRef.current = window.setTimeout(flushStreamBatch, 100);
@@ -1437,20 +1449,8 @@ export function App() {
     };
   };
 
-  const mergeJournalMessages = (existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] => {
-    const map = new Map(existing.map((item) => [item.id, item]));
-    for (const message of incoming) {
-      const current = map.get(message.id);
-      if (!current) {
-        map.set(message.id, message);
-        continue;
-      }
-      if (message.role === "assistant" && !current.content.some((part) => part.type === "text" && part.text.trim())) {
-        map.set(message.id, message);
-      }
-    }
-    return [...map.values()].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-  };
+  const mergeJournalMessages = (existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] =>
+    mergeFeishuJournalMessages(existing, incoming);
 
   const buildFeishuMainSession = (events: ConnectorJournalEvent[], previous?: Session): Session => {
     const removed = feishuMainRemovedIdsRef.current;
@@ -1467,16 +1467,22 @@ export function App() {
     for (const message of incoming) {
       const existing = previousById.get(message.id);
       if (existing) {
-        const emptyAssistant =
-          message.role === "assistant" && !existing.content.some((part) => part.type === "text" && part.text.trim());
-        messages.set(message.id, emptyAssistant ? message : existing);
+        messages.set(
+          message.id,
+          message.role === "assistant" ? mergeFeishuAssistantMessage(existing, message) : existing,
+        );
       } else {
         messages.set(message.id, message);
       }
     }
     for (const message of previous?.messages ?? []) {
       if (removed.has(message.id) || messages.has(message.id)) continue;
-      if (feishuMainPendingIdsRef.current.has(message.id)) messages.set(message.id, message);
+      if (
+        feishuMainPendingIdsRef.current.has(message.id) ||
+        feishuStreamingAssistantIdsRef.current.get(message.id) === "feishu-main"
+      ) {
+        messages.set(message.id, message);
+      }
     }
     const sorted = [...messages.values()].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     const first = sorted[0]?.createdAt;
@@ -1506,6 +1512,7 @@ export function App() {
         for (const message of main.messages.slice(index)) {
           feishuMainRemovedIdsRef.current.add(message.id);
           feishuMainPendingIdsRef.current.delete(message.id);
+          feishuStreamingAssistantIdsRef.current.delete(message.id);
         }
       }
     }
@@ -1622,6 +1629,7 @@ export function App() {
       );
     const message = journalMessageToChat(event, externalSession);
     if (!message) return;
+    if (message.role === "assistant") feishuStreamingAssistantIdsRef.current.delete(message.id);
     if (sessionId === "feishu-main") {
       if (feishuMainRemovedIdsRef.current.has(message.id)) return;
       feishuMainPendingIdsRef.current.delete(message.id);
@@ -1688,6 +1696,28 @@ export function App() {
       });
       return;
     }
+    if (event === "feishu.update") {
+      const parsed = parseFeishuStreamEvent(data);
+      if (!parsed) return;
+      const usage = usageFromUpdate(parsed.update);
+      if (usage) {
+        setContextUsage(usage);
+        return;
+      }
+      if (parsed.assistantId) {
+        feishuStreamingAssistantIdsRef.current.set(parsed.assistantId, parsed.sessionId);
+      }
+      const modelId = parsed.modelId || selectedModelRef.current;
+      const modelName =
+        models.find((item) => item.id === modelId)?.name ||
+        (!modelId || modelId === "auto" ? "Auto" : modelId);
+      queueStreamUpdate(parsed.sessionId, parsed.update, {
+        modelId,
+        modelName,
+        assistantId: parsed.assistantId,
+      });
+      return;
+    }
     if (event === "feishu.busy") {
       const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
       if (!sessionId) return;
@@ -1695,6 +1725,9 @@ export function App() {
       if (busy) {
         if (!runningIdsRef.current.has(sessionId)) beginTurn(sessionId);
       } else {
+        for (const [assistantId, target] of feishuStreamingAssistantIdsRef.current) {
+          if (target === sessionId) feishuStreamingAssistantIdsRef.current.delete(assistantId);
+        }
         finishTurn(sessionId);
         clearSteerAwaitingRef.current(sessionId);
         if (!takeFromQueue(sessionId)) flushSteerHoldRef.current(sessionId);

@@ -1417,14 +1417,27 @@ func (d *Daemon) processTask(task *chatTask) {
 		return
 	}
 	interactive := d.makeInteractionHook(profile, task.ReplyChatID, task.UserID, task.Kind, task.Allowed)
+	providerID := agent.Profile.ID
 	result := agentrun.Run(taskCtx, agentrun.Options{
-		ProviderID:  agent.Profile.ID,
+		ProviderID:  providerID,
 		Agent:       agent,
 		Cwd:         cwd,
 		SessionID:   acpSessionID,
 		ModelID:     modelID,
 		Prompt:      prompt,
 		Interactive: interactive,
+		OnUpdate: func(update map[string]any, _ string) {
+			if update == nil || d.activeTaskSilent(active) {
+				return
+			}
+			d.broadcastEvent("feishu.update", map[string]any{
+				"sessionId":          sessionID,
+				"messageId":          task.MessageID,
+				"assistantMessageId": feishuAssistantMessageID(task.MessageID),
+				"modelId":            modelID,
+				"update":             update,
+			})
+		},
 	})
 	if d.activeTaskSilent(active) {
 		return
@@ -1451,6 +1464,10 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 		d.groupMu.Unlock()
 	}
+}
+
+func feishuAssistantMessageID(messageID string) string {
+	return messageID + "-assistant"
 }
 
 func firstNonEmpty(values ...string) string {
@@ -1509,7 +1526,7 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 		display = string(runes[:12000]) + "\n\n…（内容过长，已截断）"
 	}
 	assistant := JournalMessage{
-		ID:        task.MessageID + "-assistant",
+		ID:        feishuAssistantMessageID(task.MessageID),
 		Role:      "assistant",
 		Text:      display,
 		Source:    "feishu",

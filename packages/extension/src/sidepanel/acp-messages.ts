@@ -74,7 +74,7 @@ export function usageFromUpdate(update: Record<string, unknown>): ContextUsage |
 export function applyAcpUpdate(
   messages: ChatMessage[],
   update: Record<string, unknown>,
-  model?: { modelId?: string; modelName?: string },
+  model?: { modelId?: string; modelName?: string; assistantId?: string },
 ): ChatMessage[] {
   const kind = String(update.sessionUpdate ?? "");
 
@@ -85,7 +85,7 @@ export function applyAcpUpdate(
   if (kind === "agent_message_chunk") {
     const text = visibleAcpText(update);
     if (!text) return messages;
-    const next = lastAssistant(messages, model);
+    const next = lastAssistant(messages, model, model?.assistantId);
     const message = next.messages[next.index];
     const updated = { ...message, content: appendText(message.content, "text", text) };
     next.messages[next.index] = updated;
@@ -95,7 +95,7 @@ export function applyAcpUpdate(
   if (kind === "agent_thought_chunk") {
     const text = visibleAcpText(update);
     if (!text) return messages;
-    const next = lastAssistant(messages, model);
+    const next = lastAssistant(messages, model, model?.assistantId);
     const message = next.messages[next.index];
     const updated = { ...message, content: appendText(message.content, "reasoning", text) };
     next.messages[next.index] = updated;
@@ -112,7 +112,7 @@ export function applyAcpUpdate(
       status: (update.status as ToolStatus | undefined) ?? "pending",
       kind: update.kind ? String(update.kind) : undefined,
     });
-    const next = lastAssistant(messages, model);
+    const next = lastAssistant(messages, model, model?.assistantId);
     const message = next.messages[next.index];
     next.messages[next.index] = { ...message, content: [...message.content, tool] };
     return next.messages;
@@ -160,7 +160,7 @@ export function applyBrowserTool(
   messages: ChatMessage[],
   command: BrowserCommand,
   result?: BrowserResult,
-  model?: { modelId?: string; modelName?: string },
+  model?: { modelId?: string; modelName?: string; assistantId?: string },
 ): ChatMessage[] {
   const toolCallId = browserToolId(command.id);
   const found = findTool(messages, toolCallId);
@@ -187,7 +187,7 @@ export function applyBrowserTool(
     copy[found.messageIndex] = replacePart(message, found.partIndex, patched);
     return copy;
   }
-  const next = lastAssistant(messages, model);
+  const next = lastAssistant(messages, model, model?.assistantId);
   const message = next.messages[next.index];
   next.messages[next.index] = { ...message, content: [...message.content, part] };
   return next.messages;

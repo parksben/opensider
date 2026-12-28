@@ -15,7 +15,28 @@ import type { ChatMessage } from "./chat-types";
 export function lastAssistant(
   messages: ChatMessage[],
   model?: { modelId?: string; modelName?: string },
+  fixedId?: string,
 ): { messages: ChatMessage[]; index: number } {
+  if (fixedId) {
+    const existing = messages.findIndex((message) => message.id === fixedId && message.role === "assistant");
+    if (existing >= 0) {
+      const current = messages[existing];
+      const stamped = stampModel(current, model);
+      if (stamped === current) return { messages, index: existing };
+      const copy = [...messages];
+      copy[existing] = stamped;
+      return { messages: copy, index: existing };
+    }
+    const created: ChatMessage = {
+      id: fixedId,
+      role: "assistant",
+      content: [],
+      createdAt: new Date(),
+      modelId: model?.modelId,
+      modelName: model?.modelName,
+    };
+    return { messages: [...messages, created], index: messages.length };
+  }
   let end = messages.length;
   while (end > 0) {
     const candidate = messages[end - 1];
@@ -24,9 +45,7 @@ export function lastAssistant(
   }
   const last = messages[end - 1];
   if (last?.role === "assistant" && last.durationMs == null) {
-    const hasOwn = Boolean(last.modelId || last.modelName);
-    const hasIncoming = Boolean(model?.modelId || model?.modelName);
-    const stamped = hasOwn || !hasIncoming ? last : { ...last, modelId: model?.modelId, modelName: model?.modelName };
+    const stamped = stampModel(last, model);
     const copy = [...messages];
     copy[end - 1] = stamped;
     return { messages: copy, index: end - 1 };
@@ -40,4 +59,13 @@ export function lastAssistant(
     modelName: model?.modelName,
   };
   return { messages: [...messages, created], index: messages.length };
+}
+
+function stampModel(
+  message: ChatMessage,
+  model?: { modelId?: string; modelName?: string },
+): ChatMessage {
+  const hasOwn = Boolean(message.modelId || message.modelName);
+  const hasIncoming = Boolean(model?.modelId || model?.modelName);
+  return hasOwn || !hasIncoming ? message : { ...message, modelId: model?.modelId, modelName: model?.modelName };
 }
