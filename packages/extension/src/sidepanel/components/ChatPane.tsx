@@ -32,6 +32,7 @@ import {
   type DroppedFile,
 } from "../file-drop";
 import { stripEnvPrompt, textOf, type AgentMode } from "../persist";
+import { readComposerDraft, writeComposerDraft } from "../composer-draft";
 import { detectDesktopOs } from "../platform";
 import { isPanelWindow } from "../panel-host";
 import { useRipple } from "../useRipple";
@@ -244,7 +245,8 @@ export function ChatPane({
 
   const thoughtLevel = (agentOptions ?? []).find((option) => option.category === "thought_level");
   const modelConfigOptions = (agentOptions ?? []).filter((option) => option.category === "model_config");
-  const [draft, setDraft] = useState("");  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [draft, setDraft] = useState(() => readComposerDraft()?.text ?? "");
+  const [attachments, setAttachments] = useState<AttachmentItem[]>(() => readComposerDraft()?.attachments ?? []);
   const [pickingFiles, setPickingFiles] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const paperclipRef = useRef<HTMLSpanElement>(null);
@@ -298,6 +300,10 @@ export function ChatPane({
   onEditingQueuedRef.current = onEditingQueued;
   const label = (key: Parameters<typeof t>[1]) => t(locale, key);
   const canSend = Boolean(composerHasContent(draft) || attachments.length);
+
+  useEffect(() => {
+    writeComposerDraft(draft, attachments);
+  }, [draft, attachments]);
   const locking = pickingFiles || pickingElement || savingPaste;
   const busy = locking;
 
