@@ -1466,3 +1466,9 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 
 - `NavRail.tsx`: accept `showFeishuGroups` and conditionally render the divider and Feishu groups button only when true; when hidden they take no layout space.
 - `App.tsx`: derive `feishuGroupsAvailable = Boolean(connectorsData?.feishu.enabled)` from the same host flag used by the composer's Feishu chat button, pass it to `NavRail`, guard the `FeishuGroupsPage` render, and add an effect that redirects `activeTab === "feishuGroups"` to `"connectors"` once connector state resolves with Feishu disabled/unconfigured.
+
+## Sync Feishu connection state and main-session model config (2026-12-28 continued)
+
+- Root cause: built-in connector setup runs in a separate Agent session through CLI (`connectors connect feishu --finish`), so the running browser host never receives an onboarding completion push; and `connectorDaemonLoop` could connect to a freshly started daemon before `restartFeishu()` set `feishuEnabled`/`profile`, causing `feishu.sync` to silently skip `syncMainConfig`. The main session then fell back to OpenCode's default `opencode/big-pickle` model, which hits the free-usage limit and leaves OpenCode ACP hanging without a prompt response.
+- `internal/connectors/daemon.go`: `feishu.sync` always calls `syncMainConfig` with the provided owner/provider/model/cwd fields regardless of whether startup `restartFeishu` has finished yet.
+- `internal/host/connectors.go`: after `connectorDaemonLoop` connects/reconnects and sends `feishu.sync`/`status`, call `sendConnectorsState()` so UIs refresh `feishu.enabled`/`views` even for out-of-process CLI/Agent setup; `afterFeishuChanged()` re-sends cached client provider/model/cwd after `feishu.reload` so UI-driven setup also captures the current selection.
