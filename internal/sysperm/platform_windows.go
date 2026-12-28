@@ -37,29 +37,29 @@ func platformReport(locale string) Report {
 	zh := IsChinese(locale)
 	report := Report{Platform: currentPlatform(), NativeHelper: false}
 	micStatus := StatusNotRequired
-	micDetail := "Windows controls desktop microphone access globally in Settings."
+	micDetail := "Windows controls desktop microphone access globally in Settings"
 	if zh {
-		micDetail = "Windows 在系统设置里统一控制桌面应用的麦克风访问。"
+		micDetail = "Windows 在系统设置里统一控制桌面应用的麦克风访问"
 	}
 	if microphoneDenied() {
 		micStatus = StatusNeedsAction
 		if zh {
-			micDetail = "桌面应用的麦克风访问已在 Windows 设置中被关闭。"
+			micDetail = "桌面应用的麦克风访问已在 Windows 设置中被关闭"
 		} else {
-			micDetail = "Desktop microphone access is turned off in Windows Settings."
+			micDetail = "Desktop microphone access is turned off in Windows Settings"
 		}
 	}
 	report.Rows = []Row{
 		{Capability: Microphone, Status: micStatus, Detail: micDetail, Action: "open_settings"},
 		{Capability: Screen, Status: StatusNotRequired, Detail: detail(zh,
-			"Windows does not require a per-app screen recording permission.",
-			"Windows 没有按应用的录屏授权，屏幕采集可直接使用。")},
+			"Windows does not require a per-app screen recording permission",
+			"Windows 没有按应用的录屏授权，屏幕采集可直接使用")},
 		{Capability: Accessibility, Status: StatusNotRequired, Detail: detail(zh,
-			"Windows UI automation needs no Accessibility permission; elevated commands use UAC.",
-			"Windows UI 自动化不需要辅助功能授权；需要管理员权限时走标准 UAC。")},
+			"Windows UI automation needs no Accessibility permission; elevated commands use UAC",
+			"Windows UI 自动化不需要辅助功能授权；需要管理员权限时走标准 UAC")},
 		{Capability: Automation, Status: StatusNotRequired, Detail: detail(zh,
-			"Windows automation needs no persistent permission; UAC may prompt for elevation.",
-			"Windows 自动化无需持久授权；提权时会出现标准 UAC 提示。")},
+			"Windows automation needs no persistent permission; UAC may prompt for elevation",
+			"Windows 自动化无需持久授权；提权时会出现标准 UAC 提示")},
 	}
 	report.Note = detail(zh,
 		"Windows has no macOS-style draggable permission onboarding; microphone privacy can be opened from Settings.",

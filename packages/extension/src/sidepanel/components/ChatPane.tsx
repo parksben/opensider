@@ -1,5 +1,5 @@
 import type { AgentInfo, AgentModeOption, AgentModel, AgentOption, AgentProgress, AttachmentItem, AutomationQuickCommand, ContextUsage as ContextUsageValue, CurrentPage, FsPickMode, SkillItem } from "@shared";
-import { ArrowDown, AtSign, Bot, Check, ChevronDown, ChevronRight, Copy, Cpu, Clock3, File, FileDown, Folder, FolderPen, GitFork, Hash, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, RotateCcw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
+import { ArrowDown, AtSign, Bot, BrainCircuit, Check, ChevronDown, ChevronRight, Copy, Clock3, File, FileDown, Folder, FolderPen, GitFork, Hash, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, RotateCcw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ChatMessage, ChatPart, TodoItem } from "../chat-types";
@@ -1822,7 +1822,7 @@ function ModelSelect({
         }`}
       >
         {/* 与底部操作行同一套形态：无边框、无底色、无箭头，只有图标 + 文案。 */}
-        <Cpu size={COMPOSER_ICON_PX} className="shrink-0" />
+        <BrainCircuit size={COMPOSER_ICON_PX} className="shrink-0" />
         <span className="min-w-0 truncate">{label}</span>
         {ripples.map((ripple) => (
           <span
