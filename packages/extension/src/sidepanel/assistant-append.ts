@@ -22,7 +22,6 @@ export function lastAssistant(
     if (existing >= 0) {
       const current = messages[existing];
       const stamped = stampModel(current, model);
-      if (stamped === current) return { messages, index: existing };
       const copy = [...messages];
       copy[existing] = stamped;
       return { messages: copy, index: existing };

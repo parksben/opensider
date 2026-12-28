@@ -79,5 +79,7 @@ describe("lastAssistant", () => {
     assert.equal(next.messages.length, 3);
     assert.equal(next.index, 2);
     assert.equal(next.messages[1].content[0].text, "working");
+    assert.notEqual(next.messages, first.messages, "reuse must return a copy so stream updates never mutate state");
+    assert.equal(first.messages[2].content.length, 0);
   });
 });
