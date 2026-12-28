@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -67,6 +69,48 @@ func TestRunIgnoresSessionLoadReplayInFinalText(t *testing.T) {
 	}
 }
 
+func TestRunAppliesOptionValuesAfterModel(t *testing.T) {
+	tracePath := filepath.Join(t.TempDir(), "trace.jsonl")
+	t.Setenv("AGENTRUN_FAKE_ACP", "1")
+	t.Setenv("AGENTRUN_FAKE_TRACE", tracePath)
+	agent := &detect.ResolvedAgent{
+		Profile: detect.AgentProfile{ID: "fake", Name: "Fake"},
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestAgentrunFakeACPHelper$"},
+	}
+	result := Run(context.Background(), Options{
+		ProviderID:   "fake",
+		Agent:        agent,
+		ModelID:      "deepseek/deepseek-flash",
+		OptionValues: map[string]string{"effort": "max"},
+		Prompt:       "hello",
+	})
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	raw, err := os.ReadFile(tracePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected model then option set, got %q", string(raw))
+	}
+	var modelSet, optionSet map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &modelSet); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &optionSet); err != nil {
+		t.Fatal(err)
+	}
+	if modelSet["configId"] != "model" || modelSet["value"] != "deepseek/deepseek-flash" {
+		t.Fatalf("expected model before options, got %#v", modelSet)
+	}
+	if optionSet["configId"] != "effort" || optionSet["value"] != "max" {
+		t.Fatalf("option value was not applied: %#v", optionSet)
+	}
+}
+
 func TestAgentrunFakeACPHelper(t *testing.T) {
 	if os.Getenv("AGENTRUN_FAKE_ACP") != "1" {
 		t.Skip("helper process for TestRunIgnoresSessionLoadReplayInFinalText")
@@ -76,6 +120,45 @@ func TestAgentrunFakeACPHelper(t *testing.T) {
 		if err := enc.Encode(message); err != nil {
 			os.Exit(1)
 		}
+	}
+	tracePath := os.Getenv("AGENTRUN_FAKE_TRACE")
+	record := func(entry map[string]any) {
+		if tracePath == "" {
+			return
+		}
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return
+		}
+		f, err := os.OpenFile(tracePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return
+		}
+		_, _ = f.Write(append(raw, '\n'))
+		_ = f.Close()
+	}
+	modelID := "opencode/big-pickle"
+	effort := "low"
+	configOptions := func() []any {
+		options := []any{
+			map[string]any{
+				"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": modelID,
+				"options": []any{
+					map[string]any{"value": "opencode/big-pickle", "name": "Big Pickle"},
+					map[string]any{"value": "deepseek/deepseek-flash", "name": "DeepSeek Flash"},
+				},
+			},
+		}
+		if modelID == "deepseek/deepseek-flash" {
+			options = append(options, map[string]any{
+				"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": effort,
+				"options": []any{
+					map[string]any{"value": "low", "name": "Low"},
+					map[string]any{"value": "max", "name": "Max"},
+				},
+			})
+		}
+		return options
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
@@ -108,7 +191,22 @@ func TestAgentrunFakeACPHelper(t *testing.T) {
 			})
 			reply(map[string]any{})
 		case "session/new":
-			reply(map[string]any{"sessionId": "new-session"})
+			reply(map[string]any{"sessionId": "new-session", "configOptions": configOptions()})
+		case "session/set_config_option":
+			params, _ := msg["params"].(map[string]any)
+			configID := str(params["configId"])
+			value := str(params["value"])
+			record(map[string]any{"method": method, "configId": configID, "value": value})
+			if configID == "model" {
+				modelID = value
+				if modelID == "deepseek/deepseek-flash" {
+					effort = "low"
+				}
+			}
+			if configID == "effort" {
+				effort = value
+			}
+			reply(map[string]any{"configOptions": configOptions()})
 		case "session/prompt":
 			write(map[string]any{
 				"jsonrpc": "2.0",

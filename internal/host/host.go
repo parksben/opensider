@@ -110,9 +110,15 @@ type Host struct {
 	// agentOptions 是本会话广告的其它配置项（推理档位、模型开关…），pinnedOptions 是
 	// 用户选过的值（modelId → configId → value，空 modelId 为通配/旧版层）。
 	// agentModelID 是当前配置项所属的模型，随 agentOptions 一起推给侧栏，侧栏按它记值。
-	agentOptions       []sessioncfg.Option
-	pinnedOptions      map[string]map[string]string
-	agentModelID       string
+	agentOptions  []sessioncfg.Option
+	pinnedOptions map[string]map[string]string
+	agentModelID  string
+	// modelOptions caches pushable option definitions per model for the currently
+	// connected agent; virtual sessions use it when no runtime holds their model.
+	modelOptions       map[string][]sessioncfg.Option
+	optionsProbeMu     sync.Mutex
+	optionsProbeActive bool
+	optionsProbeNext   string
 	currentAgent       *detect.ResolvedAgent
 	previousAgent      *detect.ResolvedAgent
 	connectingClient   *acp.Client
@@ -143,6 +149,7 @@ type Host struct {
 	connectorOnboarding       map[string]any
 	connectorOnboardingCancel context.CancelFunc
 	connectorClientConfig     map[string]string
+	connectorMainOptions      map[string]string
 
 	sessionCmdMu sync.Mutex
 	sessionCmds  map[string]chan sessionctl.Result
@@ -158,6 +165,7 @@ func Run() {
 		catalog:            models.Catalog{ModelConfigID: "model"},
 		pageCommandTimers:  map[string]*time.Timer{},
 		pageCommandSettled: map[string]bool{},
+		modelOptions:       map[string][]sessioncfg.Option{},
 	}
 	h.io = native.New(func(msg map[string]any) {
 		go h.handleExt(msg)
@@ -1095,6 +1103,9 @@ func (h *Host) applyModel(runtime *acpRuntime, modelID string) error {
 	h.catalog = models.MergeCatalog(h.catalog, overlay)
 	h.agentModelID = modelID
 	h.mu.Unlock()
+	if runtime.prepared != nil {
+		runtime.prepared.ConfigOptions = runtime.client.SessionOptions()
+	}
 	h.refreshAgentOptions(runtime)
 	return nil
 }
@@ -1382,11 +1393,23 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		h.pendingModelID = modelID
 		h.catalog.CurrentID = modelID
 		h.mu.Unlock()
+		if models.IsUnsetModel(modelID) {
+			h.sendModels()
+			return nil
+		}
+		if sessionID == "" {
+			// Virtual sessions (feishu-main and pre-binding composer state) have no
+			// ACP session id. Apply the model to an unbound prepared session or cached
+			// option definitions instead of hijacking a session-bound runtime.
+			h.applyVirtualModel(modelID)
+			h.sendModels()
+			return nil
+		}
 		// 只作用于已持有该会话的进程；找不到就只记 pending（下次打开该会话时
 		// applyPendingModel 会补上）。不得抢别的空闲进程做 session/load——那会
 		// 静默换掉别人会话的绑定，是串戏的源头之一。
 		runtime := h.runtimeBySession(sessionID)
-		if runtime == nil || runtime.prompting || models.IsUnsetModel(modelID) {
+		if runtime == nil || runtime.prompting {
 			h.sendModels()
 			return nil
 		}

@@ -969,9 +969,10 @@ func TestFeishuSyncPersistsMainConfigBeforeDaemonReady(t *testing.T) {
 	setupTestHome(t)
 	d := NewDaemon()
 	payload, err := json.Marshal(map[string]any{
-		"providerId": "opencode",
-		"modelId":    "deepseek/deepseek-flash",
-		"cwd":        "/tmp/project",
+		"providerId":   "opencode",
+		"modelId":      "deepseek/deepseek-flash",
+		"cwd":          "/tmp/project",
+		"optionValues": map[string]string{"effort": "max"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -984,8 +985,57 @@ func TestFeishuSyncPersistsMainConfigBeforeDaemonReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.MainProviderID != "opencode" || state.MainModelID != "deepseek/deepseek-flash" || state.MainCwd != "/tmp/project" {
+	if state.MainProviderID != "opencode" || state.MainModelID != "deepseek/deepseek-flash" ||
+		state.MainCwd != "/tmp/project" || state.MainOptionValues["effort"] != "max" {
 		t.Fatalf("main config was not persisted before daemon ready: %#v", state)
+	}
+}
+
+func TestFeishuMainConfigPersistsAndClearsOptionValues(t *testing.T) {
+	setupTestHome(t)
+	d := NewDaemon()
+	send := func(payload map[string]any) IPCMessage {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := d.handleIPC(IPCMessage{Event: "feishu.mainConfig", Payload: raw})
+		if !resp.OK || resp.Error != "" {
+			t.Fatalf("feishu.mainConfig failed: %#v", resp)
+		}
+		return resp
+	}
+	send(map[string]any{
+		"providerId":   "opencode",
+		"modelId":      "deepseek/deepseek-flash",
+		"optionValues": map[string]string{"effort": "max", "ignored": ""},
+	})
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameStringMap(state.MainOptionValues, map[string]string{"effort": "max"}) {
+		t.Fatalf("main option values not persisted: %#v", state.MainOptionValues)
+	}
+
+	send(map[string]any{"optionValues": map[string]string{}})
+	state, err = LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.MainOptionValues) != 0 {
+		t.Fatalf("empty option values must clear the stored map: %#v", state.MainOptionValues)
+	}
+
+	send(map[string]any{"optionValues": map[string]string{"effort": "high"}})
+	send(map[string]any{"modelId": "opencode/big-pickle"})
+	state, err = LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.MainModelID != "opencode/big-pickle" || len(state.MainOptionValues) != 0 {
+		t.Fatalf("model change without options must clear stale option values: %#v", state)
 	}
 }
 

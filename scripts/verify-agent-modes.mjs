@@ -424,7 +424,6 @@ try {
     );
 
     // 重新连接：侧栏带来的 optionValuesByModel 要在下次切到该模型时自动落地。
-    const effortMaxBefore = optionSets().filter((entry) => entry.configId === "effort" && entry.value === "max").length;
     send({
       type: "agent.connect",
       providerId: agentId,
@@ -438,8 +437,43 @@ try {
       30_000,
     );
     const reconnectSessionId = reconnectedSession?.sessionId ?? "";
+
+    // 虚拟会话（feishu-main）没有 ACP session id：空 sessionId 的 model.set 必须
+    // 自己发现模型专属配置项，且不能改动已绑定的会话。
+    const virtualMark = received.length;
+    send({ type: "model.set", modelId: "deepseek/deepseek-flash", sessionId: "" });
+    const virtualProbed = await waitForAfter(
+      virtualMark,
+      (msg) =>
+        msg.type === "agentOptions" &&
+        msg.modelId === "deepseek/deepseek-flash" &&
+        effortOf(msg) === "max",
+      30_000,
+    );
+    check(
+      "an empty-session model switch discovers model-specific options",
+      Boolean(virtualProbed),
+      virtualProbed ? `current=${effortOf(virtualProbed)}` : "missing",
+    );
+
+    const probePromptMark = traceEvents().length;
+    send({ type: "prompt", text: "virtual probe isolation", sessionId: reconnectSessionId });
+    await waitFor((msg) => msg.type === "turn.end" && msg.sessionId === reconnectSessionId);
+    await sleep(250);
+    const boundState = traceEvents()
+      .slice(probePromptMark)
+      .find((entry) => entry.event === "state" && entry.sessionId === reconnectSessionId);
+    check(
+      "an empty-session option probe does not mutate a bound session",
+      boundState?.model === "opencode/big-pickle" && boundState?.effort === "low",
+      boundState ? `model=${boundState.model} effort=${boundState.effort}` : "no state trace",
+    );
+
+    const effortMaxBefore = optionSets().filter((entry) => entry.configId === "effort" && entry.value === "max").length;
+    const reconnectMark = received.length;
     send({ type: "model.set", modelId: "deepseek/deepseek-flash", sessionId: reconnectSessionId });
-    const replayed = await waitFor(
+    const replayed = await waitForAfter(
+      reconnectMark,
       (msg) =>
         msg.type === "agentOptions" &&
         msg.modelId === "deepseek/deepseek-flash" &&
@@ -451,6 +485,48 @@ try {
       "per-model memory is replayed on the next connection",
       Boolean(replayed) && effortMaxAfter > effortMaxBefore,
       `current=${effortOf(replayed) ?? "-"} setsBefore=${effortMaxBefore} setsAfter=${effortMaxAfter}`,
+    );
+
+    const cacheStart = received.length;
+    send({ type: "model.set", modelId: "opencode/big-pickle", sessionId: "" });
+    const virtualDefault = await waitForAfter(
+      cacheStart,
+      (msg) => msg.type === "agentOptions" && msg.modelId === "opencode/big-pickle",
+    );
+    const backStart = received.length;
+    send({ type: "model.set", modelId: "deepseek/deepseek-flash", sessionId: "" });
+    const virtualCached = await waitForAfter(
+      backStart,
+      (msg) =>
+        msg.type === "agentOptions" &&
+        msg.modelId === "deepseek/deepseek-flash" &&
+        effortOf(msg) === "max",
+    );
+    check(
+      "virtual model switches reuse cached per-model option definitions",
+      Boolean(virtualDefault) && Boolean(virtualCached),
+      virtualCached ? `current=${effortOf(virtualCached)}` : "missing",
+    );
+
+    const optionStart = received.length;
+    send({
+      type: "agent.setOption",
+      configId: "effort",
+      value: "high",
+      sessionId: "",
+      modelId: "deepseek/deepseek-flash",
+    });
+    const virtualOption = await waitForAfter(
+      optionStart,
+      (msg) =>
+        msg.type === "agentOptions" &&
+        msg.modelId === "deepseek/deepseek-flash" &&
+        effortOf(msg) === "high",
+    );
+    check(
+      "an empty-session option selection updates the virtual model",
+      Boolean(virtualOption),
+      virtualOption ? `current=${effortOf(virtualOption)}` : "missing",
     );
   } else if (stubRun) {
     check("nothing advertised -> an empty option list", optionList.length === 0,

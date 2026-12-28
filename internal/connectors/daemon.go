@@ -421,14 +421,15 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		return IPCMessage{OK: true, Data: encodeData(d.statusPayload())}
 	case "feishu.sync":
 		var payload struct {
-			OwnerOpenID string `json:"ownerOpenId"`
-			OwnerName   string `json:"ownerName"`
-			ProviderID  string `json:"providerId"`
-			ModelID     string `json:"modelId"`
-			Cwd         string `json:"cwd"`
+			OwnerOpenID  string            `json:"ownerOpenId"`
+			OwnerName    string            `json:"ownerName"`
+			ProviderID   string            `json:"providerId"`
+			ModelID      string            `json:"modelId"`
+			Cwd          string            `json:"cwd"`
+			OptionValues map[string]string `json:"optionValues"`
 		}
 		_ = decodeData(req.Payload, &payload)
-		if _, err := d.syncMainConfig(payload.OwnerOpenID, payload.OwnerName, payload.ProviderID, payload.ModelID, payload.Cwd); err != nil {
+		if _, err := d.syncMainConfig(payload.OwnerOpenID, payload.OwnerName, payload.ProviderID, payload.ModelID, payload.Cwd, payload.OptionValues); err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
 		state, _ := LoadFeishuState()
@@ -584,14 +585,15 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		return IPCMessage{OK: true, Data: encodeData(result)}
 	case "feishu.mainConfig":
 		var payload struct {
-			ProviderID string `json:"providerId"`
-			ModelID    string `json:"modelId"`
-			Cwd        string `json:"cwd"`
+			ProviderID   string            `json:"providerId"`
+			ModelID      string            `json:"modelId"`
+			Cwd          string            `json:"cwd"`
+			OptionValues map[string]string `json:"optionValues"`
 		}
 		if err := decodeData(req.Payload, &payload); err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
-		_, err := d.syncMainConfig("", "", payload.ProviderID, payload.ModelID, payload.Cwd)
+		_, err := d.syncMainConfig("", "", payload.ProviderID, payload.ModelID, payload.Cwd, payload.OptionValues)
 		if err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
@@ -614,7 +616,7 @@ func bindingsSlice(state *FeishuState) []FeishuBinding {
 	return out
 }
 
-func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd string) (*FeishuState, error) {
+func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd string, optionValues map[string]string) (*FeishuState, error) {
 	d.groupMu.Lock()
 	defer d.groupMu.Unlock()
 	state, err := LoadFeishuState()
@@ -632,6 +634,7 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 	}
 	trimmedProvider := strings.TrimSpace(providerID)
 	trimmedModel := strings.TrimSpace(modelID)
+	modelChanged := false
 	if trimmedProvider != "" && state.MainProviderID != trimmedProvider {
 		state.MainProviderID = trimmedProvider
 		state.MainACPSessionID = ""
@@ -641,11 +644,24 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 		}
 		if trimmedModel == "" {
 			state.MainModelID = ""
+			state.MainOptionValues = nil
+			modelChanged = true
 		}
 		changed = true
 	}
 	if trimmedModel != "" && state.MainModelID != trimmedModel {
 		state.MainModelID = trimmedModel
+		modelChanged = true
+		changed = true
+	}
+	if optionValues != nil {
+		cleaned := cleanMainOptionValues(optionValues)
+		if !sameStringMap(state.MainOptionValues, cleaned) {
+			state.MainOptionValues = cleaned
+			changed = true
+		}
+	} else if modelChanged && len(state.MainOptionValues) > 0 {
+		state.MainOptionValues = nil
 		changed = true
 	}
 	if strings.TrimSpace(cwd) != "" && state.MainCwd != cwd {
@@ -658,6 +674,36 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 		}
 	}
 	return state, nil
+}
+
+func cleanMainOptionValues(values map[string]string) map[string]string {
+	if len(values) == 0 {
+		return nil
+	}
+	cleaned := make(map[string]string, len(values))
+	for configID, value := range values {
+		configID = strings.TrimSpace(configID)
+		value = strings.TrimSpace(value)
+		if configID != "" && value != "" {
+			cleaned[configID] = value
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return cleaned
+}
+
+func sameStringMap(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, value := range a {
+		if b[key] != value {
+			return false
+		}
+	}
+	return true
 }
 
 func (d *Daemon) unbind(sessionID, chatID string) (*FeishuBinding, error) {

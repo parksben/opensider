@@ -66,12 +66,19 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 		for k, v := range h.connectorClientConfig {
 			config[k] = v
 		}
+		var optionValues map[string]string
+		if h.connectorMainOptions != nil {
+			optionValues = map[string]string{}
+			for k, v := range h.connectorMainOptions {
+				optionValues[k] = v
+			}
+		}
 		h.connectorMu.Unlock()
 		if config["providerId"] == "" {
 			config["providerId"] = h.connectorProviderFallback()
 		}
 		go h.consumeConnectorDaemonEvents(client)
-		if len(config) > 0 {
+		if len(config) > 0 || optionValues != nil {
 			payload := map[string]any{}
 			if v := config["providerId"]; v != "" {
 				payload["providerId"] = v
@@ -81,6 +88,9 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 			}
 			if v := config["cwd"]; v != "" {
 				payload["cwd"] = v
+			}
+			if optionValues != nil {
+				payload["optionValues"] = optionValues
 			}
 			if raw, err := client.CallTimeout(5*time.Second, "feishu.sync", payload); err == nil {
 				var data map[string]any
@@ -172,6 +182,13 @@ func (h *Host) syncConnectorMainConfig(fields map[string]string) {
 		if v := h.connectorClientConfig[key]; v != "" {
 			payload[key] = v
 		}
+	}
+	if h.connectorMainOptions != nil {
+		optionValues := make(map[string]string, len(h.connectorMainOptions))
+		for k, v := range h.connectorMainOptions {
+			optionValues[k] = v
+		}
+		payload["optionValues"] = optionValues
 	}
 	client := h.connectorDaemon
 	h.connectorMu.Unlock()
@@ -492,6 +509,15 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 			cfg["cwd"] = v
 		} else if dir := paths.WorkspaceDir(); dir != "" {
 			cfg["cwd"] = dir
+		}
+		if raw, ok := payload["optionValues"]; ok {
+			options := optionValuesFromAny(raw)
+			if options == nil {
+				options = map[string]string{}
+			}
+			h.connectorMu.Lock()
+			h.connectorMainOptions = options
+			h.connectorMu.Unlock()
 		}
 		h.syncConnectorMainConfig(cfg)
 		h.sendConnectorResult(requestID, command, nil, nil)

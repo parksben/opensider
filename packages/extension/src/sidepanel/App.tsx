@@ -2915,9 +2915,13 @@ export function App() {
     sendRef.current({
       type: "connectors.command",
       command: "clientConfig",
-      payload: { providerId: selectedProviderId, modelId: selectedModelId },
+      payload: {
+        providerId: selectedProviderId,
+        modelId: selectedModelId,
+        optionValues: optionMemoryFor(agentOptionByModel, selectedProviderId, selectedModelId),
+      },
     });
-  }, [hydrated, selectedProviderId, selectedModelId]);
+  }, [hydrated, selectedProviderId, selectedModelId, agentOptionByModel]);
 
   useEffect(() => {
     if (activeTab !== "connectors" && activeTab !== "feishuGroups") return;

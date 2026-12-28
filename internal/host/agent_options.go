@@ -65,6 +65,7 @@ func (h *Host) refreshAgentOptions(runtime *acpRuntime) {
 	}
 	if modelID != "" {
 		h.agentModelID = modelID
+		h.cacheModelOptionsLocked(modelID, options)
 	}
 	h.mu.Unlock()
 	h.sendAgentOptions()
@@ -129,6 +130,9 @@ func (h *Host) setAgentOption(configID, value, sessionID, modelID string) error 
 		rt.client.SetPinnedOptionsByModel(pinned)
 	}
 	if runtime == nil || runtime.client == nil || runtime.utility {
+		if sessionID == "" && h.applyVirtualAgentOption(model, configID, value) {
+			return nil
+		}
 		// 会话还没起来：先记住，下次开会话时 applySessionOptions 会补上。
 		h.sendAgentOptions()
 		return nil
@@ -161,7 +165,11 @@ func (h *Host) resetAgentOptions() {
 	h.mu.Lock()
 	h.agentOptions = nil
 	h.agentModelID = ""
+	h.modelOptions = map[string][]sessioncfg.Option{}
 	h.mu.Unlock()
+	h.optionsProbeMu.Lock()
+	h.optionsProbeNext = ""
+	h.optionsProbeMu.Unlock()
 }
 
 func clonePinnedOptions(values map[string]map[string]string) map[string]map[string]string {

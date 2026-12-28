@@ -1418,14 +1418,21 @@ func (d *Daemon) processTask(task *chatTask) {
 	}
 	interactive := d.makeInteractionHook(profile, task.ReplyChatID, task.UserID, task.Kind, task.Allowed)
 	providerID := agent.Profile.ID
+	optionValues := map[string]string(nil)
+	if task.Kind == "main" && state != nil && len(state.MainOptionValues) > 0 {
+		if strings.TrimSpace(modelID) == "" || strings.TrimSpace(modelID) == strings.TrimSpace(state.MainModelID) {
+			optionValues = state.MainOptionValues
+		}
+	}
 	result := agentrun.Run(taskCtx, agentrun.Options{
-		ProviderID:  providerID,
-		Agent:       agent,
-		Cwd:         cwd,
-		SessionID:   acpSessionID,
-		ModelID:     modelID,
-		Prompt:      prompt,
-		Interactive: interactive,
+		ProviderID:   providerID,
+		Agent:        agent,
+		Cwd:          cwd,
+		SessionID:    acpSessionID,
+		ModelID:      modelID,
+		OptionValues: optionValues,
+		Prompt:       prompt,
+		Interactive:  interactive,
 		OnUpdate: func(update map[string]any, _ string) {
 			if update == nil || d.activeTaskSilent(active) {
 				return

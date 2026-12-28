@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,14 +19,15 @@ import (
 type InteractionHook func(ctx context.Context, kind string, params map[string]any) (any, error)
 
 type Options struct {
-	ProviderID  string
-	Agent       *detect.ResolvedAgent
-	Cwd         string
-	SessionID   string
-	ModelID     string
-	Prompt      string
-	Timeout     time.Duration
-	Interactive InteractionHook
+	ProviderID   string
+	Agent        *detect.ResolvedAgent
+	Cwd          string
+	SessionID    string
+	ModelID      string
+	OptionValues map[string]string
+	Prompt       string
+	Timeout      time.Duration
+	Interactive  InteractionHook
 	// OnUpdate receives current-turn ACP updates once the prompt starts; replay emitted
 	// while binding session/load or session/new is intentionally skipped.
 	OnUpdate func(update map[string]any, sessionID string)
@@ -344,6 +346,22 @@ func Run(parent context.Context, opts Options) Result {
 	if strings.TrimSpace(opts.ModelID) != "" {
 		if _, err := client.SetModel(opts.ModelID, "model"); err != nil {
 			log.Log("connector model not applied: " + err.Error())
+		}
+	}
+	if len(opts.OptionValues) > 0 {
+		ids := make([]string, 0, len(opts.OptionValues))
+		for configID := range opts.OptionValues {
+			ids = append(ids, configID)
+		}
+		sort.Strings(ids)
+		for _, configID := range ids {
+			value := opts.OptionValues[configID]
+			if configID == "" || value == "" {
+				continue
+			}
+			if err := client.SetConfigOption(configID, value); err != nil {
+				log.Log("connector option " + configID + "=" + value + " not applied: " + err.Error())
+			}
 		}
 	}
 	recorder.start()

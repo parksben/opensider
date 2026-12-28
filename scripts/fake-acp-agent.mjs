@@ -669,6 +669,13 @@ async function runPrompt(id, text) {
 	  	return;
 	  }
 	  trace({ event: "prompt", turn: label, text: traceFull ? text : text.slice(0, 200), sessionId });
+  trace({
+    event: "state",
+    turn: label,
+    sessionId,
+    model: opencodeModel,
+    effort: optionsShape === "opencode" ? opencodeEffort : "",
+  });
   if (
     optionsShape === "opencode" &&
     opencodeResetOnPrompt &&

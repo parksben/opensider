@@ -19,26 +19,26 @@ import (
 )
 
 type FeishuBinding struct {
-	ChatID             string   `json:"chatId"`
-	Name               string   `json:"name"`
-	SessionID          string   `json:"sessionId"`
-	Origin             string   `json:"origin"` // session | bridge | external
-	CanDissolve        bool     `json:"canDissolve,omitempty"`
-	Cwd                string   `json:"cwd,omitempty"`
-	ProviderID         string   `json:"providerId,omitempty"`
-	ModelID            string   `json:"modelId,omitempty"`
-	ACPSessionID       string   `json:"acpSessionId,omitempty"`
-	ACPSessionProvider string   `json:"acpSessionProvider,omitempty"`
-	RespondToAll       bool     `json:"respondToAll"`
-	RespondToOthers    bool     `json:"respondToOthers"`
-	MemberCount        int      `json:"memberCount"`
+	ChatID             string            `json:"chatId"`
+	Name               string            `json:"name"`
+	SessionID          string            `json:"sessionId"`
+	Origin             string            `json:"origin"` // session | bridge | external
+	CanDissolve        bool              `json:"canDissolve,omitempty"`
+	Cwd                string            `json:"cwd,omitempty"`
+	ProviderID         string            `json:"providerId,omitempty"`
+	ModelID            string            `json:"modelId,omitempty"`
+	ACPSessionID       string            `json:"acpSessionId,omitempty"`
+	ACPSessionProvider string            `json:"acpSessionProvider,omitempty"`
+	RespondToAll       bool              `json:"respondToAll"`
+	RespondToOthers    bool              `json:"respondToOthers"`
+	MemberCount        int               `json:"memberCount"`
 	Humans             []string          `json:"humans,omitempty"`
 	HumanNames         map[string]string `json:"humanNames,omitempty"`
 	Bots               []string          `json:"bots,omitempty"`
-	MultiUserNotified  bool     `json:"multiUserNotified"`
-	MembersCheckedAt   int64    `json:"membersCheckedAt"`
-	CreatedAt          int64    `json:"createdAt"`
-	UpdatedAt          int64    `json:"updatedAt"`
+	MultiUserNotified  bool              `json:"multiUserNotified"`
+	MembersCheckedAt   int64             `json:"membersCheckedAt"`
+	CreatedAt          int64             `json:"createdAt"`
+	UpdatedAt          int64             `json:"updatedAt"`
 }
 
 type FeishuState struct {
@@ -48,6 +48,7 @@ type FeishuState struct {
 	MainWelcomeSent        bool                      `json:"mainWelcomeSent"`
 	MainProviderID         string                    `json:"mainProviderId,omitempty"`
 	MainModelID            string                    `json:"mainModelId,omitempty"`
+	MainOptionValues       map[string]string         `json:"mainOptionValues,omitempty"`
 	MainACPSessionID       string                    `json:"mainAcpSessionId,omitempty"`
 	MainACPSessionProvider string                    `json:"mainAcpSessionProvider,omitempty"`
 	MainNeedsContext       bool                      `json:"mainNeedsContext,omitempty"`
