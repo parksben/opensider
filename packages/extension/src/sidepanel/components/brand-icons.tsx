@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import meegleIconUrl from "../../../assets/meegle.png";
 
 type IconProps = { size?: number; className?: string; style?: CSSProperties };
 
@@ -69,22 +70,18 @@ export function FigmaIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
-/** Meegle colored mark from iconfont (icon #43756102). */
+/** Official Meegle mark from https://sf3-cn.feishucdn.com/obj/meego-static/front/static/20251121-114942.png. */
 export function MeegleIcon({ size = 16, className, style }: IconProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 1024 1024" className={className} style={style} aria-hidden="true" focusable="false">
-      <path
-        d="M514.998857 162.889143c-13.714286 0-27.428571 5.558857-38.070857 15.725714L349.988571 305.481143l-126.829714-126.902857a54.198857 54.198857 0 0 0-76.105143 0L58.258286 267.446857a54.198857 54.198857 0 0 0 0 76.105143l88.832 88.832a54.198857 54.198857 0 0 0 76.105143 0l126.866285-126.902857 126.866286 126.902857c10.642286 10.642286 24.356571 15.725714 38.034286 15.725714h375.04a91.282286 91.282286 0 0 0 91.318857-91.355428v-193.828572H514.998857z"
-        fill="#AB7BFE"
-      />
-      <path
-        d="M147.090286 591.652571l-88.832 88.795429a54.198857 54.198857 0 0 0 0 76.141714l88.832 88.795429a54.198857 54.198857 0 0 0 76.105143 0l126.866285-126.866286-126.866285-126.866286a54.198857 54.198857 0 0 0-76.105143 0z"
-        fill="#4752E6"
-      />
-      <path
-        d="M514.962286 575.926857c-13.677714 0-27.392 5.595429-38.034286 15.725714l-126.902857 126.902858 126.902857 126.866285c10.642286 10.605714 24.356571 15.725714 38.034286 15.725715h375.003428a91.282286 91.282286 0 0 0 91.355429-91.355429v-193.828571H514.962286z"
-        fill="#4752E6"
-      />
-    </svg>
+    <img
+      src={meegleIconUrl}
+      width={size}
+      height={size}
+      className={className}
+      style={{ width: size, height: size, objectFit: "contain", ...style }}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+    />
   );
 }
