@@ -1,3 +1,4 @@
+import { LoaderCircle } from "lucide-react";
 import { COMPOSER_ICON_PX } from "../layout";
 import { useRipple } from "../useRipple";
 import { FeishuIcon } from "./brand-icons";
@@ -32,7 +33,11 @@ export function FeishuChatButton({
           iconOnly ? "w-7 justify-center px-0" : "max-w-full min-w-0 px-2"
         } ${active ? "text-[var(--brass)]" : "text-[var(--muted)]"}`}
       >
-        <FeishuIcon size={COMPOSER_ICON_PX} className={`shrink-0${busy ? " animate-spin" : ""}`} />
+        {busy ? (
+          <LoaderCircle size={COMPOSER_ICON_PX} className="shrink-0 animate-spin" aria-hidden="true" />
+        ) : (
+          <FeishuIcon size={COMPOSER_ICON_PX} className="shrink-0" />
+        )}
         {iconOnly ? null : <span className="min-w-0 truncate">{label}</span>}
         {ripples.map((ripple) => (
           <span
