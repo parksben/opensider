@@ -510,7 +510,7 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 	case "feishu.unbind":
 		data, err := h.connectorDaemonCall("feishu.unbind", payload, 10*time.Second)
 		if err != nil {
-			// Fallback: remove from state file directly when daemon is not running.
+			// Fallback: detach the binding in the state file directly when daemon is not running.
 			if state, loadErr := connectors.LoadFeishuState(); loadErr == nil {
 				chatID := str(payload["chatId"])
 				sessionID := str(payload["sessionId"])
@@ -520,13 +520,14 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 					}
 				}
 				if chatID != "" {
-					if b := connectors.RemoveBinding(state, chatID); b != nil {
-						_ = connectors.SaveFeishuState(state)
-						if b.Origin == "bridge" {
-							_ = connectors.ClearJournal(b.SessionID)
+					if b := connectors.BindingByChat(state, chatID); b != nil {
+						journalSessionID := b.SessionID
+						connectors.DetachBindingFromSession(state, b)
+						if saveErr := connectors.SaveFeishuState(state); saveErr == nil {
+							_ = connectors.ClearJournal(journalSessionID)
+							data = map[string]any{"binding": b, "detached": true}
+							err = nil
 						}
-						data = map[string]any{"removed": b}
-						err = nil
 					}
 				}
 			}

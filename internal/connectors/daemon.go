@@ -482,7 +482,11 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		if err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
-		return IPCMessage{OK: true, Data: encodeData(map[string]any{"removed": binding})}
+		data := map[string]any{"detached": true}
+		if binding != nil {
+			data["binding"] = binding
+		}
+		return IPCMessage{OK: true, Data: encodeData(data)}
 	case "feishu.dissolve":
 		var payload struct {
 			SessionID string `json:"sessionId"`
@@ -673,19 +677,20 @@ func (d *Daemon) unbind(sessionID, chatID string) (*FeishuBinding, error) {
 		}
 		return nil, errors.New("binding not found")
 	}
-	RemoveBinding(state, binding.ChatID)
+	journalSessionID := binding.SessionID
+	DetachBindingFromSession(state, binding)
 	if err := SaveFeishuState(state); err != nil {
 		return nil, err
 	}
-	if binding.Origin == "bridge" {
-		_ = ClearJournal(binding.SessionID)
+	if err := ClearJournal(journalSessionID); err != nil {
+		log.Log("connectors: clear journal failed: " + err.Error())
 	}
 	if d.server != nil {
-		d.server.Broadcast("feishu.binding.removed", map[string]any{
-			"chatId":       binding.ChatID,
-			"sessionId":    binding.SessionID,
-			"origin":       binding.Origin,
-			"clearSession": binding.Origin == "bridge",
+		d.server.Broadcast("feishu.binding", map[string]any{
+			"chatId":    binding.ChatID,
+			"sessionId": binding.SessionID,
+			"binding":   binding,
+			"detached":  true,
 		})
 	}
 	return binding, nil

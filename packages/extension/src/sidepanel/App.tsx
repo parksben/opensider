@@ -133,6 +133,7 @@ import {
   type Session,
 } from "./persist";
 import { isFeishuGroupWelcomeMessage } from "./feishu-welcome";
+import { detachFeishuBinding } from "./feishu-detach";
 import { pickSelectableSessionId } from "./session-selection";
 
 /** 扩展自己的版本（manifest version）。模块级取一次：侧栏多处要拿它和最新 release 比。 */
@@ -3871,16 +3872,17 @@ export function App() {
     if (doomed?.feishuMain) return;
     const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === id);
     if (binding) {
-      const updatedData = connectorsDataRef.current
-        ? {
-            ...connectorsDataRef.current,
-            feishu: {
-              ...connectorsDataRef.current.feishu,
-              bindings: connectorsDataRef.current.feishu.bindings.filter((item) => item.chatId !== binding.chatId),
-            },
-          }
-        : null;
-      if (updatedData) {
+      const currentData = connectorsDataRef.current;
+      if (currentData) {
+        const updatedData: ConnectorsData = {
+          ...currentData,
+          feishu: {
+            ...currentData.feishu,
+            bindings: currentData.feishu.bindings.map((item) =>
+              item.chatId === binding.chatId ? detachFeishuBinding(binding) : item,
+            ),
+          },
+        };
         connectorsDataRef.current = updatedData;
         setConnectorsData(updatedData);
       }

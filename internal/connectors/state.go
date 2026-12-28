@@ -168,6 +168,28 @@ func RemoveBinding(state *FeishuState, chatID string) *FeishuBinding {
 	return binding
 }
 
+// DetachBindingFromSession converts a Feishu group binding into an external group
+// binding after its local session is removed. Group metadata and robot response
+// settings are preserved; session-specific routing fields are cleared.
+func DetachBindingFromSession(state *FeishuState, binding *FeishuBinding) *FeishuBinding {
+	if state == nil || binding == nil {
+		return nil
+	}
+	if state.Bindings == nil {
+		state.Bindings = map[string]*FeishuBinding{}
+	}
+	binding.Origin = "external"
+	binding.SessionID = feishuGroupSessionID(binding.ChatID)
+	binding.Cwd = ""
+	binding.ProviderID = ""
+	binding.ModelID = ""
+	binding.ACPSessionID = ""
+	binding.ACPSessionProvider = ""
+	binding.UpdatedAt = time.Now().UnixMilli()
+	state.Bindings[binding.ChatID] = binding
+	return binding
+}
+
 var journalIDPattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 func journalPath(sessionID string) string {

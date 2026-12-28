@@ -988,3 +988,121 @@ func TestFeishuSyncPersistsMainConfigBeforeDaemonReady(t *testing.T) {
 		t.Fatalf("main config was not persisted before daemon ready: %#v", state)
 	}
 }
+
+func TestUnbindDetachesSessionBindingAsExternal(t *testing.T) {
+	setupTestHome(t)
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		OwnerName:   "Owner",
+		Bindings: map[string]*FeishuBinding{
+			"oc_chat": {
+				ChatID:             "oc_chat",
+				Name:               "Project chat",
+				SessionID:          "session-1",
+				Origin:             "session",
+				CanDissolve:        true,
+				Cwd:                "/tmp/project",
+				ProviderID:         "opencode",
+				ModelID:            "deepseek/deepseek-flash",
+				ACPSessionID:       "ses_1",
+				ACPSessionProvider: "opencode",
+				RespondToAll:       true,
+				RespondToOthers:    true,
+				MemberCount:        3,
+				Humans:             []string{"ou_owner"},
+				HumanNames:         map[string]string{"ou_owner": "Owner"},
+				MultiUserNotified:  true,
+				CreatedAt:          100,
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendJournal("session-1", JournalEvent{
+		Type: "binding", SessionID: "session-1", ChatID: "oc_chat",
+		ProviderID: "opencode", ACPSessionID: "ses_1", ACPSessionProvider: "opencode",
+		CreatedAt: time.Now().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	payload, _ := json.Marshal(map[string]string{"sessionId": "session-1", "chatId": "oc_chat"})
+	resp := d.handleIPC(IPCMessage{Event: "feishu.unbind", Payload: payload})
+	if !resp.OK || resp.Error != "" {
+		t.Fatalf("unbind failed: %#v", resp)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached := BindingByChat(state, "oc_chat")
+	if detached == nil {
+		t.Fatal("binding should remain as an external binding")
+	}
+	if detached.Origin != "external" || detached.SessionID != feishuGroupSessionID("oc_chat") {
+		t.Fatalf("binding was not detached as external: %#v", detached)
+	}
+	if !detached.RespondToAll || !detached.RespondToOthers {
+		t.Fatalf("response settings were not preserved: %#v", detached)
+	}
+	if detached.Name != "Project chat" || detached.MemberCount != 3 || detached.HumanNames["ou_owner"] != "Owner" {
+		t.Fatalf("group metadata was not preserved: %#v", detached)
+	}
+	if detached.Cwd != "" || detached.ProviderID != "" || detached.ModelID != "" || detached.ACPSessionID != "" || detached.ACPSessionProvider != "" {
+		t.Fatalf("session routing fields were not cleared: %#v", detached)
+	}
+	if _, err := os.Stat(journalPath("session-1")); !os.IsNotExist(err) {
+		t.Fatalf("session journal should be cleared: %v", err)
+	}
+	if d.repairExternalBindingsLocked(state) {
+		t.Fatal("detached group must not be repaired back to the deleted session")
+	}
+}
+
+func TestUnbindKeepsExternalBindingConfig(t *testing.T) {
+	setupTestHome(t)
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		OwnerName:   "Owner",
+		Bindings: map[string]*FeishuBinding{
+			"oc_external": {
+				ChatID:          "oc_external",
+				Name:            "External chat",
+				SessionID:       feishuGroupSessionID("oc_external"),
+				Origin:          "external",
+				CanDissolve:     true,
+				RespondToAll:    true,
+				RespondToOthers: true,
+				MemberCount:     2,
+				CreatedAt:       100,
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendJournal(feishuGroupSessionID("oc_external"), JournalEvent{
+		Type: "message", ID: "m1", Role: "user", Text: "hello", CreatedAt: time.Now().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	payload, _ := json.Marshal(map[string]string{"sessionId": feishuGroupSessionID("oc_external"), "chatId": "oc_external"})
+	resp := d.handleIPC(IPCMessage{Event: "feishu.unbind", Payload: payload})
+	if !resp.OK || resp.Error != "" {
+		t.Fatalf("unbind failed: %#v", resp)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := BindingByChat(state, "oc_external")
+	if kept == nil || kept.Origin != "external" || kept.SessionID != feishuGroupSessionID("oc_external") {
+		t.Fatalf("external binding should remain intact: %#v", kept)
+	}
+	if !kept.RespondToAll || !kept.RespondToOthers {
+		t.Fatalf("external response settings were not preserved: %#v", kept)
+	}
+	if _, err := os.Stat(journalPath(feishuGroupSessionID("oc_external"))); !os.IsNotExist(err) {
+		t.Fatalf("external session journal should be cleared: %v", err)
+	}
+}
