@@ -1493,3 +1493,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - `App.tsx` removes the `feishuChatNotice` state, the `NoticeDialog` render, and the now-unused notice i18n keys; `handleFeishuChat` opens the Feishu applink directly for main-session direct chat, group creation/reuse success, and the existing-binding fallback on create failure. No success modal is shown; creation failures without an existing binding still call `setError`.
 - Delete the unused `NoticeDialog.tsx` component and remove `connectorsFeishuChatNoticeTitle` / `connectorsFeishuChatNoticeMessage` / `connectorsFeishuMainChatNoticeMessage` / `connectorsFeishuChatNoticeClose` from both locales.
 - Tests: build and typecheck both extensions; existing tests for i18n/Feishu remain green.
+
+## Use the official GitLab Tanuki logo for the connector icon (2026-12-28 continued)
+
+- `brand-icons.tsx`: replace `GitLabIcon`'s single-path mark with the official four-path Tanuki SVG (`viewBox="0 0 25 24"`, colors `#E24329` / `#FC6D26` / `#FCA326`), preserving the `size`, `className`, `style`, `aria-hidden`, and `focusable` props and the existing square `size` rendering footprint.
