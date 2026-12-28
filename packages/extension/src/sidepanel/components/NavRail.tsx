@@ -33,6 +33,7 @@ export function NavRail({
   detached,
   onSelect,
   onToggleDetached,
+  showFeishuGroups,
 }: {
   locale: Locale;
   activeTab: MainTab;
@@ -40,6 +41,7 @@ export function NavRail({
   cronsUnseen?: boolean;
   sessionsUnseen?: boolean;
   detached?: boolean;
+  showFeishuGroups?: boolean;
   onSelect: (tab: MainTab) => void;
   onToggleDetached?: () => void;
 }) {
@@ -94,18 +96,22 @@ export function NavRail({
           </IconButton>
         );
       })}
-      <div aria-hidden className="my-1 h-px w-6 shrink-0 bg-[var(--line)]" />
-      <IconButton
-        label={label("connectorsGroups")}
-        side="left"
-        aria-current={activeTab === "feishuGroups" ? "page" : undefined}
-        onClick={() => onSelect("feishuGroups")}
-        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-          activeTab === "feishuGroups" ? "bg-[var(--hover-strong)]" : ""
-        }`}
-      >
-        <FeishuIcon size={18} className="shrink-0" />
-      </IconButton>
+      {showFeishuGroups ? (
+        <>
+          <div aria-hidden className="my-1 h-px w-6 shrink-0 bg-[var(--line)]" />
+          <IconButton
+            label={label("connectorsGroups")}
+            side="left"
+            aria-current={activeTab === "feishuGroups" ? "page" : undefined}
+            onClick={() => onSelect("feishuGroups")}
+            className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+              activeTab === "feishuGroups" ? "bg-[var(--hover-strong)]" : ""
+            }`}
+          >
+            <FeishuIcon size={18} className="shrink-0" />
+          </IconButton>
+        </>
+      ) : null}
     </nav>
   );
 }

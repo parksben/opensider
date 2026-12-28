@@ -227,6 +227,7 @@ export function App() {
   const [automationHistoryId, setAutomationHistoryId] = useState<string | null>(null);
   const [connectorsData, setConnectorsData] = useState<ConnectorsData | null>(null);
   const connectorsDataRef = useRef<ConnectorsData | null>(null);
+  const feishuGroupsAvailable = Boolean(connectorsData?.feishu.enabled);
   const connectorRequestsRef = useRef(
     new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>(),
   );
@@ -2706,6 +2707,12 @@ export function App() {
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    if (connectorsData && activeTab === "feishuGroups" && !feishuGroupsAvailable) {
+      setActiveTab("connectors");
+    }
+  }, [activeTab, connectorsData, feishuGroupsAvailable]);
+
   useEffect(() => () => {
     cancelAnimationFrame(streamBatchFrameRef.current);
     window.clearTimeout(streamBatchTimerRef.current);
@@ -4908,7 +4915,7 @@ export function App() {
               onAgentSetup={startConnectorSetup}
             />
           ) : null}
-          {activeTab === "feishuGroups" ? (
+          {activeTab === "feishuGroups" && feishuGroupsAvailable ? (
             <FeishuGroupsPage
               locale={locale}
               data={connectorsData}
@@ -5015,6 +5022,7 @@ export function App() {
         sessionsUnseen={sessionsUnseen}
         detached={panelDetached}
         onToggleDetached={togglePanelWindow}
+        showFeishuGroups={feishuGroupsAvailable}
         onSelect={(next) => {
           if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
           if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
