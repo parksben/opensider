@@ -964,3 +964,27 @@ func TestGroupMessageDeniesOtherUserByDefault(t *testing.T) {
 		t.Fatalf("expected denial message, got: %s", rawLog)
 	}
 }
+
+func TestFeishuSyncPersistsMainConfigBeforeDaemonReady(t *testing.T) {
+	setupTestHome(t)
+	d := NewDaemon()
+	payload, err := json.Marshal(map[string]any{
+		"providerId": "opencode",
+		"modelId":    "deepseek/deepseek-flash",
+		"cwd":        "/tmp/project",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := d.handleIPC(IPCMessage{Event: "feishu.sync", Payload: payload})
+	if !resp.OK || resp.Error != "" {
+		t.Fatalf("feishu.sync failed: %#v", resp)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.MainProviderID != "opencode" || state.MainModelID != "deepseek/deepseek-flash" || state.MainCwd != "/tmp/project" {
+		t.Fatalf("main config was not persisted before daemon ready: %#v", state)
+	}
+}

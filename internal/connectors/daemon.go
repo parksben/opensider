@@ -428,16 +428,8 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 			Cwd         string `json:"cwd"`
 		}
 		_ = decodeData(req.Payload, &payload)
-		d.mu.Lock()
-		profile := d.profile
-		enabled := d.feishuEnabled
-		d.mu.Unlock()
-		if enabled && profile != "" {
-			next, err := d.syncMainConfig(payload.OwnerOpenID, payload.OwnerName, payload.ProviderID, payload.ModelID, payload.Cwd)
-			if err != nil {
-				return IPCMessage{Error: err.Error()}
-			}
-			_ = next
+		if _, err := d.syncMainConfig(payload.OwnerOpenID, payload.OwnerName, payload.ProviderID, payload.ModelID, payload.Cwd); err != nil {
+			return IPCMessage{Error: err.Error()}
 		}
 		state, _ := LoadFeishuState()
 		return IPCMessage{OK: true, Data: encodeData(map[string]any{
