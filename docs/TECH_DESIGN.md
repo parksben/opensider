@@ -1511,3 +1511,10 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - **幂等重建**：UI 新增 `turn-replay.ts` 的 `applyTurnSnapshot`，收到快照后以该轮用户消息为边界截掉尾部未完成的助手消息，再按顺序重放全部 ACP 更新，最后按 `running` 决定保持流式或落 `durationMs`/结算工具状态，避免与旧缓存片段重复。`replay.done` 之前不执行 `tryBindCurrent` / 自动连接，确保快照先把会话绑定与运行态同步好，不会误发 `session.new` 或 `agent.connect`。
 - **飞书任务快照**：`background.ts` 与 VS Code `extension.ts` 同时缓存 `feishu.busy` → `feishu.update` 期间的更新（含固定 assistant 消息 id 与用户消息），新面板连接时补发 `connectors.feishuReplay`；UI 清空同 id 的旧流式消息后重建过程并恢复 running，继续接收实时事件。浏览器端将飞书 busy 计入 keepalive 与运行徽标，避免服务 worker 在长任务中被回收。
 - **草稿保留**：新增 `composer-draft.ts`，用同源共享的 `localStorage` 同步保存输入框文本与附件（VS Code 按 workspace key 隔离）；`ChatPane` 初始化时读取、变更时写入、清空/发送时删除，因此侧栏/独立窗口切换与刷新都能立即拿到最新草稿，无需等待异步状态落盘。
+
+## 飞书主会话模型配置项解析与下发（2026-12-28）
+
+- **根因**：`feishu-main` 是虚拟会话，`acpSessionId` 为空；`App.tsx` 的 `model.set` / `agent.setOption` 发送空 `sessionId`，Host `runtimeBySession("")` 返回 nil，仅记录 `pendingModelID` / `catalog.CurrentID`，未实际执行 `SetModel` 或 `refreshAgentOptions`。OpenCode 的 prepared 会话仍停留在默认 `opencode/big-pickle`，而 `thought_level` 只在切到 `deepseek/deepseek-flash` 后才被广告；同时 `clientConfig` 不携带配置项值，daemon 无法把 effort 应用到飞书主会话任务。
+- **Host 配置项解析**：`model.set` 带空 `sessionId` 时保留 pending 逻辑，优先把模型应用到未绑定的 prepared 会话并刷新 `agentOptions`，同时更新 prepared 会话快照；Host 增加按模型缓存的配置项定义缓存（连接/切换 Agent 时清空，由 `refreshAgentOptions` / `applyModel` 更新）。没有可用 prepared 会话且缓存未命中时，以 single-flight 后台探测创建带新 prepared 会话的运行时，捕获连接代数和当前模型，过期结果丢弃；绝不修改已绑定用户会话的运行时。`agent.setOption` 带空 `sessionId` 时同步更新该虚拟运行时的 pinned 值/缓存并推送确认后的 options。
+- **Daemon 配置项同步与执行**：UI `clientConfig` payload 增加当前模型 option values（`configId -> value` map）；Host `syncConnectorMainConfig` 转发到 `feishu.mainConfig`；daemon `syncMainConfig` 持久化 `FeishuState.MainOptionValues`（模型/选择变化时整体替换或清空）；`processTask` 把主会话 option values 传给 `agentrun.Options`；`agentrun.Run` 在 `SetModel` 之后对每项调用 `client.SetConfigOption`（best-effort，引擎不再广告则忽略并记录日志）。浏览器与 VS Code 两仓库同步实现。
+- **验证**：扩展 `scripts/verify-agent-modes.mjs`（`FAKE_OPTIONS=opencode`）覆盖空 `sessionId` 切模型、effort 设置/记忆且不修改已绑定会话；扩展 UI 验证覆盖 seeded `feishu-main` 的 effort pill；补充 daemon 状态同步与 `agentrun` 应用配置项的 Go 测试。
