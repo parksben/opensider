@@ -1486,3 +1486,10 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - Daemon `feishu.unbind` uses the helper, saves state, clears the old session journal, and broadcasts `feishu.binding` (detached) instead of `feishu.binding.removed`; host fallback applies the same helper/state/journal cleanup and returns the detached binding.
 - UI: add `feishu-detach.ts` (`detachFeishuBinding`) and use it in `deleteSession` so the optimistic local `connectorsData` keeps the group card as an external binding with its response toggles intact.
 - Tests cover session-bound and existing external bindings: conversion preserves response config, clears session routing fields/journal, and `repairExternalBindingsLocked` no longer reattaches the detached group to the deleted session.
+
+## Feishu chat button spinner and remove success notice dialog (2026-12-28 continued)
+
+- `FeishuChatButton.tsx` imports lucide `LoaderCircle` and renders it with `size={COMPOSER_ICON_PX}`, `shrink-0`, and `animate-spin` while `busy` is true; the colored `FeishuIcon` renders only when idle. The button stays disabled with the same opacity/layout.
+- `App.tsx` removes the `feishuChatNotice` state, the `NoticeDialog` render, and the now-unused notice i18n keys; `handleFeishuChat` opens the Feishu applink directly for main-session direct chat, group creation/reuse success, and the existing-binding fallback on create failure. No success modal is shown; creation failures without an existing binding still call `setError`.
+- Delete the unused `NoticeDialog.tsx` component and remove `connectorsFeishuChatNoticeTitle` / `connectorsFeishuChatNoticeMessage` / `connectorsFeishuMainChatNoticeMessage` / `connectorsFeishuChatNoticeClose` from both locales.
+- Tests: build and typecheck both extensions; existing tests for i18n/Feishu remain green.
