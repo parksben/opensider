@@ -1486,7 +1486,7 @@ export function App() {
       ...base,
       id: "feishu-main",
       feishuMain: true,
-      title: previous?.title ?? "",
+      title: "",
       pinnedAt: "9999-12-31T23:59:59.999Z",
       acpSessionId: undefined,
       acpByProvider: undefined,
@@ -3820,6 +3820,7 @@ export function App() {
   };
 
   const renameSession = (id: string, title: string) => {
+    if (sessionsRef.current.find((session) => session.id === id)?.feishuMain) return;
     const next = title.trim();
     const placeholder = isPlaceholderTitle(next);
     cancelTitleJob(id);
@@ -4638,13 +4639,7 @@ export function App() {
           status={status}
           error={error}
           progress={progress}
-          sessionTitle={
-            selected.feishuMain
-              ? isPlaceholderTitle(selected.title)
-                ? t(locale, "feishuMainTitle")
-                : selected.title
-              : selected.title
-          }
+          sessionTitle={selected.feishuMain ? t(locale, "feishuMainTitle") : selected.title}
           count={
             activeTab === "crons"
               ? automation.crons.length

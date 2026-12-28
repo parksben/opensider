@@ -40,9 +40,7 @@ function clearResizeBodyStyles(): void {
 }
 
 function displayTitle(session: Session, locale: Locale): string {
-  if (session.feishuMain) {
-    return isPlaceholderTitle(session.title) ? t(locale, "feishuMainTitle") : session.title.trim();
-  }
+  if (session.feishuMain) return t(locale, "feishuMainTitle");
   return isPlaceholderTitle(session.title) ? t(locale, "untitled") : session.title.trim();
 }
 
@@ -467,7 +465,7 @@ export function SessionDrawer({
                 {group.sessions.map((session) => {
                   const active = session.id === selectedId;
                   const highlighted = session.id === highlightId;
-                  const editing = editingId === session.id;
+                  const editing = editingId === session.id && !session.feishuMain;
                   const running = runningIds.includes(session.id);
                   const pinned = Boolean(session.pinnedAt);
                   const archived = Boolean(session.archivedAt);
@@ -526,16 +524,7 @@ export function SessionDrawer({
                                   confirmDelete?.id === session.id ? "flex" : "hidden group-hover/session:flex"
                                 }`}
                               >
-                                {session.feishuMain ? (
-                                  <IconButton
-                                    side="top"
-                                    label={label("rename")}
-                                    onClick={() => setEditingId(session.id)}
-                                    className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] disabled:opacity-40"
-                                  >
-                                    <Pencil size={12} />
-                                  </IconButton>
-                                ) : archived ? (
+                                {session.feishuMain ? null : archived ? (
                                   <IconButton
                                     side="top"
                                     label={label("restoreSession")}
