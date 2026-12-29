@@ -827,3 +827,7 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 ## Expanded custom connector emoji picker
 
 - New and legacy-unset custom connectors default to 🌿; preserve saved emoji including 🔌. Choose icons from a categorized popup with Tools / 工具, Technology / 科技, Office / 办公, Nature / 自然, Creative / 创意, Symbols / 符号 tabs. Provide approximately 100 options, selection feedback, scroll, Escape and outside-click dismissal. Built-in icons remain unchanged.
+
+## Patch release 0.11.2
+
+- Publish the accumulated per-session configuration, Feishu interaction/settings synchronization, connector emoji, and startup refinements as 0.11.2. Build all platform artifacts locally, publish checksums with GitHub Release, then install the local macOS arm64 build.

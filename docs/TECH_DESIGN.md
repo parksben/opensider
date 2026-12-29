@@ -1611,3 +1611,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Expanded custom connector emoji picker
 
 - Store the emoji catalog as embedded JSON in internal/connectors and import the same file into the panel so backend validation and UI choices cannot drift. Default to 🌿 and retain older choices. Extract a portal picker with viewport-constrained positioning, tab keyboard navigation and selected-button focus. CustomConnectorModal sends the selected icon through its existing save flow.
+
+## Patch release 0.11.2
+
+- Publish the accumulated per-session configuration, Feishu interaction/settings synchronization, connector emoji, and startup refinements as 0.11.2. Build all platform artifacts locally, publish checksums with GitHub Release, then install the local macOS arm64 build.
