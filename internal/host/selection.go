@@ -284,7 +284,7 @@ func (h *Host) runSelectionTurn(run *selectionRun, target string) {
 		return
 	}
 	// 每次请求新开一个 ACP 会话：上下文干净，也不会把上一次划词带进来。
-	opened, err := withBinding(runtime, runtime.client.CreateSession)
+	opened, err := withBinding(h, runtime, runtime.client.CreateSession)
 	if err != nil {
 		h.dropUtilityRuntime(runtime, "session/new failed: "+err.Error())
 		h.sendSelection("selection.failed", run.requestID, run.tabID, "", err.Error())

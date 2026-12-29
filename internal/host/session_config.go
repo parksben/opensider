@@ -101,7 +101,9 @@ func (h *Host) sessionConfigEntry(localSessionID string) *sessionConfigEntry {
 	if id == "" {
 		return nil
 	}
+	h.mu.Lock()
 	s := h.sessionConfigStore
+	h.mu.Unlock()
 	if s == nil {
 		return nil
 	}
@@ -127,10 +129,12 @@ func (h *Host) mutateSessionConfig(localSessionID string, mutate func(*sessionCo
 	if id == "" {
 		return nil, false
 	}
+	h.mu.Lock()
 	if h.sessionConfigStore == nil {
 		h.sessionConfigStore = &sessionConfigStore{}
 	}
 	s := h.sessionConfigStore
+	h.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h.loadSessionConfigsLocked()
@@ -300,7 +304,7 @@ func (h *Host) syncFeishuSessionConfig(entry *sessionConfigEntry) {
 // applySessionDesiredToRuntime applies a session's desired model/options/mode before a
 // turn starts. The caller must guarantee the runtime is not currently prompting.
 func (h *Host) applySessionDesiredToRuntime(runtime *acpRuntime, entry *sessionConfigEntry) {
-	if runtime == nil || runtime.client == nil || entry == nil || runtime.prompting {
+	if runtime == nil || runtime.client == nil || entry == nil || h.isPrompting(runtime) {
 		return
 	}
 	providerID := runtimeProviderID(runtime, h.activeProvider)

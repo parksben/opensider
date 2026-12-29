@@ -1545,3 +1545,11 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 
 - `pickAgent` and the session/config-sync effects must call `ensureProviderConnected` for the target Agent even when the selected session is the virtual `feishu-main` session. Feishu main tasks themselves still run in the connector daemon without a Host ACP session binding, but the Host provider context must be connected (or reactivated if its runtime already exists) so the composer receives that provider's `models`, `agentModes` and `agentOptions` and shows the normal connection progress when a new runtime is needed.
 - This also applies when `feishu.sessionConfig` / `session.config` or session selection hydrates a different provider for `feishu-main`; without it the UI kept the previous provider's empty model/effort caches after switching.
+
+## 多会话并发不同 Agent 隔离修复（2026-12-29 续）
+
+- **Host provider 路由修复**：`openAndAnnounce` 与 `handlePrompt` 的新会话分支改用目标 `runtimeProviderID` 的 `providerState.catalog` 判断空目录并调用 `refreshModelsFor`/`applyFallbackModelsFor`；`connectInvalid` 按目标 provider 的 `connectSeq` 判断，连接期间切回另一个 provider 不会误取消仍在进行的连接；`openPrepared` 纳入 `enqueueSessionOp` 串行化，避免与 `session/use` 竞争预建会话。
+- **并发状态与锁**：`handlePrompt` 所有分支在 `h.mu` 内同时设置 `prompting` 与 `turnDone`；runtime 的 `prompting/binding` 读取改用持锁 helper（`runtimePhase`/`isPrompting`），`withBinding` 经 `h.mu` 维护 flag；`sessionConfigStore` 指针初始化与读取受 `h.mu` 保护，避免并发配置更新丢写；`model.set`/`agent.setMode`/`agent.setOption`/`applySessionDesiredToRuntime`/`applyPendingModel`/`acquireRuntime` 不再裸读运行态或抢用运行中的 runtime。
+- **浏览器后台与 UI**：`background.ts` 不再因 `status` 从 `ready` 变为 `connecting`/`error` 就调用 `clearLiveTracking()`（这些状态只属于当前活动 provider，其他 provider 的 runtime 仍在运行）；仅原生命令端口真正断开时清理跟踪并在清理前按丢失会话广播 `turn.end`。UI 的上下文用量改为 `contextUsageBySession` 按本地会话保存；流式/工具/回放与 Feishu replay 的模型名按该会话/turn binding 的 provider 解析；`TurnReplaySnapshot`/`TurnReplayBuffer` 增加 `providerId`，刷新后用正确的 provider 恢复 ACP 绑定、model 与 `turnBindingsRef`。
+- **VS Code 同步**：扩展进程 `onExit` 先对运行中的 replay buffer 补发按会话的 `turn.end` 再清理并报告 status error，面板不再在任意 `status=error/missing`（例如连接另一个 Agent 失败）时 `finishAllTurns()`；其余 Host/UI 修复与浏览器仓库一致。
+- **验证**：新增 `internal/host/concurrency_test.go`（两仓库）：用内置假 ACP 脚本让两个不同 provider 的会话同时进入 prompting，等双方都在执行后再释放，断言各自 trace 只包含本会话的 model/effort/prompt、无对方串入，且运行后会话绑定未漂移；现有 Host/前端构建与聚焦测试通过。

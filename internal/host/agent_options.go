@@ -187,7 +187,7 @@ func (h *Host) setAgentOption(configID, value, sessionID, modelID, providerID st
 		h.sendAgentOptionsFor(providerID)
 		return nil
 	}
-	if runtime.prompting {
+	if h.isPrompting(runtime) {
 		// Never mutate the active turn's options; it applies before the next prompt.
 		h.sendAgentOptionsFor(providerID)
 		return nil

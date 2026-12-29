@@ -117,7 +117,7 @@ func (h *Host) setAgentMode(modeID, sessionID, providerID string) error {
 		h.sendAgentModesFor(providerID)
 		return nil
 	}
-	if runtime.prompting {
+	if h.isPrompting(runtime) {
 		// The running turn must keep its bound mode; the switch is applied before the next prompt.
 		h.sendAgentModesFor(providerID)
 		return nil
@@ -183,7 +183,7 @@ func (h *Host) openPrepared(runtime *acpRuntime) {
 	if runtime == nil || runtime.client == nil {
 		return
 	}
-	opened, err := withBinding(runtime, runtime.client.CreateSession)
+	opened, err := withBinding(h, runtime, runtime.client.CreateSession)
 	if err != nil {
 		log.Log("prepared session skipped: " + err.Error())
 		return

@@ -327,8 +327,8 @@ export function App() {
   const [page, setPage] = useState<CurrentPage>();
   /** `~/.opensider/ui-state.json`, derived from the host workspace path in `hello`. */
   const [statePath, setStatePath] = useState("");
-  /** Agent 上报的上下文用量；不上报就一直是 undefined，控件不出现。 */
-  const [contextUsage, setContextUsage] = useState<ContextUsage>();
+  /** Agent 上报的上下文用量（按会话保存）；不上报就一直是 undefined，控件不出现。 */
+  const [contextUsageBySession, setContextUsageBySession] = useState<Record<string, ContextUsage>>({});
   const [runningIds, setRunningIds] = useState<string[]>([]);
   const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
   const [permissions, setPermissions] = useState<Record<string, PermissionRequest>>({});
@@ -1068,6 +1068,11 @@ export function App() {
     );
   };
 
+  const recordContextUsage = (sessionId: string | undefined, usage: ContextUsage | undefined) => {
+    if (!sessionId || !usage) return;
+    setContextUsageBySession((current) => ({ ...current, [sessionId]: usage }));
+  };
+
   const ensureProviderConnected = (providerId: string) => {
     if (!providerId) return;
     if (statusRef.current === "missing" || statusRef.current === "error") return;
@@ -1433,10 +1438,13 @@ export function App() {
     const live =
       runningIdsRef.current.has(localId) || (last?.role === "assistant" && last.durationMs == null);
     if (!browserUpdateAccepted(session.messages, browserToolId(command.id), live)) return;
-    const modelId = selectedModelRef.current;
-    const modelName =
-      models.find((item) => item.id === modelId)?.name ||
-      (!modelId || modelId === "auto" ? "Auto" : modelId);
+    const binding = turnBindingsRef.current.get(localId);
+    const providerId = binding?.providerId || session.providerId || selectedProviderRef.current;
+    const modelId =
+      binding?.modelId ||
+      modelForSession(session, providerId, selectedModelByProviderRef.current) ||
+      (providerId === selectedProviderRef.current ? selectedModelRef.current : "");
+    const modelName = modelNameFor(providerId, modelId);
     updateSessionMessages(localId, (current) => applyBrowserTool(current, command, result, { modelId, modelName }));
   };
 
@@ -2002,7 +2010,7 @@ export function App() {
       if (!parsed) return;
       const usage = usageFromUpdate(parsed.update);
       if (usage) {
-        setContextUsage(usage);
+        recordContextUsage(parsed.sessionId, usage);
         return;
       }
       if (parsed.assistantId) {
@@ -2264,6 +2272,7 @@ export function App() {
           index = 0;
         }
         let session = list[index];
+        const replayProvider = session.providerId || selectedProviderRef.current;
         let messages = session.messages;
         for (const group of groups.values()) {
           const assistantId = group.assistantId;
@@ -2278,10 +2287,10 @@ export function App() {
             const last = messages[messages.length - 1];
             if (last?.role === "assistant" && last.durationMs == null) messages = messages.slice(0, -1);
           }
-          const modelId = group.modelId || selectedModelRef.current;
-          const modelName =
-            models.find((entry) => entry.id === modelId)?.name ||
-            (!modelId || modelId === "auto" ? "Auto" : modelId);
+          const modelId =
+            group.modelId ||
+            modelForSession(session, replayProvider, selectedModelByProviderRef.current, selectedModelRef.current);
+          const modelName = modelNameFor(replayProvider, modelId);
           for (const update of group.updates) {
             if (usageFromUpdate(update)) continue;
             messages = applyAcpUpdate(messages, update, { modelId, modelName, assistantId });
@@ -2300,7 +2309,7 @@ export function App() {
         list = list.map((item, at) => (at === index ? updated : item));
         return list;
       });
-      if (usage) setContextUsage(usage);
+      if (usage) recordContextUsage(sessionId, usage);
       wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
       for (const message of msg.messages ?? []) appendFeishuJournalMessage(sessionId, message);
       for (const group of groups.values()) {
@@ -3020,7 +3029,7 @@ export function App() {
       // 上下文用量只更新那个环，不能落进消息列表（否则会多出一条空的 assistant 气泡）。
       const usage = usageFromUpdate(msg.update);
       if (usage) {
-        setContextUsage(usage);
+        recordContextUsage(localId, usage);
         return;
       }
       if (steerBoundaries.current.has(localId)) flushStreamBatch();
@@ -3057,15 +3066,17 @@ export function App() {
         if (!existing || existing.archivedAt) return;
         let target = existing;
         const bound = sessionAcpIds(existing);
+        const replayProvider = snapshot.providerId || existing.providerId || selectedProviderRef.current;
         if (snapshot.localSessionId === localId && msg.sessionId && !bound.includes(msg.sessionId)) {
-          target = bindAcpSession(existing, selectedProviderRef.current, msg.sessionId);
+          target = bindAcpSession(existing, replayProvider, msg.sessionId);
         } else if (bound.length > 0 && !bound.includes(msg.sessionId)) {
           return;
         }
-        const modelId = snapshot.modelId || selectedModelRef.current;
-        const modelName =
-          models.find((item) => item.id === modelId)?.name ||
-          (!modelId || modelId === "auto" ? "Auto" : modelId);
+        const modelId =
+          snapshot.modelId ||
+          modelForSession(target, replayProvider, selectedModelByProviderRef.current) ||
+          selectedModelRef.current;
+        const modelName = modelNameFor(replayProvider, modelId);
         const applied = applyTurnSnapshot(target.messages, msg.updates, snapshot, { modelId, modelName });
         const updated: Session = {
           ...target,
@@ -3075,7 +3086,7 @@ export function App() {
         const nextSessions = sessionsRef.current.map((item) => (item.id === localId ? updated : item));
         sessionsRef.current = nextSessions;
         setSessions(nextSessions);
-        if (applied.usage) setContextUsage(applied.usage);
+        if (applied.usage) recordContextUsage(localId, applied.usage);
         wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
         if (snapshot.running) {
           if (!runningIdsRef.current.has(localId)) {
@@ -3085,6 +3096,9 @@ export function App() {
           }
           if (!turnStartedAt.current.has(localId)) {
             turnStartedAt.current.set(localId, snapshot.startedAt ?? Date.now());
+          }
+          if (!turnBindingsRef.current.has(localId) && msg.sessionId) {
+            turnBindingsRef.current.set(localId, { acpId: msg.sessionId, providerId: replayProvider, modelId });
           }
         } else if (runningIdsRef.current.has(localId)) {
           const next = new Set(runningIdsRef.current);
@@ -3096,10 +3110,11 @@ export function App() {
         return;
       }
       // Legacy delta replay (no snapshot metadata): append to the current transcript.
-      const modelId = selectedModelRef.current;
-      const modelName =
-        models.find((item) => item.id === modelId)?.name ||
-        (!modelId || modelId === "auto" ? "Auto" : modelId);
+      const replaySession = sessionsRef.current.find((item) => item.id === localId);
+      const replayProvider = replaySession?.providerId || selectedProviderRef.current;
+      const modelId =
+        modelForSession(replaySession, replayProvider, selectedModelByProviderRef.current) || selectedModelRef.current;
+      const modelName = modelNameFor(replayProvider, modelId);
       let usage: ReturnType<typeof usageFromUpdate>;
       for (const item of msg.updates) {
         const parsed = usageFromUpdate(item.update);
@@ -3113,7 +3128,7 @@ export function App() {
         }
         return next;
       });
-      if (usage) setContextUsage(usage);
+      if (usage) recordContextUsage(localId, usage);
       for (const item of msg.messages ?? []) handleHostRef.current(item);
       return;
     }
@@ -5463,7 +5478,7 @@ export function App() {
               sessionId={selected.id}
               replayKey={replaySeq}
               messages={selected.messages}
-              contextUsage={contextUsage}
+              contextUsage={contextUsageBySession[selected.id]}
               isRunning={runningIds.includes(selected.id)}
               pickingElement={pickingElement}
               models={models}
