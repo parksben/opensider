@@ -1984,6 +1984,16 @@ export function App() {
 
   const handleConnectorDaemonEvent = (event: string, payload: unknown) => {
     const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    if (event === "feishu.executionConfig") {
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      const session = sessionsRef.current.find((s) => s.id === sessionId);
+      const provider = session?.providerId;
+      if (provider && typeof data.modeId === "string") {
+        setAgentModeByProvider((current) => current[provider] === data.modeId ? current : {...current,[provider]: data.modeId as string});
+        if (sessionId === selectedIdRef.current) setAgentModeId(data.modeId);
+      }
+      return;
+    }
     if (event === "feishu.interaction" || event === "feishu.interactions") {
       setFeishuInteractions((current) => mergeInteractions(current, payload));
       return;
@@ -4437,6 +4447,13 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [pickingElement]);
+
+  useEffect(() => {
+    if (!hydrated || !selected) return;
+    const provider = selected.providerId || selectedProviderId;
+    if (!selected.feishuMain && !connectorsData?.feishu.bindings.some((b) => b.sessionId === selected.id)) return;
+    void connectorCommand("feishu.executionConfig", {sessionId: selected.id, modeId: agentModeByProvider[provider] || "", policy: agentMode}).catch(() => undefined);
+  }, [hydrated, selected?.id, selected?.providerId, selectedProviderId, agentModeByProvider, agentMode, connectorsData?.feishu.bindings]);
 
   const onAgentModeId = (modeId: string) => {
     setAgentModeId(modeId);

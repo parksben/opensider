@@ -1084,6 +1084,9 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 			if binding, prompting := h.runtimePhase(runtime); binding && !prompting {
 				return
 			}
+			if h.delegateFeishuInteraction(runtime, id, "permission", params) {
+				return
+			}
 			h.mu.Lock()
 			if runtime.client != nil {
 				h.rpcClients[id] = runtime.client
@@ -1107,6 +1110,15 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 			}
 			if binding, prompting := h.runtimePhase(runtime); binding && !prompting {
 				return
+			}
+			if id != nil && (method == "cursor/ask_question" || method == "cursor/create_plan") {
+				kind := "ask_question"
+				if method == "cursor/create_plan" {
+					kind = "plan"
+				}
+				if h.delegateFeishuInteraction(runtime, *id, kind, params) {
+					return
+				}
 			}
 			if id != nil && runtime.client != nil {
 				h.mu.Lock()

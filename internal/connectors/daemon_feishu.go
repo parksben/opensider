@@ -1302,6 +1302,10 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 		task.ProviderID = firstNonEmpty(task.ProviderID, bindingSnapshot.ProviderID, bindingSnapshot.ACPSessionProvider)
 		task.ModelID = firstNonEmpty(task.ModelID, bindingSnapshot.ModelID)
+		task.ModeID = bindingSnapshot.ModeID
+		if task.Policy == "" {
+			task.Policy = bindingSnapshot.Policy
+		}
 		task.Cwd = firstNonEmpty(task.Cwd, bindingSnapshot.Cwd)
 	} else {
 		state, _ = LoadFeishuState()
@@ -1310,6 +1314,10 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 		task.ProviderID = firstNonEmpty(task.ProviderID, state.MainProviderID, state.MainACPSessionProvider)
 		task.ModelID = firstNonEmpty(task.ModelID, state.MainModelID)
+		task.ModeID = state.MainModeID
+		if task.Policy == "" {
+			task.Policy = state.MainPolicy
+		}
 		task.Cwd = firstNonEmpty(task.Cwd, state.MainCwd)
 	}
 
@@ -1452,6 +1460,7 @@ func (d *Daemon) processTask(task *chatTask) {
 		Prompt:           prompt,
 		Interactive:      interactive,
 		PermissionPolicy: task.Policy,
+		ModeID:           task.ModeID,
 		OnUpdate: func(update map[string]any, _ string) {
 			if update == nil || d.activeTaskSilent(active) {
 				return

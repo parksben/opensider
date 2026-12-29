@@ -61,3 +61,24 @@ func TestInteractionReplyValidatesQuestionAndPlan(t *testing.T) {
 		t.Fatal("plan not settled")
 	}
 }
+
+func TestExecutionConfigKeepsMainAndGroupModesSeparate(t *testing.T) {
+	setupTestHome(t)
+	if err := SaveFeishuState(&FeishuState{Bindings: map[string]*FeishuBinding{"chat": {ChatID: "chat", SessionID: "group"}}}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	for _, payload := range []map[string]any{{"sessionId": FeishuMainSessionID, "modeId": "plan", "policy": "auto"}, {"sessionId": "group", "modeId": "build", "policy": "ask"}} {
+		result := d.handleIPC(IPCMessage{Event: "feishu.executionConfig", Payload: encodeData(payload)})
+		if !result.OK {
+			t.Fatalf("config failed: %+v", result)
+		}
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.MainModeID != "plan" || state.MainPolicy != "auto" || state.Bindings["chat"].ModeID != "build" || state.Bindings["chat"].Policy != "ask" {
+		t.Fatalf("config leaked: %+v", state)
+	}
+}

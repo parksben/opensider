@@ -30,6 +30,7 @@ type Options struct {
 	Timeout          time.Duration
 	Interactive      InteractionHook
 	PermissionPolicy string
+	ModeID           string
 	// OnUpdate receives current-turn ACP updates once the prompt starts; replay emitted
 	// while binding session/load or session/new is intentionally skipped.
 	OnUpdate func(update map[string]any, sessionID string)
@@ -320,6 +321,7 @@ func Run(parent context.Context, opts Options) Result {
 	} else {
 		client.SetPolicy(protocol.PolicyUnattended)
 	}
+	client.SetPinnedMode(opts.ModeID)
 	if err := client.Start(); err != nil {
 		result.Err = err
 		return result

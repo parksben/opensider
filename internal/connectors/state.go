@@ -19,6 +19,8 @@ import (
 )
 
 type FeishuBinding struct {
+	ModeID             string            `json:"modeId,omitempty"`
+	Policy             string            `json:"policy,omitempty"`
 	ChatID             string            `json:"chatId"`
 	Name               string            `json:"name"`
 	SessionID          string            `json:"sessionId"`
@@ -45,6 +47,8 @@ type FeishuBinding struct {
 }
 
 type FeishuState struct {
+	MainModeID             string                    `json:"mainModeId,omitempty"`
+	MainPolicy             string                    `json:"mainPolicy,omitempty"`
 	OwnerOpenID            string                    `json:"ownerOpenId,omitempty"`
 	OwnerName              string                    `json:"ownerName,omitempty"`
 	MainChatID             string                    `json:"mainChatId,omitempty"`

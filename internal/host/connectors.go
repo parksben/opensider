@@ -365,7 +365,7 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 	}
 	store := h.ensureConnectorStore()
 	switch command {
-	case "feishu.interactions", "feishu.interactionReply":
+	case "feishu.interactions", "feishu.interactionReply", "feishu.executionConfig":
 		data, err := h.connectorDaemonCall(command, payload, 10*time.Second)
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil

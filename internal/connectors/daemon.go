@@ -52,6 +52,7 @@ type chatTask struct {
 	Origin           string
 	PanelOrigin      bool
 	Policy           string
+	ModeID           string
 }
 
 type chatQueue struct {
@@ -424,6 +425,61 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		return IPCMessage{OK: true}
 	}
 	switch req.Event {
+	case "feishu.executionConfig":
+		var payload struct {
+			SessionID string `json:"sessionId"`
+			ModeID    string `json:"modeId"`
+			Policy    string `json:"policy"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		d.groupMu.Lock()
+		state, err := LoadFeishuState()
+		if err == nil && state != nil {
+			if payload.SessionID == FeishuMainSessionID {
+				state.MainModeID = payload.ModeID
+				state.MainPolicy = payload.Policy
+			} else if binding := BindingBySession(state, payload.SessionID); binding != nil {
+				binding.ModeID = payload.ModeID
+				binding.Policy = payload.Policy
+			}
+			err = SaveFeishuState(state)
+		}
+		d.groupMu.Unlock()
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		d.broadcastEvent("feishu.executionConfig", map[string]any{"sessionId": payload.SessionID, "modeId": payload.ModeID, "policy": payload.Policy})
+		return IPCMessage{OK: true}
+	case "feishu.hostInteraction":
+		var payload struct {
+			SessionID string         `json:"sessionId"`
+			Kind      string         `json:"kind"`
+			Params    map[string]any `json:"params"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		state, err := LoadFeishuState()
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		binding := BindingBySession(state, payload.SessionID)
+		if binding == nil {
+			return IPCMessage{Error: "session has no Feishu binding"}
+		}
+		_, profile, err := d.feishuConnector()
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		ctx, cancel := context.WithTimeout(d.ctx, interactionTTL)
+		defer cancel()
+		value, err := d.makeInteractionHook(profile, binding.ChatID, "", payload.SessionID, map[string]bool{state.OwnerOpenID: true})(ctx, payload.Kind, payload.Params)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(value)}
 	case "feishu.interactions":
 		return IPCMessage{OK: true, Data: encodeData(d.interactionSnapshots())}
 	case "feishu.interactionReply":
