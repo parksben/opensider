@@ -1584,3 +1584,10 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Run-history divider hover width
 
 - Remove group-hover/group-focus-visible width overrides from the non-dragging divider span in AutomationHistoryPage. Retain the existing dragging width and 8px hit target.
+
+## Feishu interactive cards synchronized with panel
+
+- Daemon retains bounded interaction snapshots and broadcasts feishu.interaction on creation/resolution; feishu.interactions reads snapshots and feishu.interactionReply validates a session-scoped action using the same validator as Feishu callbacks. Resolve uses once for first-response-wins and broadcasts the confirmed summary.
+- Host forwards both IPC commands and emits a snapshot event on panel state refresh. Panel merges snapshots by interaction ID, ignores stale pending events after resolution, and renders daemon cards separately from numeric Host permission/cursor IDs. Responses keep the card pending until daemon confirmation; snapshot fetch after response handles event/reply ordering.
+
+- Custom connector icon selection is forwarded through Host save payload into CustomInput.Icon; otherwise form selection never reaches persistent storage.

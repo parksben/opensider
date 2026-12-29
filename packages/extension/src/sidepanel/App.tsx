@@ -1,3 +1,4 @@
+import { mergeInteractions, type FeishuInteraction } from "./feishu-interaction";
 import type {
   AgentInfo,
   AgentModeOption,
@@ -331,6 +332,8 @@ export function App() {
   const [contextUsageBySession, setContextUsageBySession] = useState<Record<string, ContextUsage>>({});
   const [runningIds, setRunningIds] = useState<string[]>([]);
   const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
+  const [feishuInteractions, setFeishuInteractions] = useState<Record<string, FeishuInteraction>>({});
+  const [replyingInteractions, setReplyingInteractions] = useState<Set<string>>(new Set());
   const [permissions, setPermissions] = useState<Record<string, PermissionRequest>>({});
   const [questions, setQuestions] = useState<Record<string, QuestionPrompt>>({});
   const [plans, setPlans] = useState<Record<string, PlanPrompt>>({});
@@ -1983,6 +1986,10 @@ export function App() {
 
   const handleConnectorDaemonEvent = (event: string, payload: unknown) => {
     const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    if (event === "feishu.interaction" || event === "feishu.interactions") {
+      setFeishuInteractions((current) => mergeInteractions(current, payload));
+      return;
+    }
     if (event === "daemon.status") {
       setConnectorsData((current) => (current ? { ...current, daemon: data as DaemonStatus } : current));
       return;
@@ -5303,6 +5310,20 @@ export function App() {
   };
 
 
+  const replyFeishuInteraction = async (item: FeishuInteraction, action: string, optionId?: string, form?: Record<string, string[]>) => {
+    if (item.resolved || replyingInteractions.has(item.id)) return;
+    setReplyingInteractions((current) => new Set(current).add(item.id));
+    try {
+      const states = await connectorCommand("feishu.interactionReply", { id: item.id, sessionId: item.sessionId, action, optionId, form });
+      setFeishuInteractions((current) => mergeInteractions(current, states));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setReplyingInteractions((current) => { const next = new Set(current); next.delete(item.id); return next; });
+    }
+  };
+  const feishuInteractionCards = Object.values(feishuInteractions).filter((item) => item.sessionId === selected.id);
+
   const selectedBinding = connectorsData?.feishu.bindings.find((item) => item.sessionId === selected.id);
 
   const markFeishuCreating = (sessionId: string, busy: boolean) => {
@@ -5620,6 +5641,28 @@ export function App() {
               onEditingQueued={onEditingQueued}
               onMoveQueued={onMoveQueued}
               hitl={
+                <>
+                {feishuInteractionCards.map((item) => item.resolved ? (
+                  <div key={item.id} className="mb-2 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2 text-[12px] text-[var(--muted)]">
+                    <strong>{item.title}</strong><p className="whitespace-pre-wrap">{item.summary}</p>
+                  </div>
+                ) : (
+                  <div key={item.id} aria-busy={replyingInteractions.has(item.id)} className={replyingInteractions.has(item.id) ? "pointer-events-none opacity-60" : ""}>
+                    <PermissionBar locale={locale}
+                      permission={item.kind === "permission" ? { id: 0, title: item.intro || item.title, options: (item.options ?? []).map((option) => ({ optionId: option.ID, name: option.Label, kind: option.Kind || "allow_once" })) } : undefined}
+                      question={item.kind === "ask_question" ? { id: 0, title: item.title, questions: (item.questions ?? []).map((q) => ({ id: q.ID, prompt: q.Prompt, allowMultiple: q.AllowMultiple, options: q.Options.map((o) => ({ id: o.ID, label: o.Label })) })) } : undefined}
+                      plan={item.kind === "plan" ? { id: 0, name: item.title, overview: item.intro, plan: item.plan ?? "" } : undefined}
+                      onPermission={(optionId) => void replyFeishuInteraction(item, "select", optionId)}
+                      onQuestion={(answers) => {
+                        const form: Record<string, string[]> = {};
+                        for (const [index, q] of (item.questions ?? []).entries()) form[`q_${index}`] = answers.find((a) => a.questionId === q.ID)?.selectedOptionIds ?? [];
+                        void replyFeishuInteraction(item, "submit", undefined, form);
+                      }}
+                      onPlan={(accepted) => void replyFeishuInteraction(item, accepted ? "accept" : "reject")}
+                    />
+                    <button type="button" onClick={() => void replyFeishuInteraction(item, "cancel")} className="mb-2 rounded-md border border-[var(--line)] px-2.5 py-1 text-[12px] text-[var(--muted)]">{t(locale, "cancel")}</button>
+                  </div>
+                ))}
                 <PermissionBar
                   locale={locale}
                   permission={permissions[selected.id]}
@@ -5671,6 +5714,7 @@ export function App() {
                     });
                   }}
                 />
+                </>
               }
             />
             )}

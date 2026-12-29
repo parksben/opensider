@@ -800,3 +800,10 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 ## Run-history divider hover width
 
 - Hover and keyboard focus highlight the divider while keeping its width at 1px. Only active pointer dragging thickens it; release restores 1px.
+
+## Feishu interactive cards synchronized with panel
+
+- Main and group daemon tasks expose permission, question, and plan requests in both Feishu and the panel. One successful response settles the request exactly once and marks the other card operated; expired/cancelled requests cannot be revived.
+- Reopening the panel retrieves daemon interaction snapshots, including recent resolved states, scoped by local session. Ordinary Host interactions keep their existing route and must not collide with daemon IDs or silently auto-authorize daemon requests.
+
+- Custom connector icon selection is forwarded through Host save payload into CustomInput.Icon; otherwise form selection never reaches persistent storage.

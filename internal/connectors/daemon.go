@@ -88,9 +88,10 @@ type Daemon struct {
 	activeMu sync.Mutex
 	active   map[string]*activeChatTask
 
-	pendingMu        sync.Mutex
-	pending          map[string]*pendingInteraction
-	pendingByMessage map[string]string
+	pendingMu         sync.Mutex
+	pending           map[string]*pendingInteraction
+	pendingByMessage  map[string]string
+	interactionStates map[string]map[string]any
 
 	lockRelease        func()
 	groupPollEvery     time.Duration
@@ -422,6 +423,38 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		return IPCMessage{OK: true}
 	}
 	switch req.Event {
+	case "feishu.interactions":
+		return IPCMessage{OK: true, Data: encodeData(d.interactionSnapshots())}
+	case "feishu.interactionReply":
+		var payload struct {
+			ID        string         `json:"id"`
+			SessionID string         `json:"sessionId"`
+			Action    string         `json:"action"`
+			OptionID  string         `json:"optionId"`
+			Form      map[string]any `json:"form"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{OK: false, Error: err.Error()}
+		}
+		d.pendingMu.Lock()
+		pending := d.pending[payload.ID]
+		d.pendingMu.Unlock()
+		if pending == nil {
+			return IPCMessage{OK: true, Data: encodeData(d.interactionSnapshots())}
+		}
+		if pending.SessionID != payload.SessionID {
+			return IPCMessage{OK: false, Error: "interaction session mismatch"}
+		}
+		if time.Now().After(pending.ExpiresAt) {
+			d.resolveInteraction(pending, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, "已过期", "")
+		} else {
+			value, summary, ok := buildInteractionResponse(pending, CardAction{Action: payload.Action, OptionID: payload.OptionID, Form: payload.Form})
+			if !ok {
+				return IPCMessage{OK: false, Error: "invalid interaction response"}
+			}
+			d.resolveInteraction(pending, value, summary, "")
+		}
+		return IPCMessage{OK: true, Data: encodeData(d.interactionSnapshots())}
 	case "status":
 		return IPCMessage{OK: true, Data: encodeData(d.statusPayload())}
 	case "feishu.reload":

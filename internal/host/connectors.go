@@ -365,7 +365,14 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 	}
 	store := h.ensureConnectorStore()
 	switch command {
+	case "feishu.interactions", "feishu.interactionReply":
+		data, err := h.connectorDaemonCall(command, payload, 10*time.Second)
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
 	case "state":
+		if data, err := h.connectorDaemonCall("feishu.interactions", nil, 3*time.Second); err == nil {
+			h.send(map[string]any{"type": "connectors.daemonEvent", "event": "feishu.interactions", "payload": data})
+		}
 		h.sendConnectorsState()
 		h.sendConnectorResult(requestID, command, nil, nil)
 		return nil
@@ -389,6 +396,7 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 			input := connectors.CustomInput{
 				ID:             id,
 				Name:           str(custom["name"]),
+				Icon:           str(custom["icon"]),
 				Description:    str(custom["description"]),
 				Instructions:   str(custom["instructions"]),
 				CredentialKeys: stringSliceFromAny(custom["credentialKeys"]),

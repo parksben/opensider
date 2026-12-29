@@ -66,12 +66,13 @@ func (d *Daemon) makeInteractionHook(profile, chatID, userID, sessionID string, 
 			d.removePending(pending)
 			return nil, err
 		}
+		d.pendingMu.Lock()
 		pending.MessageID = messageID
 		if messageID != "" {
-			d.pendingMu.Lock()
 			d.pendingByMessage[messageID] = id
-			d.pendingMu.Unlock()
 		}
+		d.pendingMu.Unlock()
+		d.publishInteraction(pending, false, "")
 		timer := time.NewTimer(time.Until(expiresAt))
 		defer timer.Stop()
 		select {
@@ -282,7 +283,7 @@ func buildQuestionAnswers(p *pendingInteraction, action CardAction) ([]map[strin
 		values := FormValues(action)
 		for idx, q := range p.Questions {
 			selected := values[idx]
-			if len(selected) == 0 {
+			if len(selected) == 0 || (!q.AllowMultiple && len(selected) != 1) {
 				return nil, "", false
 			}
 			for _, optionID := range selected {
@@ -352,9 +353,12 @@ func (d *Daemon) resolveInteraction(p *pendingInteraction, value any, summary, t
 	if !first {
 		return
 	}
+	d.publishInteraction(p, true, summary)
 	card := BuildResolvedCard(interactionTitle(p.Spec), summary)
 	profile := p.Profile
+	d.pendingMu.Lock()
 	messageID := p.MessageID
+	d.pendingMu.Unlock()
 	go func() {
 		if strings.TrimSpace(profile) == "" {
 			return
@@ -383,4 +387,37 @@ func sortedKeys(values map[string]bool) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func (d *Daemon) publishInteraction(p *pendingInteraction, resolved bool, summary string) {
+	state := map[string]any{"id": p.ID, "sessionId": p.SessionID, "kind": p.Kind, "title": interactionTitle(p.Spec), "intro": p.Spec.Intro, "plan": p.Spec.Plan, "questions": p.Questions, "options": p.Spec.Options, "resolved": resolved, "summary": summary, "expiresAt": p.ExpiresAt.UnixMilli()}
+	d.pendingMu.Lock()
+	if d.interactionStates == nil {
+		d.interactionStates = map[string]map[string]any{}
+	}
+	if old := d.interactionStates[p.ID]; old != nil && old["resolved"] == true && !resolved {
+		d.pendingMu.Unlock()
+		return
+	}
+	d.interactionStates[p.ID] = state
+	if len(d.interactionStates) > 100 {
+		for id, item := range d.interactionStates {
+			if id != p.ID && item["resolved"] == true {
+				delete(d.interactionStates, id)
+				break
+			}
+		}
+	}
+	d.pendingMu.Unlock()
+	d.broadcastEvent("feishu.interaction", state)
+}
+
+func (d *Daemon) interactionSnapshots() []map[string]any {
+	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
+	items := make([]map[string]any, 0, len(d.interactionStates))
+	for _, state := range d.interactionStates {
+		items = append(items, state)
+	}
+	return items
 }
