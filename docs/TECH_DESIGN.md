@@ -1591,3 +1591,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - Host forwards both IPC commands and emits a snapshot event on panel state refresh. Panel merges snapshots by interaction ID, ignores stale pending events after resolution, and renders daemon cards separately from numeric Host permission/cursor IDs. Responses keep the card pending until daemon confirmation; snapshot fetch after response handles event/reply ordering.
 
 - Custom connector icon selection is forwarded through Host save payload into CustomInput.Icon; otherwise form selection never reaches persistent storage.
+
+## Direct conversation startup
+
+- Remove the onboarding-based AgentSetup rendering branch and onboarding gate in autoConnectTarget. Keep legacy onboarding persistence for compatibility, but no longer let it control startup UI/connection. Browser missing-host BridgeSetup remains; VS Code retains status/error recovery and Agent settings without a welcome list.

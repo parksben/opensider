@@ -807,3 +807,7 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 - Reopening the panel retrieves daemon interaction snapshots, including recent resolved states, scoped by local session. Ordinary Host interactions keep their existing route and must not collide with daemon IDs or silently auto-authorize daemon requests.
 
 - Custom connector icon selection is forwarded through Host save payload into CustomInput.Icon; otherwise form selection never reaches persistent storage.
+
+## Direct conversation startup
+
+- Startup opens the conversation instead of the legacy Agent welcome list. Agent detection and automatic connection work on fresh and existing installations; connection progress stays in the composer. Preserve explicit missing-host guidance and existing Agent settings/retry/cancel paths.
