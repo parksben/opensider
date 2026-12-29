@@ -885,6 +885,76 @@ func TestBuildReplyCardHasNoHeader(t *testing.T) {
 	}
 }
 
+func TestBuildPanelReplyCardIncludesColoredUserBlock(t *testing.T) {
+	card := BuildPanelReplyCard("hello *team*\nsecond line", "final **answer**")
+	if card["schema"] != "2.0" {
+		t.Fatalf("schema = %#v", card["schema"])
+	}
+	if _, hasHeader := card["header"]; hasHeader {
+		t.Fatalf("panel reply card must not include header: %#v", card)
+	}
+	body, _ := card["body"].(map[string]any)
+	elements, _ := body["elements"].([]any)
+	if len(elements) != 2 {
+		t.Fatalf("expected user block + reply, got %#v", elements)
+	}
+	block, _ := elements[0].(map[string]any)
+	if block["tag"] != "column_set" || block["background_style"] == "" {
+		t.Fatalf("expected colored column_set user block: %#v", block)
+	}
+	columns, _ := block["columns"].([]any)
+	if len(columns) != 1 {
+		t.Fatalf("unexpected columns: %#v", columns)
+	}
+	column, _ := columns[0].(map[string]any)
+	if column["background_style"] != block["background_style"] {
+		t.Fatalf("column should inherit colored background: %#v", column)
+	}
+	inner, _ := column["elements"].([]any)
+	markdown, _ := inner[0].(map[string]any)
+	content := str(markdown["content"])
+	if markdown["tag"] != "markdown" || !strings.Contains(content, "用户消息：") || !strings.Contains(content, "hello") {
+		t.Fatalf("unexpected user block content: %#v", markdown)
+	}
+	if !strings.Contains(content, "\\*team\\*") {
+		t.Fatalf("expected markdown special characters escaped: %q", content)
+	}
+	reply, _ := elements[1].(map[string]any)
+	if reply["tag"] != "markdown" || reply["content"] != "final **answer**" {
+		t.Fatalf("unexpected reply block: %#v", reply)
+	}
+}
+
+func TestPushPanelReplySkipsExternalGroupAndMain(t *testing.T) {
+	setupTestHome(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID: "ou_owner",
+		MainChatID:  "oc_main",
+		Bindings: map[string]*FeishuBinding{
+			"oc_external": {ChatID: "oc_external", SessionID: "external-session", Origin: "external"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	res, err := d.pushPanelReply("external-session", "hi", "answer")
+	if err != nil || res["skipped"] != true {
+		t.Fatalf("external group must be skipped: res=%#v err=%v", res, err)
+	}
+	res, err = d.pushPanelReply(FeishuMainSessionID, "hi", "answer")
+	if err != nil || res["skipped"] != true {
+		t.Fatalf("main session must be skipped here: res=%#v err=%v", res, err)
+	}
+}
+
 func TestCollectMainNoticeContextTracksDeliveredNotices(t *testing.T) {
 	events := []JournalEvent{
 		{Type: "message", ID: "cron-msg-1", Role: "assistant", Text: "定时任务「日报」执行成功：ok", Source: "notification"},
@@ -937,26 +1007,5 @@ func TestNotifyCronResultMarksJournalNotification(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Source != "notification" || !strings.Contains(events[0].Text, "每日巡检") {
 		t.Fatalf("unexpected notification journal: %#v", events)
-	}
-}
-
-func TestFeishuPushChatID(t *testing.T) {
-	state := &FeishuState{
-		MainChatID: "oc_main",
-		Bindings: map[string]*FeishuBinding{
-			"oc_group": {ChatID: "oc_group", SessionID: "session-1"},
-		},
-	}
-	if got, err := feishuPushChatID(state, FeishuMainSessionID); err != nil || got != "oc_main" {
-		t.Fatalf("main chat = (%q, %v), want oc_main", got, err)
-	}
-	if got, err := feishuPushChatID(state, "session-1"); err != nil || got != "oc_group" {
-		t.Fatalf("bound session = (%q, %v), want oc_group", got, err)
-	}
-	if _, err := feishuPushChatID(state, "session-2"); err == nil {
-		t.Fatal("expected error for unbound session")
-	}
-	if _, err := feishuPushChatID(&FeishuState{}, FeishuMainSessionID); err == nil {
-		t.Fatal("expected error for missing main chat")
 	}
 }

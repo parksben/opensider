@@ -49,6 +49,7 @@ type chatTask struct {
 	UseReaction      bool
 	Allowed          map[string]bool
 	Origin           string
+	PanelOrigin      bool
 }
 
 type chatQueue struct {
@@ -458,15 +459,16 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 			return IPCMessage{Error: err.Error()}
 		}
 		return IPCMessage{OK: true, Data: encodeData(result)}
-	case "feishu.pushMessage":
+	case "feishu.pushPanelReply":
 		var payload struct {
-			SessionID string `json:"sessionId"`
-			Markdown  string `json:"markdown"`
+			SessionID   string `json:"sessionId"`
+			UserMessage string `json:"userMessage"`
+			Markdown    string `json:"markdown"`
 		}
 		if err := decodeData(req.Payload, &payload); err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
-		result, err := d.pushMessage(payload.SessionID, payload.Markdown)
+		result, err := d.pushPanelReply(payload.SessionID, payload.UserMessage, payload.Markdown)
 		if err != nil {
 			return IPCMessage{Error: err.Error()}
 		}

@@ -82,6 +82,68 @@ func BuildReplyCard(markdown string) map[string]any {
 	return cardWith("", "blue", []any{markdownBlock(markdown)})
 }
 
+const (
+	panelUserMessageMaxRunes = 1200
+	panelReplyMaxRunes       = 12000
+)
+
+func truncateCardRunes(text string, max int) string {
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	return string(runes[:max]) + "…"
+}
+
+func panelUserMessageText(raw string) string {
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "（空消息）"
+	}
+	// Keep raw user text inside a single readable block and avoid markdown syntax
+	// in the message changing the card structure.
+	replacer := strings.NewReplacer(
+		"\\", "\\\\",
+		"`", "\\`",
+		"*", "\\*",
+		"_", "\\_",
+		"~", "\\~",
+		"[", "\\[",
+		"]", "\\]",
+		"#", "\\#",
+	)
+	text = replacer.Replace(text)
+	return truncateCardRunes(text, panelUserMessageMaxRunes)
+}
+
+// BuildPanelReplyCard renders a reply for a message sent from the OpenSider UI:
+// the user message sits in a distinct colored block above the agent conclusion,
+// instead of Feishu's native quote/reply styling used for Feishu-originated chats.
+func BuildPanelReplyCard(userMessage, markdown string) map[string]any {
+	userBlock := map[string]any{
+		"tag":              "column_set",
+		"flex_mode":        "none",
+		"background_style": "wathet",
+		"columns": []any{
+			map[string]any{
+				"tag":              "column",
+				"width":            "weighted",
+				"weight":           1,
+				"background_style": "wathet",
+				"padding":          "8px 12px",
+				"vertical_align":   "top",
+				"elements": []any{
+					markdownBlock("**用户消息：** " + panelUserMessageText(userMessage)),
+				},
+			},
+		},
+	}
+	reply := truncateCardRunes(strings.TrimSpace(markdown), panelReplyMaxRunes)
+	return cardWith("", "blue", []any{userBlock, markdownBlock(reply)})
+}
+
 func BuildResolvedCard(title, summary string) map[string]any {
 	return cardWith(title, "grey", []any{markdownBlock(summary)})
 }

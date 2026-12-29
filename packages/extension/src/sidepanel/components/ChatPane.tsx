@@ -50,7 +50,6 @@ import { ComposerEditor, type ComposerHandle } from "./ComposerEditor";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ContinueDialog } from "./ContinueDialog";
 import { IconButton } from "./IconButton";
-import { FeishuIcon } from "./brand-icons";
 import { FeishuChatButton } from "./FeishuChatButton";
 import { kindIcon, UserRichText } from "./MentionChip";
 import { Markdown } from "./Markdown";
@@ -95,8 +94,6 @@ export function ChatPane({
   onFork,
   onRegenerate,
   onRestoreCheckpoint,
-  canPushFeishu,
-  onPushFeishu,
   onPickAttachments,
   onPasteImages,
   onUploadFiles,
@@ -197,8 +194,6 @@ export function ChatPane({
   onFork: (messageId: string) => void;
   onRegenerate: (messageId: string) => void;
   onRestoreCheckpoint: (messageId: string) => boolean;
-  canPushFeishu?: boolean;
-  onPushFeishu?: (messageId: string, markdown: string) => Promise<boolean>;
   onPickAttachments: (mode?: FsPickMode) => Promise<AttachmentItem[]>;
   onPasteImages: (files: File[]) => Promise<AttachmentItem[]>;
   onUploadFiles: (plan: DropPlan) => Promise<AttachmentItem[]>;
@@ -841,8 +836,6 @@ export function ChatPane({
                 onPreview={openPreview}
                 onFork={onFork}
                 onRegenerate={onRegenerate}
-                canPushFeishu={canPushFeishu}
-                onPushFeishu={onPushFeishu}
                 onRestoreCheckpoint={(message) => setCheckpointTarget(message)}
                 onDeletePending={onDeletePending}
                 onContinue={(messageId) => {
@@ -1327,8 +1320,6 @@ const MessageThread = memo(function MessageThread({
   onRegenerate,
   onRestoreCheckpoint,
   onContinue,
-  canPushFeishu,
-  onPushFeishu,
   onDeletePending,
   onMessageMenu,
 }: {
@@ -1345,8 +1336,6 @@ const MessageThread = memo(function MessageThread({
   onRegenerate: (messageId: string) => void;
   onRestoreCheckpoint: (message: ChatMessage) => void;
   onContinue: (messageId: string) => void;
-  canPushFeishu?: boolean;
-  onPushFeishu?: (messageId: string, markdown: string) => Promise<boolean>;
   onDeletePending: (messageId: string) => void;
   onMessageMenu: (message: ChatMessage, x: number, y: number) => void;
 }) {
@@ -1467,8 +1456,6 @@ const MessageThread = memo(function MessageThread({
             onFork={() => onFork(message.id)}
             onRegenerate={() => onRegenerate(message.id)}
             onContinue={() => onContinue(message.id)}
-            canPushFeishu={canPushFeishu}
-            onPushFeishu={onPushFeishu ? (markdown) => onPushFeishu(message.id, markdown) : undefined}
             replyMarkdown={replyMarkdown(message.content)}
           >
             <AssistantMessage
@@ -2046,7 +2033,6 @@ function sameMessageFrame(prev: MessageFrameProps, next: MessageFrameProps): boo
     prev.className === next.className &&
     prev.modelLabel === next.modelLabel &&
     prev.replyMarkdown === next.replyMarkdown &&
-    prev.canPushFeishu === next.canPushFeishu &&
     prev.children === next.children
   );
 }
@@ -2062,8 +2048,6 @@ type MessageFrameProps = {
   onFork: () => void;
   onRegenerate: () => void;
   onContinue: () => void;
-  canPushFeishu?: boolean;
-  onPushFeishu?: (markdown: string) => Promise<boolean>;
   children: ReactNode;
 };
 
@@ -2079,38 +2063,16 @@ const MessageFrame = memo(
     onFork,
     onRegenerate,
     onContinue,
-    canPushFeishu,
-    onPushFeishu,
     children,
   }: MessageFrameProps) {
   const [copied, setCopied] = useState(false);
-  const [pushing, setPushing] = useState(false);
-  const [pushed, setPushed] = useState(false);
   const copiedTimer = useRef<number>(0);
-  const pushedTimer = useRef<number>(0);
   useEffect(
     () => () => {
       window.clearTimeout(copiedTimer.current);
-      window.clearTimeout(pushedTimer.current);
     },
     [],
   );
-  const pushMessage = async () => {
-    if (!markdown || !onPushFeishu || pushing) return;
-    setPushing(true);
-    try {
-      const ok = await onPushFeishu(markdown);
-      if (ok) {
-        setPushed(true);
-        window.clearTimeout(pushedTimer.current);
-        pushedTimer.current = window.setTimeout(() => setPushed(false), 1500);
-      }
-    } catch {
-      setPushed(false);
-    } finally {
-      setPushing(false);
-    }
-  };
   const copyReply = async () => {
     if (!markdown) return;
     try {
@@ -2128,7 +2090,7 @@ const MessageFrame = memo(
       {hideActions ? null : (
         <div
           className={`mt-1 flex items-center justify-between gap-2 transition-opacity ${
-            copied || pushing || pushed
+            copied
               ? "opacity-100"
               : "pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100"
           }`}
@@ -2141,30 +2103,6 @@ const MessageFrame = memo(
             <span />
           )}
           <div className="flex shrink-0 items-center gap-1">
-            {canPushFeishu ? (
-              <IconButton
-                label={t(locale, "pushToFeishu")}
-                disabled={!markdown || pushing}
-                onClick={() => void pushMessage()}
-                className={`group/push rounded p-1 ${
-                  pushed ? "text-[var(--ok)]" : "text-[var(--muted)] hover:text-[var(--text)]"
-                } ${markdown ? "" : "opacity-40"}`}
-              >
-                {pushed ? (
-                  <Check size={12} />
-                ) : pushing ? (
-                  <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
-                ) : (
-                  <span className="relative block h-3.5 w-3.5" aria-hidden="true">
-                    <FeishuIcon size={14} mono className="absolute inset-0 brightness-150" />
-                    <FeishuIcon
-                      size={14}
-                      className="absolute inset-0 opacity-0 transition-opacity group-hover/push:opacity-100"
-                    />
-                  </span>
-                )}
-              </IconButton>
-            ) : null}
             <IconButton
               label={copied ? t(locale, "copiedReply") : t(locale, "copyReply")}
               disabled={!markdown}

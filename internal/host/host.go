@@ -67,6 +67,10 @@ type acpRuntime struct {
 	// turnMentions 是当前这一轮工具调用文本，用来在多会话并发时归属自动收集的产物；
 	// 每轮 prompt 开始时清空，结束时取走。由 h.mu 保护。
 	turnMentions []string
+	// turnTail 记录当前轮最后一次工具调用之后的正文，用于 UI 来源消息回推飞书。
+	turnMu    sync.Mutex
+	turnTail  strings.Builder
+	turnTools map[string]bool
 }
 
 // toolTrailEntry 是一次工具调用留下的线索：命令文件是 Agent 在自己进程里写出来的，
@@ -855,6 +859,9 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 				h.absorbSelectionUpdate(runtime, update)
 				return
 			}
+			if runtime.prompting {
+				h.noteTurnTail(runtime, update)
+			}
 			if runtime.binding && !runtime.prompting {
 				h.absorbSessionUpdate(update, runtime)
 				return
@@ -1140,7 +1147,13 @@ func (h *Host) handleExt(msg map[string]any) {
 		}
 		log.Log("handle ext error: " + hostErrorText(err))
 		if typ == "prompt" {
-			h.send(map[string]any{"type": "turn.end", "stopReason": "error", "sessionId": str(msg["sessionId"]), "error": hostErrorText(err)})
+			errText := hostErrorText(err)
+			h.send(map[string]any{"type": "turn.end", "stopReason": "error", "sessionId": str(msg["sessionId"]), "error": errText})
+			userText := str(msg["userText"])
+			if strings.TrimSpace(userText) == "" {
+				userText = str(msg["text"])
+			}
+			h.queuePanelReply(str(msg["localSessionId"]), userText, "执行失败："+errText)
 			return
 		}
 		h.setHostState("error", hostErrorText(err))
@@ -1630,6 +1643,11 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	}
 	sessionID := str(msg["sessionId"])
 	requestID := str(msg["requestId"])
+	localSessionID := str(msg["localSessionId"])
+	userText := str(msg["userText"])
+	if strings.TrimSpace(userText) == "" {
+		userText = str(msg["text"])
+	}
 	if msg["steer"] == true && h.trySteer(msg) {
 		return nil
 	}
@@ -1738,7 +1756,9 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	}
 	connectorPreamble := h.connectorPromptPreamble()
 	turn := h.startAutoArtifactTurn(runtime)
+	h.resetTurnTail(runtime)
 	stop, err := runtime.client.Prompt(skillPrefix + connectorPreamble + automationPromptPreamble() + worktreePromptPreamble() + prefix + str(msg["text"]))
+	finalText := h.readTurnTail(runtime)
 	normalStop := err == nil && stop != "cancelled" && stop != "error"
 	var autoItems []protocol.AttachmentItem
 	if normalStop {
@@ -1751,19 +1771,128 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	if err != nil {
 		if interrupted {
 			// 被打断的那一轮报错是预期内的，按 interrupted 收尾，别走 dispatch 的错误
-			// 分支：那条分支发出去的 turn.end 不带 interrupted，侧栏会把已经接上的
+			// 分支：那条分支发出来的 turn.end 不带 interrupted，侧栏会把已经接上的
 			// 新一轮当成结束了（正是这次要修的 bug 形态）。
 			log.Log("interrupted turn ended with error: " + err.Error())
 			h.send(map[string]any{"type": "turn.end", "stopReason": "cancelled", "interrupted": true, "sessionId": runtime.client.GetSessionID()})
 			return nil
 		}
-		return err
+		errText := hostErrorText(err)
+		reply := strings.TrimSpace(finalText)
+		if reply == "" {
+			reply = "执行失败：" + errText
+		}
+		h.send(map[string]any{"type": "turn.end", "stopReason": "error", "sessionId": runtime.client.GetSessionID(), "error": errText})
+		h.queuePanelReply(localSessionID, userText, reply)
+		log.Log("handle ext error: " + errText)
+		return nil
 	}
 	if normalStop && !interrupted {
 		h.sendAutoArtifacts(runtime, autoItems)
 	}
 	h.send(map[string]any{"type": "turn.end", "stopReason": stop, "interrupted": interrupted, "sessionId": runtime.client.GetSessionID()})
+	if !interrupted {
+		reply := strings.TrimSpace(finalText)
+		if reply == "" {
+			switch stop {
+			case "cancelled":
+				reply = "已停止本轮执行"
+			case "error":
+				reply = "执行失败：本轮执行失败"
+			default:
+				reply = "（没有返回内容）"
+			}
+		}
+		h.queuePanelReply(localSessionID, userText, reply)
+	}
 	return nil
+}
+
+func chunkText(content any) string {
+	switch value := content.(type) {
+	case string:
+		return value
+	case map[string]any:
+		return str(value["text"])
+	default:
+		return ""
+	}
+}
+
+func (h *Host) resetTurnTail(runtime *acpRuntime) {
+	if runtime == nil {
+		return
+	}
+	runtime.turnMu.Lock()
+	runtime.turnTail.Reset()
+	runtime.turnTools = map[string]bool{}
+	runtime.turnMu.Unlock()
+}
+
+func (h *Host) noteTurnTail(runtime *acpRuntime, update map[string]any) {
+	if runtime == nil || update == nil {
+		return
+	}
+	switch str(update["sessionUpdate"]) {
+	case "agent_message_chunk":
+		text := chunkText(update["content"])
+		if text == "" {
+			return
+		}
+		runtime.turnMu.Lock()
+		runtime.turnTail.WriteString(text)
+		runtime.turnMu.Unlock()
+	case "tool_call", "tool_call_update":
+		toolID := str(update["toolCallId"])
+		if toolID == "" {
+			toolID = str(update["tool_call_id"])
+		}
+		runtime.turnMu.Lock()
+		if toolID == "" || !runtime.turnTools[toolID] {
+			runtime.turnTail.Reset()
+			if toolID != "" {
+				if runtime.turnTools == nil {
+					runtime.turnTools = map[string]bool{}
+				}
+				runtime.turnTools[toolID] = true
+			}
+		}
+		runtime.turnMu.Unlock()
+	}
+}
+
+func (h *Host) readTurnTail(runtime *acpRuntime) string {
+	if runtime == nil {
+		return ""
+	}
+	runtime.turnMu.Lock()
+	defer runtime.turnMu.Unlock()
+	return strings.TrimSpace(runtime.turnTail.String())
+}
+
+// queuePanelReply pushes the final outcome of a UI-originated turn to any
+// OpenSider-bound Feishu group. It is best-effort and runs after turn.end so it
+// can never delay the panel's completion state.
+func (h *Host) queuePanelReply(localSessionID, userText, reply string) {
+	localSessionID = strings.TrimSpace(localSessionID)
+	if localSessionID == "" || strings.TrimSpace(reply) == "" {
+		return
+	}
+	store := h.ensureConnectorStore()
+	c, err := store.Get(connectors.IDFeishu)
+	if err != nil || c == nil || !c.Enabled || !store.IsConfigured(*c) {
+		return
+	}
+	payload := map[string]any{
+		"sessionId":   localSessionID,
+		"userMessage": strings.TrimSpace(userText),
+		"markdown":    strings.TrimSpace(reply),
+	}
+	go func() {
+		if _, err := h.connectorDaemonCall("feishu.pushPanelReply", payload, 30*time.Second); err != nil {
+			log.Log("connectors: push panel reply failed: " + err.Error())
+		}
+	}()
 }
 
 func str(v any) string {
