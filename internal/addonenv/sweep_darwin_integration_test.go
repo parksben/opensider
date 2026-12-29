@@ -3,6 +3,7 @@
 package addonenv
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -245,4 +246,73 @@ func TestGuardPythonVenvsFindsTempVenv(t *testing.T) {
 	if _, err := os.Stat(cd + ".opensider-disabled"); err != nil {
 		t.Fatalf("%s was not moved aside: %v", cd, err)
 	}
+}
+
+func TestDisableCharSetNormalizerNativeFindsNestedLayouts(t *testing.T) {
+	hermesHome := t.TempDir()
+	venv := filepath.Join(hermesHome, "installs", "install", "environments", "env", "venv")
+	venvDir := filepath.Join(venv, "lib", "python3.14", "site-packages", "charset_normalizer")
+	archiveDir := filepath.Join(hermesHome, "cache", "uv", "archive-v0", "wheel123", "charset_normalizer")
+	for _, dir := range []string{venvDir, archiveDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "cd.cpython-314-darwin.so"), []byte("native"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HERMES_HOME", hermesHome)
+	disableCharSetNormalizerNative(hermesRuntimeRoots())
+	for _, dir := range []string{venvDir, archiveDir} {
+		disabled := filepath.Join(dir, "cd.cpython-314-darwin.so.opensider-disabled")
+		if _, err := os.Stat(disabled); err != nil {
+			t.Fatalf("native charset module in %s was not disabled: %v", dir, err)
+		}
+	}
+}
+
+func TestCollectHermesNativeFilesUsesActiveEnvironmentOnly(t *testing.T) {
+	hermesHome := t.TempDir()
+	install := filepath.Join(hermesHome, "installs", "install1")
+	active := filepath.Join(install, "environments", "active", "venv")
+	inactive := filepath.Join(install, "environments", "inactive", "venv")
+	activeNative := filepath.Join(active, "lib", "python3.14", "site-packages", "pkg", "_active.so")
+	inactiveNative := filepath.Join(inactive, "lib", "python3.14", "site-packages", "pkg", "_inactive.so")
+	for _, path := range []string{activeNative, inactiveNative} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("native"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	facts := `{"packages":{"venv":{"environment":` + quoted(active) + `}}}`
+	if err := os.WriteFile(filepath.Join(install, "facts.json"), []byte(facts), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERMES_HOME", hermesHome)
+	files := collectHermesNativeFiles(hermesRuntimeRoots())
+	foundActive, foundInactive := false, false
+	for _, path := range files {
+		if path == activeNative {
+			foundActive = true
+		}
+		if path == inactiveNative {
+			foundInactive = true
+		}
+	}
+	if !foundActive {
+		t.Fatalf("active environment native file missing from scan: %v", files)
+	}
+	if foundInactive {
+		t.Fatalf("inactive environment native file should not be scanned: %v", files)
+	}
+}
+
+func quoted(path string) string {
+	raw, err := json.Marshal(path)
+	if err != nil {
+		return `""`
+	}
+	return string(raw)
 }

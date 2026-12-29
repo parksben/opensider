@@ -10,11 +10,8 @@ import (
 // 会把它漏掉；Gatekeeper 对任何未签名的 Mach-O 都会拦，跟体积无关。
 const maxSignBytes = 64 << 20
 
-func shouldSign(path string, size int64) bool {
-	if size <= 0 || size > maxSignBytes {
-		return false
-	}
-	name := strings.ToLower(filepath.Base(path))
+func signableName(name string) bool {
+	name = strings.ToLower(name)
 	switch {
 	case strings.HasSuffix(name, ".node"),
 		strings.HasSuffix(name, ".dylib"),
@@ -25,6 +22,13 @@ func shouldSign(path string, size int64) bool {
 	default:
 		return false
 	}
+}
+
+func shouldSign(path string, size int64) bool {
+	if size <= 0 || size > maxSignBytes {
+		return false
+	}
+	return signableName(filepath.Base(path))
 }
 
 func walkSignable(roots []string, fn func(path string)) {

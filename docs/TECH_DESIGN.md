@@ -1559,3 +1559,15 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - `automation/schedule_copy.go` 新增 `DescribeJobSchedule(job CronJob)`：一次性任务格式化为 `仅一次 · YYYY-MM-DD HH:mm`；cron 支持每分钟/每隔 n 分钟/每小时/每隔 n 小时/每天/每周（含连续区间）/每月（含多日）常见形态，其余回退原始 cron。
 - `connectors.CronNotification` 携带任务名、状态/结论、执行周期、`StartedAt`（unix ms）与 `DurationMs`；`BuildCronResultCard` 生成标题 `⏰ <name>` 与四行头部（执行周期/开始时间/本次耗时/状态），正文与尾部链接保持原样；journal 通知标记逻辑不变。
 - `automation.RunJob` 在 `FinishRun` 后把 `DescribeJobSchedule(*job)` 与 `snapshot.StartedAt/DurationMs` 传入 `NotifyCronResult`；两仓库实现一致。
+
+## Hermes 切换卡在 2/6 拉起阶段修复（2026-12-29 续）
+
+- **根因**：`acp.Client.Start()` → `addonenv.Prepare("hermes", ...)` → `trustHermesRuntime()` 同步执行：`disableCharSetNormalizerNative` 对整个 `hermesRuntimeRoots()`（`tools`、`installs`、`cache/uv/archive-v0`、`wheels-v7`）做 `filepath.Walk`，随后 `walkSignable` 再全量遍历；本机这些根目录约 29 万文件/668 个原生文件，且每次新 Host 进程 `trustedNative` 内存缓存为空，逐个 `codesign --verify`/`xattr -cr` 耗时可达数分钟。本地 Hermes ACP `initialize` 实测约 2.2s 正常响应，因此是 OpenSider 的启动准备阻塞。
+- **修复**（`internal/addonenv/filter.go`、`sweep_darwin.go`）：
+  - `signableName` 拆出按文件名快速过滤，`WalkDir` 仅对候选原生扩展名调用 `Info()`/`shouldSign`。
+  - `disableCharSetNormalizerNative` 不再全量 Walk，改为检查根目录及其一级子目录、`installs/*/environments/*/venv`、`installs/*/venv`、`pm-runtime/generations/*` 等已知布局，并复用 `disableCharSetNormalizerInVenv`/`disableCharSetNormalizerDir`。
+  - `collectHermesNativeFiles` 并行收集：`installs` 读取 `facts.json` 中 `packages.venv.environment` 只扫描活动 venv 的 `site-packages`/`lib-dynload`（无 `facts.json` 时回退所有 venv）；`tools`/uv 缓存按原生候选扫描；路径去重后稳定排序。
+  - `trustFilesParallel` 以 6 个 worker 并行 `trustFile`；`trustFile` 将全局锁替换为按路径互斥（`trustFileMu sync.Map`），避免并行与后台 sweep 冲突。
+  - 新增持久指纹缓存 `runtime/addonenv-trusted.json`（路径→size+mtime，原子写，`persistentTrust` 互斥）：命中时直接跳过 `codesign`/`xattr`；指纹变化时重新信任；`trustHermesRuntime` 结束与 sweep 结束时 flush。
+  - 日志记录 `addonenv hermes trust files=N took=...`；本机实测首次约 4.4s、缓存命中约 3.4s（修复前数分钟），连接可正常推进到握手阶段。
+- **验证**：`internal/addonenv` 新增嵌套 layout（venv + uv archive）禁用 charset native 测试与「仅扫描活动环境」测试；两仓库 `go test ./internal/addonenv` 通过，本地 Hermes ACP `initialize` 探针 2.2s 正常返回。
