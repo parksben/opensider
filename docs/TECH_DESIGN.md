@@ -1595,3 +1595,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Direct conversation startup
 
 - Remove the onboarding-based AgentSetup rendering branch and onboarding gate in autoConnectTarget. Keep legacy onboarding persistence for compatibility, but no longer let it control startup UI/connection. Browser missing-host BridgeSetup remains; VS Code retains status/error recovery and Agent settings without a welcome list.
+
+## Feishu permission routing correction
+
+- Interaction hooks must use the local session ID rather than main/group task kind. UI-origin main prompts carry the selected permission policy into the task snapshot; auto/unattended policies bypass permission cards while questions/plans remain interactive. Feishu-origin tasks default to ask.

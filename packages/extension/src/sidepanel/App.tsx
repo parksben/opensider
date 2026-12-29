@@ -3874,6 +3874,7 @@ export function App() {
         (mainProvider === selectedProviderRef.current ? selectedModelRef.current : "");
       void connectorCommand("feishu.mainPrompt", {
         text: promptText,
+        policy: agentModeRef.current,
         messageId: user.id,
         providerId: mainProvider,
         modelId: mainModel,

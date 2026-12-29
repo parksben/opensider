@@ -811,3 +811,7 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 ## Direct conversation startup
 
 - Startup opens the conversation instead of the legacy Agent welcome list. Agent detection and automatic connection work on fresh and existing installations; connection progress stays in the composer. Preserve explicit missing-host guidance and existing Agent settings/retry/cancel paths.
+
+## Feishu permission routing correction
+
+- Interaction hooks must use the local session ID rather than main/group task kind. UI-origin main prompts carry the selected permission policy into the task snapshot; auto/unattended policies bypass permission cards while questions/plans remain interactive. Feishu-origin tasks default to ask.

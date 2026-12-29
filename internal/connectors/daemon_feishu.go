@@ -1120,7 +1120,7 @@ func (d *Daemon) appendJournalMessage(sessionID string, message JournalMessage) 
 	})
 }
 
-func (d *Daemon) enqueueMainPrompt(text, messageID, providerID, modelID, cwd string) error {
+func (d *Daemon) enqueueMainPrompt(text, messageID, providerID, modelID, cwd string, policies ...string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return errors.New("message text is required")
@@ -1170,6 +1170,9 @@ func (d *Daemon) enqueueMainPrompt(text, messageID, providerID, modelID, cwd str
 		ModelID:          modelID,
 		Cwd:              cwd,
 		Allowed:          allowed,
+	}
+	if len(policies) > 0 {
+		task.Policy = policies[0]
 	}
 	d.mainMu.Lock()
 	defer d.mainMu.Unlock()
@@ -1432,22 +1435,23 @@ func (d *Daemon) processTask(task *chatTask) {
 	if taskCtx.Err() != nil {
 		return
 	}
-	interactive := d.makeInteractionHook(profile, task.ReplyChatID, task.UserID, task.Kind, task.Allowed)
+	interactive := d.makeInteractionHook(profile, task.ReplyChatID, task.UserID, sessionID, task.Allowed)
 	providerID := agent.Profile.ID
 	controlEnv := map[string]string(nil)
 	if d.sessionControlRoot != "" {
 		controlEnv = map[string]string{"OPENSIDER_SESSION_CONTROL_DIR": d.sessionControlRoot}
 	}
 	result := agentrun.Run(taskCtx, agentrun.Options{
-		ProviderID:   providerID,
-		Agent:        agent,
-		Cwd:          cwd,
-		SessionID:    acpSessionID,
-		ModelID:      modelID,
-		OptionValues: optionValues,
-		Env:          controlEnv,
-		Prompt:       prompt,
-		Interactive:  interactive,
+		ProviderID:       providerID,
+		Agent:            agent,
+		Cwd:              cwd,
+		SessionID:        acpSessionID,
+		ModelID:          modelID,
+		OptionValues:     optionValues,
+		Env:              controlEnv,
+		Prompt:           prompt,
+		Interactive:      interactive,
+		PermissionPolicy: task.Policy,
 		OnUpdate: func(update map[string]any, _ string) {
 			if update == nil || d.activeTaskSilent(active) {
 				return

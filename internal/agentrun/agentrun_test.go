@@ -111,6 +111,23 @@ func TestRunAppliesOptionValuesAfterModel(t *testing.T) {
 	}
 }
 
+func TestRunAutoPermissionPolicySkipsInteractiveHook(t *testing.T) {
+	t.Setenv("AGENTRUN_FAKE_ACP", "1")
+	t.Setenv("AGENTRUN_FAKE_PERMISSION", "1")
+	agent := &detect.ResolvedAgent{Profile: detect.AgentProfile{ID: "fake", Name: "Fake"}, Command: os.Args[0], Args: []string{"-test.run=^TestAgentrunFakeACPHelper$"}}
+	called := false
+	result := Run(context.Background(), Options{Agent: agent, Prompt: "hello", PermissionPolicy: "auto", Interactive: func(_ context.Context, _ string, _ map[string]any) (any, error) { called = true; return nil, nil }})
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if called {
+		t.Fatal("auto permission policy called interactive hook")
+	}
+	if result.FinalText != "NEW REPLY" {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
 func TestAgentrunFakeACPHelper(t *testing.T) {
 	if os.Getenv("AGENTRUN_FAKE_ACP") != "1" {
 		t.Skip("helper process for TestRunIgnoresSessionLoadReplayInFinalText")
@@ -208,6 +225,19 @@ func TestAgentrunFakeACPHelper(t *testing.T) {
 			}
 			reply(map[string]any{"configOptions": configOptions()})
 		case "session/prompt":
+			if os.Getenv("AGENTRUN_FAKE_PERMISSION") == "1" {
+				write(map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{"sessionId": "new-session", "options": []any{map[string]any{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}}}})
+				if !scanner.Scan() {
+					os.Exit(2)
+				}
+				var answer map[string]any
+				_ = json.Unmarshal(scanner.Bytes(), &answer)
+				result, _ := answer["result"].(map[string]any)
+				outcome, _ := result["outcome"].(map[string]any)
+				if outcome["optionId"] != "allow" {
+					os.Exit(3)
+				}
+			}
 			write(map[string]any{
 				"jsonrpc": "2.0",
 				"method":  "session/update",

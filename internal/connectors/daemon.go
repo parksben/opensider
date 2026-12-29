@@ -51,6 +51,7 @@ type chatTask struct {
 	Allowed          map[string]bool
 	Origin           string
 	PanelOrigin      bool
+	Policy           string
 }
 
 type chatQueue struct {
@@ -595,6 +596,7 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 			ModelID      string            `json:"modelId"`
 			OptionValues map[string]string `json:"optionValues"`
 			Cwd          string            `json:"cwd"`
+			Policy       string            `json:"policy"`
 		}
 		if err := decodeData(req.Payload, &payload); err != nil {
 			return IPCMessage{Error: err.Error()}
@@ -604,7 +606,7 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 				return IPCMessage{Error: err.Error()}
 			}
 		}
-		if err := d.enqueueMainPrompt(payload.Text, payload.MessageID, payload.ProviderID, payload.ModelID, payload.Cwd); err != nil {
+		if err := d.enqueueMainPrompt(payload.Text, payload.MessageID, payload.ProviderID, payload.ModelID, payload.Cwd, payload.Policy); err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
 		return IPCMessage{OK: true, Data: encodeData(map[string]any{"queued": true})}

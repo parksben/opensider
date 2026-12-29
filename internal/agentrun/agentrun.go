@@ -19,16 +19,17 @@ import (
 type InteractionHook func(ctx context.Context, kind string, params map[string]any) (any, error)
 
 type Options struct {
-	ProviderID   string
-	Agent        *detect.ResolvedAgent
-	Cwd          string
-	SessionID    string
-	ModelID      string
-	OptionValues map[string]string
-	Env          map[string]string
-	Prompt       string
-	Timeout      time.Duration
-	Interactive  InteractionHook
+	ProviderID       string
+	Agent            *detect.ResolvedAgent
+	Cwd              string
+	SessionID        string
+	ModelID          string
+	OptionValues     map[string]string
+	Env              map[string]string
+	Prompt           string
+	Timeout          time.Duration
+	Interactive      InteractionHook
+	PermissionPolicy string
 	// OnUpdate receives current-turn ACP updates once the prompt starts; replay emitted
 	// while binding session/load or session/new is intentionally skipped.
 	OnUpdate func(update map[string]any, sessionID string)
@@ -253,7 +254,7 @@ func Run(parent context.Context, opts Options) Result {
 			}
 		},
 		OnPermission: func(id int, params map[string]any, sessionID string) {
-			if opts.Interactive == nil {
+			if opts.Interactive == nil || opts.PermissionPolicy == "auto" || opts.PermissionPolicy == "unattended" {
 				if optionID := autoAllowOptionID(params); optionID != "" {
 					respond(id, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optionID}})
 				} else {
@@ -312,7 +313,9 @@ func Run(parent context.Context, opts Options) Result {
 		Auth:    agent.Profile.Auth,
 		Profile: agent.Profile,
 	}, handlers)
-	if opts.Interactive != nil {
+	if opts.PermissionPolicy == "auto" || opts.PermissionPolicy == "unattended" {
+		client.SetPolicy(protocol.AgentPolicy(opts.PermissionPolicy))
+	} else if opts.Interactive != nil {
 		client.SetPolicy(protocol.PolicyAsk)
 	} else {
 		client.SetPolicy(protocol.PolicyUnattended)
