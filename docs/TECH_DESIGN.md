@@ -1518,3 +1518,26 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - **Host 配置项解析**：`model.set` 带空 `sessionId` 时保留 pending 逻辑，优先把模型应用到未绑定的 prepared 会话并刷新 `agentOptions`，同时更新 prepared 会话快照；Host 增加按模型缓存的配置项定义缓存（连接/切换 Agent 时清空，由 `refreshAgentOptions` / `applyModel` 更新）。没有可用 prepared 会话且缓存未命中时，以 single-flight 后台探测创建带新 prepared 会话的运行时，捕获连接代数和当前模型，过期结果丢弃；绝不修改已绑定用户会话的运行时。`agent.setOption` 带空 `sessionId` 时同步更新该虚拟运行时的 pinned 值/缓存并推送确认后的 options。
 - **Daemon 配置项同步与执行**：UI `clientConfig` payload 增加当前模型 option values（`configId -> value` map）；Host `syncConnectorMainConfig` 转发到 `feishu.mainConfig`；daemon `syncMainConfig` 持久化 `FeishuState.MainOptionValues`（模型/选择变化时整体替换或清空）；`processTask` 把主会话 option values 传给 `agentrun.Options`；`agentrun.Run` 在 `SetModel` 之后对每项调用 `client.SetConfigOption`（best-effort，引擎不再广告则忽略并记录日志）。浏览器与 VS Code 两仓库同步实现。
 - **验证**：扩展 `scripts/verify-agent-modes.mjs`（`FAKE_OPTIONS=opencode`）覆盖空 `sessionId` 切模型、effort 设置/记忆且不修改已绑定会话；扩展 UI 验证覆盖 seeded `feishu-main` 的 effort pill；补充 daemon 状态同步与 `agentrun` 应用配置项的 Go 测试。
+
+## 飞书 UI 来源消息自动回推（2026-12-28 续）
+
+- **卡片构造**：`internal/connectors/card.go` 新增 UI 来源卡片构造器，使用 Card 2.0 容器/列背景色块展示 `用户消息：<转义并截断的文本>`，下方展示结论/错误正文；保留 `BuildReplyCard` 给飞书来源消息使用。
+- **主会话**：`feishu.mainPrompt` 任务带 panel-origin 标记，`finishTask` 对 panel-origin 任务发送彩色用户消息块卡片（正常/失败/取消），飞书来源任务仍走原生 `SendReplyCard`。
+- **普通绑定会话**：Host 在 `handlePrompt` 记录 UI 用户文本与本轮最终 assistant 结论（最后工具调用之后的正文，复用 tail 语义），在轮次正常结束/失败/取消后通过新的 `feishu.pushPanelReply`（`sessionId`、`userMessage`、`markdown`）发给 daemon；daemon 解析 `origin` 为 session/bridge 的绑定发送卡片，best-effort 不阻塞 `turn.end`，跳过内部 interrupted 替换轮次。外部群聊不自动推送。
+- **移除旧按钮**：删除 `App.tsx` / `ChatPane.tsx` 的 `canPushFeishu`、`pushMessageToFeishu`、hover 按钮、`pushing/pushed` 状态与 `pushToFeishu` / `feishuPushFailed` i18n 键；清理 `feishu.pushMessage` 调用与旧测试。
+- **后台连续性**：UI 来源自动回推只在 UI 发起轮次时使用 Host/daemon IPC；飞书来源消息链路保持 daemon 独立执行，不新增对 Host/panel 的依赖。
+
+## 会话级 Agent / LLM / effort 切换（2026-12-28 续）
+
+- **UI 会话状态**：`persist.ts` 的 `Session` 增加 `providerId`、`optionValuesByModel`（及必要的 migration）；`App.tsx` 从选中会话派生当前 Agent/model/effort 控件，选中会话切换 Agent 时只更新该会话目标配置并立即更新 UI，同时按 provider 缓存 `models`/`agentOptions`/`agentModes`/连接状态；当前运行轮次保存自身绑定的 ACP session/provider/model/effort 快照，流式标签、停止/取消、replay 路由仍指向原运行时。移除 `agentSwitch` 阻断弹窗与 `finishAllTurns` 路径。
+- **Host 多 provider 上下文**：将全局 `currentAgent/catalog/pendingModelID/agentModes/agentOptions/pinnedMode/pinnedOptions` 改为按 provider 索引的 context 注册表，runtimes 记录 `providerId`；协议消息携带 `providerId`，`acquireRuntime`/runtime 选择按 provider 过滤；`session.new/use/fork`、`prompt`、`model.set`、`agent.setOption`、`agent.setMode` 按 provider 路由；后台更新按 provider/sequence 防止非活动 provider 覆盖 UI 目录/配置项。
+- **下一轮生效队列**：每会话维护 desired config 与 active-turn bound config；运行中通过 UI 或 Agent CLI 变更时只更新 desired/UI，等当前轮结束（正常/失败/取消，排除内部 interrupted 替换）后、下一轮 prompt 前原子应用（同 provider 延迟 `SetModel`/`SetConfigOption`；换 provider 在轮次结束后连接目标 context、以已落定 transcript 建立 fork context、更新绑定）；队列 drain 等待切换/连接完成，最新操作覆盖旧 pending；目标不可用则回滚并报错。Host 在 prompt preamble 写入当前本地会话 id，并处理 `sessionctl` 的 `config`/`switch` 命令。
+- **CLI 与提示词**：`sessionctl` 增加 `sessions config <id>` 与 `sessions switch <id> [--agent <id>] [--model <id>] [--effort <value>]`；普通会话控制目录由 Host 监听，飞书 daemon 在 `RunDaemon` 启动独立控制目录 watcher，并把环境变量传给 `agentrun` 子进程；`agentrun` / prompt preamble 注入当前会话配置与切换指引，成功后 Agent 简短确认并说明下一轮生效。
+- **飞书 daemon 配置同步**：`FeishuBinding` 增加 option values（如 `OptionValues`）；UI 的 `clientConfig` / 新 `feishu.sessionConfig` 同步主会话与绑定会话的 provider/model/option values，立即持久化；daemon 对当前任务使用启动时快照，任务结束后应用 pending 切换并更新 `FeishuState.MainProviderID/MainModelID/MainOptionValues` 或 binding 配置、provider 变化时重置存储的 ACP session；广播配置事件给 Host/UI，重连时以 daemon 持久化状态为准并做 revision/equality 校验，防止旧 UI clientConfig 覆盖 daemon 更新。保证浏览器 / VS Code 关闭时飞书来源聊天与切换继续由 daemon 独立工作。
+- **验证**：新增 Go 测试覆盖多 provider 隔离、会话配置/option 隔离、pending 切换时序、并发运行/切换、preamble 与内部命令；daemon 测试覆盖配置持久化/事件、主会话/群任务切换、UI 来源卡片（正常/失败/取消）、无 Host/panel 的 daemon-only 流程与重启/重连同步；前端验证覆盖持久化 migration、即时 UI 状态与下一轮生效、旧弹窗/按钮移除。
+
+## 任务详情分栏拖拽（2026-12-28 续）
+
+- `AutomationHistoryPage.tsx` 移除固定 `grid-cols-[minmax(140px,42%)_minmax(0,1fr)]`，改为按持久化宽度动态布局 + 垂直分隔条 handle；左侧最小宽度 140px、右侧最小宽度 200px、handle 命中宽度约 8px，通过 ResizeObserver 按容器宽度 clamp。
+- 交互对齐 `SessionDrawer`：hover 高亮线条，拖拽时加粗/高亮并设置 body `cursor: col-resize` / `user-select: none`，使用 pointer capture 与 window `pointerup/pointercancel/blur` 清理；支持 `role="separator"`、`aria-valuenow/min/max` 与方向键调整；宽度持久化到 UI state/shared localStorage，默认 42%。
+- 新增无障碍文案：中文「调整执行记录宽度」，英文 `Resize run history`。
