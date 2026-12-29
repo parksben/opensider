@@ -890,6 +890,9 @@ export function App() {
     });
     if (session.feishuMain) {
       // The connector config sync effect pushes the new provider/model/options to the daemon.
+      // The Host still needs to connect the chosen provider so the composer can advertise its
+      // models, modes and effort options (and show the connecting progress when needed).
+      ensureProviderConnected(providerId);
       return;
     }
     const wasActive = connectedProviderRef.current === providerId && statusRef.current === "ready";
@@ -1160,7 +1163,8 @@ export function App() {
     if (patch.modeId) setAgentModeId(patch.modeId);
     if (providerChanged || patch.optionValues !== undefined) appliedAgentOptionRef.current.clear();
     if (providerChanged && provider) {
-      if (runningIdsRef.current.has(sessionId)) ensureProviderConnected(provider);
+      if (existing.feishuMain) ensureProviderConnected(provider);
+      else if (runningIdsRef.current.has(sessionId)) ensureProviderConnected(provider);
       else bindSessionIfNeeded(sessionId);
     }
   };
@@ -3668,7 +3672,7 @@ export function App() {
       selectedModelRef.current = "";
       setSelectedModelId("");
     }
-    if (provider && !session.feishuMain) ensureProviderConnected(provider);
+    if (provider) ensureProviderConnected(provider);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
@@ -3689,7 +3693,10 @@ export function App() {
       selectedModelRef.current = "";
       setSelectedModelId("");
     }
-    if (selected.feishuMain) return;
+    if (selected.feishuMain) {
+      ensureProviderConnected(provider);
+      return;
+    }
     if (runningIdsRef.current.has(selected.id)) ensureProviderConnected(provider);
     else bindSessionIfNeeded(selected.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps

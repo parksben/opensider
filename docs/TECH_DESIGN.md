@@ -1541,3 +1541,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - `AutomationHistoryPage.tsx` 移除固定 `grid-cols-[minmax(140px,42%)_minmax(0,1fr)]`，改为按持久化宽度动态布局 + 垂直分隔条 handle；左侧最小宽度 140px、右侧最小宽度 200px、handle 命中宽度约 8px，通过 ResizeObserver 按容器宽度 clamp。
 - 交互对齐 `SessionDrawer`：hover 高亮线条，拖拽时加粗/高亮并设置 body `cursor: col-resize` / `user-select: none`，使用 pointer capture 与 window `pointerup/pointercancel/blur` 清理；支持 `role="separator"`、`aria-valuenow/min/max` 与方向键调整；宽度持久化到 UI state/shared localStorage，默认 42%。
 - 新增无障碍文案：中文「调整执行记录宽度」，英文 `Resize run history`。
+## Activate the target provider for Feishu main agent switches (2026-12-29 continued)
+
+- `pickAgent` and the session/config-sync effects must call `ensureProviderConnected` for the target Agent even when the selected session is the virtual `feishu-main` session. Feishu main tasks themselves still run in the connector daemon without a Host ACP session binding, but the Host provider context must be connected (or reactivated if its runtime already exists) so the composer receives that provider's `models`, `agentModes` and `agentOptions` and shows the normal connection progress when a new runtime is needed.
+- This also applies when `feishu.sessionConfig` / `session.config` or session selection hydrates a different provider for `feishu-main`; without it the UI kept the previous provider's empty model/effort caches after switching.
