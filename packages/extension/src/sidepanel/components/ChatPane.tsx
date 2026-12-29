@@ -864,8 +864,8 @@ export function ChatPane({
         </div>
       ) : null}
       <div className={messages.length === 0
-        ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-4"
-        : "sticky bottom-0 bg-gradient-to-t from-[var(--content-surface)] via-[var(--content-surface)] to-transparent px-6 pb-3"}>
+        ? "cs-composer-layer relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-4"
+        : "cs-composer-layer sticky bottom-0 bg-gradient-to-t from-[var(--content-surface)] via-[var(--content-surface)] to-transparent px-6 pb-3"}>
         <div className={messages.length === 0 ? "my-auto w-full" : "relative"}>
           {messages.length === 0 ? (
             <p className="mb-6 w-full text-center text-[20px] font-medium leading-snug tracking-tight text-[var(--text)]">

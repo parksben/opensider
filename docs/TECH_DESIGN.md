@@ -1571,3 +1571,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
   - 新增持久指纹缓存 `runtime/addonenv-trusted.json`（路径→size+mtime，原子写，`persistentTrust` 互斥）：命中时直接跳过 `codesign`/`xattr`；指纹变化时重新信任；`trustHermesRuntime` 结束与 sweep 结束时 flush。
   - 日志记录 `addonenv hermes trust files=N took=...`；本机实测首次约 4.4s、缓存命中约 3.4s（修复前数分钟），连接可正常推进到握手阶段。
 - **验证**：`internal/addonenv` 新增嵌套 layout（venv + uv archive）禁用 charset native 测试与「仅扫描活动环境」测试；两仓库 `go test ./internal/addonenv` 通过，本地 Hermes ACP `initialize` 探针 2.2s 正常返回。
+
+## Composer popup stacking
+
+- The sticky composer creates a stacking context that traps its absolute menus below the session drawer (z-index 20/30). Add a `cs-composer-layer` class to the composer wrapper and elevate that context to z-index 40 only while it contains an expanded control. Keep the main pane unisolated so the wrapper can stack above the sibling drawer; do not raise the transcript or permanently raise the composer.

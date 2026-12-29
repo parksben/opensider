@@ -787,3 +787,7 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 - **连接 Hermes 不再长时间卡在拉起阶段**：本机 Hermes ACP 本身可在约 2 秒内完成 initialize（1.1.2，仅本地插件加载），卡顿来自 OpenSider 在拉起前同步遍历整个 `~/.hermes`（工具、历史环境、uv 缓存等约 29 万文件/11GB）并逐个 `codesign`/`xattr` 原生模块。
 - **快速且仍保留 Gatekeeper 防护**：启动前只扫描当前活动 Hermes 环境、必要工具与 uv 缓存中的原生模块；已信任文件按路径+大小+mtime 持久缓存，未变化时不再重复调用 `codesign`/`xattr`；并发签名与收集，使首次连接在数秒内、后续连接更快完成，连接进度能正常进入握手阶段。
 - **取消与失败安全**：缓存指纹不匹配（Hermes 更新/文件变更）时重新信任；写入采用临时文件+rename，目录不存在时不影响连接。
+
+## Composer popup stacking
+
+- Composer menus must appear above both pinned and overlay session lists. Closing a menu restores the normal composer/list stacking without changing copy or interaction.

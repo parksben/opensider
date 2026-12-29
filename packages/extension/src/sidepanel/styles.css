@@ -292,6 +292,11 @@ mark.cs-at-match {
   initial-value: 0deg;
 }
 
+/* Sticky creates a stacking context; raise the context, not just its menus. */
+.cs-composer-layer:has([aria-expanded="true"]) {
+  z-index: 40;
+}
+
 .cs-composer {
   --cs-spin: 0deg;
   position: relative;
