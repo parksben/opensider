@@ -1,3 +1,4 @@
+import { ConnectorEmojiPicker, customConnectorIcon } from "./ConnectorEmojiPicker";
 import type {
   ConnectorJournalEvent,
   ConnectorOnboarding,
@@ -50,9 +51,6 @@ type CredentialRow = { key: string; value: string; existing: boolean };
 
 const inputClass =
   "w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-1.5 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--brass)]";
-
-const CUSTOM_CONNECTOR_ICONS = ["🔌", "🧩", "🛠️", "⚙️", "🤖", "📡", "🌐", "📦", "🗂️", "💡"];
-const customConnectorIcon = (icon?: string) => CUSTOM_CONNECTOR_ICONS.includes(icon ?? "") ? icon! : "🔌";
 
 function ConnectorIcon({
   id,
@@ -1156,15 +1154,9 @@ function CustomConnectorModal({
   return (
     <ModalShell locale={locale} title={title} onClose={onClose}>
       <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto p-3">
-        <div role="group" aria-label={t(locale, "connectorsCustomIcon")} className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1">
           <span className="text-[11px] text-[var(--muted)]">{t(locale, "connectorsCustomIcon")}</span>
-          <div className="flex flex-wrap gap-1">
-            {CUSTOM_CONNECTOR_ICONS.map((choice) => (
-              <RippleButton key={choice} aria-label={choice} aria-pressed={icon === choice} onClick={() => setIcon(choice)} className={`flex h-8 w-8 items-center justify-center rounded-md border text-[20px] ${icon === choice ? "border-[var(--brass)] bg-[var(--hover)]" : "border-transparent hover:bg-[var(--hover)]"}`}>
-                <span aria-hidden="true">{choice}</span>
-              </RippleButton>
-            ))}
-          </div>
+          <ConnectorEmojiPicker locale={locale} value={icon} onChange={setIcon} />
         </div>
         <label className="flex flex-col gap-1 text-[11px] text-[var(--muted)]">
           {t(locale, "connectorsCustomName")}

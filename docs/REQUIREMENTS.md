@@ -823,3 +823,7 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 ## Feishu Agent workflow mode parity
 
 - Persist workflow ModeID independently from permission Policy for main/group sessions. UI config sync updates desired mode/policy; running tasks retain their snapshot and subsequent tasks apply pinned mode before session creation and prompt. Plan must not be overridden by automatic permissions.
+
+## Expanded custom connector emoji picker
+
+- New and legacy-unset custom connectors default to 🌿; preserve saved emoji including 🔌. Choose icons from a categorized popup with Tools / 工具, Technology / 科技, Office / 办公, Nature / 自然, Creative / 创意, Symbols / 符号 tabs. Provide approximately 100 options, selection feedback, scroll, Escape and outside-click dismissal. Built-in icons remain unchanged.

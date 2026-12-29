@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -570,12 +571,22 @@ type CustomInput struct {
 
 var credentialKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-const defaultCustomIcon = "🔌"
+const defaultCustomIcon = "🌿"
+
+//go:embed custom_icons.json
+var customIconsJSON []byte
 
 func customIcon(raw string) string {
-	for _, icon := range []string{"🔌", "🧩", "🛠️", "⚙️", "🤖", "📡", "🌐", "📦", "🗂️", "💡"} {
-		if strings.TrimSpace(raw) == icon {
-			return icon
+	var categories []struct {
+		Icons []string `json:"icons"`
+	}
+	if json.Unmarshal(customIconsJSON, &categories) == nil {
+		for _, category := range categories {
+			for _, icon := range category.Icons {
+				if strings.TrimSpace(raw) == icon {
+					return icon
+				}
+			}
 		}
 	}
 	return defaultCustomIcon

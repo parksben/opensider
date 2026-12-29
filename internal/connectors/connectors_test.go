@@ -1070,7 +1070,7 @@ func TestCustomConnectorEmojiPersistsAcrossEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.Icon != "🔌" {
+	if created.Icon != "🌿" {
 		t.Fatalf("default icon = %q", created.Icon)
 	}
 	edited, err := store.SaveCustom(CustomInput{ID: created.ID, Name: "Tool", Instructions: "Use it.", Icon: "🤖"})
@@ -1090,5 +1090,30 @@ func TestCustomConnectorEmojiPersistsAcrossEdits(t *testing.T) {
 	}
 	if preserved.Icon != "🤖" {
 		t.Fatalf("omitted icon lost selection: %q", preserved.Icon)
+	}
+}
+
+func TestCustomConnectorExpandedIconsAndLegacySelection(t *testing.T) {
+	setupTestHome(t)
+	store := NewStore()
+	for _, icon := range []string{"🌿", "🔌", "🛰️", "🪷", "🎭", "💠"} {
+		saved, err := store.SaveCustom(CustomInput{Name: "Tool", Instructions: "Use it.", Icon: icon})
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := NewStore().Get(saved.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.Icon != icon {
+			t.Fatalf("icon %q became %q", icon, loaded.Icon)
+		}
+	}
+	invalid, err := store.SaveCustom(CustomInput{Name: "Invalid", Instructions: "Use it.", Icon: "not an emoji"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if invalid.Icon != "🌿" {
+		t.Fatalf("invalid icon fallback=%q", invalid.Icon)
 	}
 }
