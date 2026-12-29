@@ -1521,7 +1521,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 
 ## 飞书 UI 来源消息自动回推（2026-12-28 续）
 
-- **卡片构造**：`internal/connectors/card.go` 新增 UI 来源卡片构造器，使用 Card 2.0 容器/列背景色块展示 `用户消息：<转义并截断的文本>`，下方展示结论/错误正文；保留 `BuildReplyCard` 给飞书来源消息使用。
+- **卡片构造**：`internal/connectors/card.go` 新增 UI 来源卡片构造器，使用轻量引用样式展示用户消息：不铺底色，左侧 4px 强调色竖线与列内 `<font color='blue'>**用户消息：**</font>` 前缀；下方展示结论/错误正文；保留 `BuildReplyCard` 给飞书来源消息使用。
 - **主会话**：`feishu.mainPrompt` 任务带 panel-origin 标记，`finishTask` 对 panel-origin 任务发送彩色用户消息块卡片（正常/失败/取消），飞书来源任务仍走原生 `SendReplyCard`。
 - **普通绑定会话**：Host 在 `handlePrompt` 记录 UI 用户文本与本轮最终 assistant 结论（最后工具调用之后的正文，复用 tail 语义），在轮次正常结束/失败/取消后通过新的 `feishu.pushPanelReply`（`sessionId`、`userMessage`、`markdown`）发给 daemon；daemon 解析 `origin` 为 session/bridge 的绑定发送卡片，best-effort 不阻塞 `turn.end`，跳过内部 interrupted 替换轮次。外部群聊不自动推送。
 - **移除旧按钮**：删除 `App.tsx` / `ChatPane.tsx` 的 `canPushFeishu`、`pushMessageToFeishu`、hover 按钮、`pushing/pushed` 状态与 `pushToFeishu` / `feishuPushFailed` i18n 键；清理 `feishu.pushMessage` 调用与旧测试。

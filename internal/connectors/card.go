@@ -119,23 +119,30 @@ func panelUserMessageText(raw string) string {
 }
 
 // BuildPanelReplyCard renders a reply for a message sent from the OpenSider UI:
-// the user message sits in a distinct colored block above the agent conclusion,
-// instead of Feishu's native quote/reply styling used for Feishu-originated chats.
+// the user message uses a lightweight quote-style left rule and colored prefix
+// above the agent conclusion, instead of Feishu's native reply/reference styling.
 func BuildPanelReplyCard(userMessage, markdown string) map[string]any {
 	userBlock := map[string]any{
-		"tag":              "column_set",
-		"flex_mode":        "none",
-		"background_style": "wathet",
+		"tag":       "column_set",
+		"flex_mode": "stretch",
 		"columns": []any{
 			map[string]any{
 				"tag":              "column",
-				"width":            "weighted",
-				"weight":           1,
-				"background_style": "wathet",
-				"padding":          "8px 12px",
+				"width":            "4px",
+				"background_style": "blue",
 				"vertical_align":   "top",
 				"elements": []any{
-					markdownBlock("**用户消息：** " + panelUserMessageText(userMessage)),
+					markdownBlock(" "),
+				},
+			},
+			map[string]any{
+				"tag":            "column",
+				"width":          "weighted",
+				"weight":         1,
+				"padding":        "0px 0px 0px 8px",
+				"vertical_align": "top",
+				"elements": []any{
+					markdownBlock("<font color='blue'>**用户消息：**</font> " + panelUserMessageText(userMessage)),
 				},
 			},
 		},

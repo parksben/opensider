@@ -885,7 +885,7 @@ func TestBuildReplyCardHasNoHeader(t *testing.T) {
 	}
 }
 
-func TestBuildPanelReplyCardIncludesColoredUserBlock(t *testing.T) {
+func TestBuildPanelReplyCardUsesLightweightUserQuote(t *testing.T) {
 	card := BuildPanelReplyCard("hello *team*\nsecond line", "final **answer**")
 	if card["schema"] != "2.0" {
 		t.Fatalf("schema = %#v", card["schema"])
@@ -899,21 +899,25 @@ func TestBuildPanelReplyCardIncludesColoredUserBlock(t *testing.T) {
 		t.Fatalf("expected user block + reply, got %#v", elements)
 	}
 	block, _ := elements[0].(map[string]any)
-	if block["tag"] != "column_set" || block["background_style"] == "" {
-		t.Fatalf("expected colored column_set user block: %#v", block)
+	if block["tag"] != "column_set" || block["background_style"] != nil {
+		t.Fatalf("user quote must not carry a filled background: %#v", block)
 	}
 	columns, _ := block["columns"].([]any)
-	if len(columns) != 1 {
-		t.Fatalf("unexpected columns: %#v", columns)
+	if len(columns) != 2 {
+		t.Fatalf("expected accent rule + content columns, got %#v", columns)
 	}
-	column, _ := columns[0].(map[string]any)
-	if column["background_style"] != block["background_style"] {
-		t.Fatalf("column should inherit colored background: %#v", column)
+	rule, _ := columns[0].(map[string]any)
+	if rule["width"] != "4px" || rule["background_style"] != "blue" {
+		t.Fatalf("expected lightweight colored left rule: %#v", rule)
 	}
-	inner, _ := column["elements"].([]any)
+	contentCol, _ := columns[1].(map[string]any)
+	if contentCol["background_style"] != nil {
+		t.Fatalf("content column must stay transparent: %#v", contentCol)
+	}
+	inner, _ := contentCol["elements"].([]any)
 	markdown, _ := inner[0].(map[string]any)
 	content := str(markdown["content"])
-	if markdown["tag"] != "markdown" || !strings.Contains(content, "用户消息：") || !strings.Contains(content, "hello") {
+	if markdown["tag"] != "markdown" || !strings.Contains(content, "<font color='blue'>**用户消息：**</font>") || !strings.Contains(content, "hello") {
 		t.Fatalf("unexpected user block content: %#v", markdown)
 	}
 	if !strings.Contains(content, "\\*team\\*") {
