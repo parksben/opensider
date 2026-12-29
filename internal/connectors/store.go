@@ -570,6 +570,17 @@ type CustomInput struct {
 
 var credentialKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+const defaultCustomIcon = "🔌"
+
+func customIcon(raw string) string {
+	for _, icon := range []string{"🔌", "🧩", "🛠️", "⚙️", "🤖", "📡", "🌐", "📦", "🗂️", "💡"} {
+		if strings.TrimSpace(raw) == icon {
+			return icon
+		}
+	}
+	return defaultCustomIcon
+}
+
 func (s *Store) SaveCustom(input CustomInput) (*Connector, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
@@ -638,7 +649,7 @@ func (s *Store) SaveCustom(input CustomInput) (*Connector, error) {
 			Name:           name,
 			Description:    strings.TrimSpace(input.Description),
 			Instructions:   instructions,
-			Icon:           "custom",
+			Icon:           customIcon(input.Icon),
 			CredentialKeys: keys,
 			Config:         map[string]string{},
 			CreatedAt:      now,
@@ -654,7 +665,11 @@ func (s *Store) SaveCustom(input CustomInput) (*Connector, error) {
 		existing.Name = name
 		existing.Description = strings.TrimSpace(input.Description)
 		existing.Instructions = instructions
-		existing.Icon = "custom"
+		if strings.TrimSpace(input.Icon) != "" {
+			existing.Icon = customIcon(input.Icon)
+		} else {
+			existing.Icon = customIcon(existing.Icon)
+		}
 		existing.CredentialKeys = keys
 		existing.UpdatedAt = time.Now().UnixMilli()
 		newKeys := map[string]bool{}

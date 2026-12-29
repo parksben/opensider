@@ -899,26 +899,9 @@ func TestBuildPanelReplyCardUsesLightweightUserQuote(t *testing.T) {
 		t.Fatalf("expected user block + reply, got %#v", elements)
 	}
 	block, _ := elements[0].(map[string]any)
-	if block["tag"] != "column_set" || block["background_style"] != nil {
-		t.Fatalf("user quote must not carry a filled background: %#v", block)
-	}
-	columns, _ := block["columns"].([]any)
-	if len(columns) != 2 {
-		t.Fatalf("expected accent rule + content columns, got %#v", columns)
-	}
-	rule, _ := columns[0].(map[string]any)
-	if rule["width"] != "4px" || rule["background_style"] != "blue" {
-		t.Fatalf("expected lightweight colored left rule: %#v", rule)
-	}
-	contentCol, _ := columns[1].(map[string]any)
-	if contentCol["background_style"] != nil {
-		t.Fatalf("content column must stay transparent: %#v", contentCol)
-	}
-	inner, _ := contentCol["elements"].([]any)
-	markdown, _ := inner[0].(map[string]any)
-	content := str(markdown["content"])
-	if markdown["tag"] != "markdown" || !strings.Contains(content, "<font color='blue'>**用户消息：**</font>") || !strings.Contains(content, "hello") {
-		t.Fatalf("unexpected user block content: %#v", markdown)
+	content := str(block["content"])
+	if block["tag"] != "markdown" || !strings.HasPrefix(content, "> <font color='blue'>**用户消息：**</font> ") || !strings.Contains(content, "\n> second line") {
+		t.Fatalf("expected native multiline quote without column padding: %#v", block)
 	}
 	if !strings.Contains(content, "\\*team\\*") {
 		t.Fatalf("expected markdown special characters escaped: %q", content)
@@ -1077,5 +1060,35 @@ func TestNotifyCronResultMarksJournalNotification(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Source != "notification" || !strings.Contains(events[0].Text, "每日巡检") {
 		t.Fatalf("unexpected notification journal: %#v", events)
+	}
+}
+
+func TestCustomConnectorEmojiPersistsAcrossEdits(t *testing.T) {
+	setupTestHome(t)
+	store := NewStore()
+	created, err := store.SaveCustom(CustomInput{Name: "Tool", Instructions: "Use it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Icon != "🔌" {
+		t.Fatalf("default icon = %q", created.Icon)
+	}
+	edited, err := store.SaveCustom(CustomInput{ID: created.ID, Name: "Tool", Instructions: "Use it.", Icon: "🤖"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := NewStore().Get(edited.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Icon != "🤖" {
+		t.Fatalf("persisted icon = %q", saved.Icon)
+	}
+	preserved, err := store.SaveCustom(CustomInput{ID: created.ID, Name: "Renamed", Instructions: "Use it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preserved.Icon != "🤖" {
+		t.Fatalf("omitted icon lost selection: %q", preserved.Icon)
 	}
 }

@@ -1575,3 +1575,12 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Composer popup stacking
 
 - The sticky composer creates a stacking context that traps its absolute menus below the session drawer (z-index 20/30). Add a `cs-composer-layer` class to the composer wrapper and elevate that context to z-index 40 only while it contains an expanded control. Keep the main pane unisolated so the wrapper can stack above the sibling drawer; do not raise the transcript or permanently raise the composer.
+
+## Native Feishu quote and custom connector emoji
+
+- Replace the empty 4px column in BuildPanelReplyCard with a Markdown block using `> ` on every line of the escaped user text; retain the colored prefix and separate conclusion block.
+- SaveCustom validates emoji against the supported choices and persists Icon rather than hardcoding custom; omitted icon preserves an existing selection. ConnectorIcon renders custom emoji with a legacy fallback. CustomConnectorModal provides an accessible selected-button grid and includes icon in save payload; add localized Icon / 图标 labels.
+
+## Run-history divider hover width
+
+- Remove group-hover/group-focus-visible width overrides from the non-dragging divider span in AutomationHistoryPage. Retain the existing dragging width and 8px hit target.

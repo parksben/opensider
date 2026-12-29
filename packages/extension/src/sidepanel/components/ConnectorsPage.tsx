@@ -51,6 +51,9 @@ type CredentialRow = { key: string; value: string; existing: boolean };
 const inputClass =
   "w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-1.5 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--brass)]";
 
+const CUSTOM_CONNECTOR_ICONS = ["🔌", "🧩", "🛠️", "⚙️", "🤖", "📡", "🌐", "📦", "🗂️", "💡"];
+const customConnectorIcon = (icon?: string) => CUSTOM_CONNECTOR_ICONS.includes(icon ?? "") ? icon! : "🔌";
+
 function ConnectorIcon({
   id,
   icon,
@@ -68,6 +71,9 @@ function ConnectorIcon({
   if (key === "gitlab") return <GitLabIcon size={size} className={className} />;
   if (key === "figma") return <FigmaIcon size={size} className={className} />;
   if (key === "meegle") return <MeegleIcon size={size} className={className} />;
+  if (id.startsWith("custom-")) {
+    return <span aria-hidden="true" className={`inline-flex shrink-0 items-center justify-center ${className ?? ""}`} style={{ width: size, height: size, fontSize: size, lineHeight: 1 }}>{customConnectorIcon(icon)}</span>;
+  }
   return <Blocks size={size} className={className} />;
 }
 
@@ -1083,6 +1089,7 @@ function CustomConnectorModal({
   onCommand: Command;
 }) {
   const [name, setName] = useState(view?.name ?? "");
+  const [icon, setIcon] = useState(() => customConnectorIcon(view?.icon));
   const [description, setDescription] = useState(view?.description ?? "");
   const [instructions, setInstructions] = useState(view?.instructions ?? "");
   const [rows, setRows] = useState<CredentialRow[]>(() =>
@@ -1129,6 +1136,7 @@ function CustomConnectorModal({
       await onCommand("save", {
         id: view?.id,
         custom: {
+          icon,
           name: name.trim(),
           description: description.trim(),
           instructions: instructions.trim(),
@@ -1148,6 +1156,16 @@ function CustomConnectorModal({
   return (
     <ModalShell locale={locale} title={title} onClose={onClose}>
       <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto p-3">
+        <div role="group" aria-label={t(locale, "connectorsCustomIcon")} className="flex flex-col gap-1">
+          <span className="text-[11px] text-[var(--muted)]">{t(locale, "connectorsCustomIcon")}</span>
+          <div className="flex flex-wrap gap-1">
+            {CUSTOM_CONNECTOR_ICONS.map((choice) => (
+              <RippleButton key={choice} aria-label={choice} aria-pressed={icon === choice} onClick={() => setIcon(choice)} className={`flex h-8 w-8 items-center justify-center rounded-md border text-[20px] ${icon === choice ? "border-[var(--brass)] bg-[var(--hover)]" : "border-transparent hover:bg-[var(--hover)]"}`}>
+                <span aria-hidden="true">{choice}</span>
+              </RippleButton>
+            ))}
+          </div>
+        </div>
         <label className="flex flex-col gap-1 text-[11px] text-[var(--muted)]">
           {t(locale, "connectorsCustomName")}
           <input
