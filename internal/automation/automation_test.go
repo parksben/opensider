@@ -274,3 +274,26 @@ func TestUnseenRunsAndMarkViewed(t *testing.T) {
 		t.Fatal("new run completed after mark should be unseen")
 	}
 }
+
+func TestDescribeJobSchedule(t *testing.T) {
+	cases := []struct {
+		job  CronJob
+		want string
+	}{
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "*/15 * * * *"}, "每隔 15 分钟"},
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "0 */2 * * *"}, "每隔 2 小时"},
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "0 9 * * *"}, "每天 09:00"},
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "0 8 * * 1"}, "每周一 08:00"},
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "0 8 * * 1-5"}, "每周一至周五 08:00"},
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "5 10 15 * *"}, "每月 15 日 10:05"},
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "0 9 1,15 * *"}, "每月 1、15 日 09:00"},
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "0 9 * * MON-FRI"}, "每周一至周五 09:00"},
+		{CronJob{ScheduleKind: ScheduleKindCron, Cron: "0 9 1 6 *"}, "0 9 1 6 *"},
+		{CronJob{ScheduleKind: ScheduleKindOnce, RunAt: time.Date(2026, 12, 30, 9, 0, 0, 0, time.Local).UnixMilli()}, "仅一次 · 2026-12-30 09:00"},
+	}
+	for _, tc := range cases {
+		if got := DescribeJobSchedule(tc.job); got != tc.want {
+			t.Errorf("DescribeJobSchedule(%+v) = %q, want %q", tc.job, got, tc.want)
+		}
+	}
+}

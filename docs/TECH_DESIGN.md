@@ -1553,3 +1553,9 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - **浏览器后台与 UI**：`background.ts` 不再因 `status` 从 `ready` 变为 `connecting`/`error` 就调用 `clearLiveTracking()`（这些状态只属于当前活动 provider，其他 provider 的 runtime 仍在运行）；仅原生命令端口真正断开时清理跟踪并在清理前按丢失会话广播 `turn.end`。UI 的上下文用量改为 `contextUsageBySession` 按本地会话保存；流式/工具/回放与 Feishu replay 的模型名按该会话/turn binding 的 provider 解析；`TurnReplaySnapshot`/`TurnReplayBuffer` 增加 `providerId`，刷新后用正确的 provider 恢复 ACP 绑定、model 与 `turnBindingsRef`。
 - **VS Code 同步**：扩展进程 `onExit` 先对运行中的 replay buffer 补发按会话的 `turn.end` 再清理并报告 status error，面板不再在任意 `status=error/missing`（例如连接另一个 Agent 失败）时 `finishAllTurns()`；其余 Host/UI 修复与浏览器仓库一致。
 - **验证**：新增 `internal/host/concurrency_test.go`（两仓库）：用内置假 ACP 脚本让两个不同 provider 的会话同时进入 prompting，等双方都在执行后再释放，断言各自 trace 只包含本会话的 model/effort/prompt、无对方串入，且运行后会话绑定未漂移；现有 Host/前端构建与聚焦测试通过。
+
+## 定时任务飞书推送标题与执行信息（2026-12-29 续）
+
+- `automation/schedule_copy.go` 新增 `DescribeJobSchedule(job CronJob)`：一次性任务格式化为 `仅一次 · YYYY-MM-DD HH:mm`；cron 支持每分钟/每隔 n 分钟/每小时/每隔 n 小时/每天/每周（含连续区间）/每月（含多日）常见形态，其余回退原始 cron。
+- `connectors.CronNotification` 携带任务名、状态/结论、执行周期、`StartedAt`（unix ms）与 `DurationMs`；`BuildCronResultCard` 生成标题 `⏰ <name>` 与四行头部（执行周期/开始时间/本次耗时/状态），正文与尾部链接保持原样；journal 通知标记逻辑不变。
+- `automation.RunJob` 在 `FinishRun` 后把 `DescribeJobSchedule(*job)` 与 `snapshot.StartedAt/DurationMs` 传入 `NotifyCronResult`；两仓库实现一致。

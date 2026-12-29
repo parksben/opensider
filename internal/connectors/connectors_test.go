@@ -984,9 +984,51 @@ func TestCollectMainNoticeContextTracksDeliveredNotices(t *testing.T) {
 	}
 }
 
+func TestBuildCronResultCardUsesEmojiAndStructuredHeader(t *testing.T) {
+	started := time.Date(2026, 12, 29, 15, 2, 30, 0, time.Local).UnixMilli()
+	card := BuildCronResultCard(CronNotification{
+		TaskName: "每日巡检", OK: true, Summary: "全部正常",
+		Schedule: "每天 09:00", StartedAt: started, Duration: 12_300,
+	})
+	header, _ := card["header"].(map[string]any)
+	title, _ := header["title"].(map[string]any)
+	if title["content"] != "⏰ 每日巡检" {
+		t.Fatalf("title = %#v", title["content"])
+	}
+	body, _ := card["body"].(map[string]any)
+	elements, _ := body["elements"].([]any)
+	markdown, _ := elements[0].(map[string]any)
+	content, _ := markdown["content"].(string)
+	for _, want := range []string{
+		"**执行周期：** 每天 09:00",
+		"**开始时间：** 2026-12-29 15:02:30",
+		"**本次耗时：** 12.3 秒",
+		"**状态：** 成功",
+		"全部正常",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("card content missing %q:\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, "定时任务：") {
+		t.Fatalf("old title prefix must be gone: %s", content)
+	}
+	failed := BuildCronResultCard(CronNotification{
+		TaskName: "巡检", OK: false, ErrorText: "boom",
+		Schedule: "仅一次 · 2026-12-30 09:00", StartedAt: started, Duration: 65_000,
+	})
+	failedBody, _ := failed["body"].(map[string]any)
+	failedElements, _ := failedBody["elements"].([]any)
+	failedMarkdown, _ := failedElements[0].(map[string]any)
+	failedContent, _ := failedMarkdown["content"].(string)
+	if !strings.Contains(failedContent, "**状态：** 失败") || !strings.Contains(failedContent, "**本次耗时：** 1 分 5 秒") || !strings.Contains(failedContent, "boom") {
+		t.Fatalf("failed card content unexpected:\n%s", failedContent)
+	}
+}
+
 func TestNotifyCronResultMarksJournalNotification(t *testing.T) {
 	setupTestHome(t)
-	installStubLarkCLI(t)
+	logPath, _ := installStubLarkCLI(t)
 	store := NewStore()
 	enabled := true
 	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
@@ -1002,8 +1044,32 @@ func TestNotifyCronResultMarksJournalNotification(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := NotifyCronResult("每日巡检", true, "全部正常", ""); err != nil {
+	started := time.Date(2026, 12, 29, 15, 2, 30, 0, time.Local).UnixMilli()
+	if err := NotifyCronResult(CronNotification{
+		TaskName: "每日巡检", OK: true, Summary: "全部正常",
+		Schedule: "每天 09:00", StartedAt: started, Duration: 12_300,
+	}); err != nil {
 		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := string(raw)
+	for _, want := range []string{
+		"⏰ 每日巡检",
+		"**执行周期：** 每天 09:00",
+		"**开始时间：** 2026-12-29 15:02:30",
+		"**本次耗时：** 12.3 秒",
+		"**状态：** 成功",
+		"全部正常",
+	} {
+		if !strings.Contains(sent, want) {
+			t.Fatalf("cron card missing %q:\n%s", want, sent)
+		}
+	}
+	if strings.Contains(sent, "定时任务：") {
+		t.Fatalf("old title prefix must be gone:\n%s", sent)
 	}
 	events, err := ReadJournal(FeishuMainSessionID)
 	if err != nil {

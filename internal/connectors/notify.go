@@ -1,12 +1,59 @@
 package connectors
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"time"
 )
 
+// CronNotification carries one scheduled-task run's result and context for its
+// Feishu card. Schedule is already rendered as human-readable copy by the
+// automation package so connectors stays free of automation internals.
+type CronNotification struct {
+	TaskName  string
+	OK        bool
+	Summary   string
+	ErrorText string
+	Schedule  string
+	StartedAt int64
+	Duration  int64
+}
+
+// BuildCronResultCard builds the Feishu card for one scheduled-task run.
+func BuildCronResultCard(notice CronNotification) map[string]any {
+	status := "成功"
+	body := strings.TrimSpace(notice.Summary)
+	if !notice.OK {
+		status = "失败"
+		if strings.TrimSpace(notice.ErrorText) != "" {
+			body = strings.TrimSpace(notice.ErrorText)
+		}
+	}
+	if body == "" {
+		body = "（没有返回内容）"
+	}
+	if runes := []rune(body); len(runes) > 800 {
+		body = string(runes[:800]) + "…"
+	}
+	name := strings.TrimSpace(notice.TaskName)
+	if name == "" {
+		name = "定时任务"
+	}
+	schedule := strings.TrimSpace(notice.Schedule)
+	if schedule == "" {
+		schedule = "—"
+	}
+	header := "**执行周期：** " + schedule + "\n" +
+		"**开始时间：** " + formatCronStart(notice.StartedAt) + "\n" +
+		"**本次耗时：** " + formatCronDuration(notice.Duration) + "\n" +
+		"**状态：** " + status
+	text := header + "\n\n" + body + "\n\n打开 OpenSider 查看完整结果。"
+	return BuildMarkdownCard("⏰ "+name, text)
+}
+
 // NotifyCronResult sends a private Feishu notification for a scheduled task run when Feishu is enabled.
-func NotifyCronResult(taskName string, ok bool, summary, errText string) error {
+func NotifyCronResult(notice CronNotification) error {
 	store := NewStore()
 	connector, err := store.Get(IDFeishu)
 	if err != nil || !connector.Enabled || !store.IsConfigured(*connector) {
@@ -21,12 +68,16 @@ func NotifyCronResult(taskName string, ok bool, summary, errText string) error {
 	if profile == "" || owner == "" {
 		return nil
 	}
+	name := strings.TrimSpace(notice.TaskName)
+	if name == "" {
+		name = "定时任务"
+	}
 	status := "成功"
-	body := strings.TrimSpace(summary)
-	if !ok {
+	body := strings.TrimSpace(notice.Summary)
+	if !notice.OK {
 		status = "失败"
-		if strings.TrimSpace(errText) != "" {
-			body = strings.TrimSpace(errText)
+		if strings.TrimSpace(notice.ErrorText) != "" {
+			body = strings.TrimSpace(notice.ErrorText)
 		}
 	}
 	if body == "" {
@@ -35,12 +86,7 @@ func NotifyCronResult(taskName string, ok bool, summary, errText string) error {
 	if runes := []rune(body); len(runes) > 800 {
 		body = string(runes[:800]) + "…"
 	}
-	name := strings.TrimSpace(taskName)
-	if name == "" {
-		name = "定时任务"
-	}
-	text := "**状态：** " + status + "\n\n" + body + "\n\n打开 OpenSider 查看完整结果。"
-	card := BuildMarkdownCard("定时任务："+name, text)
+	card := BuildCronResultCard(notice)
 	chatID := ""
 	if state != nil {
 		chatID = state.MainChatID
@@ -64,6 +110,41 @@ func NotifyCronResult(taskName string, ok bool, summary, errText string) error {
 		CreatedAt: message.CreatedAt,
 	})
 	return nil
+}
+
+func formatCronStart(ms int64) string {
+	if ms <= 0 {
+		return "—"
+	}
+	return time.UnixMilli(ms).In(time.Local).Format("2006-01-02 15:04:05")
+}
+
+func formatCronDuration(ms int64) string {
+	if ms < 0 {
+		ms = 0
+	}
+	if ms < 60_000 {
+		return fmt.Sprintf("%.1f 秒", float64(ms)/1000)
+	}
+	totalSeconds := int64(math.Round(float64(ms) / 1000))
+	minutes := totalSeconds / 60
+	seconds := totalSeconds % 60
+	if minutes < 60 {
+		if seconds == 0 {
+			return fmt.Sprintf("%d 分钟", minutes)
+		}
+		return fmt.Sprintf("%d 分 %d 秒", minutes, seconds)
+	}
+	hours := minutes / 60
+	minutes %= 60
+	switch {
+	case minutes == 0 && seconds == 0:
+		return fmt.Sprintf("%d 小时", hours)
+	case seconds == 0:
+		return fmt.Sprintf("%d 小时 %d 分钟", hours, minutes)
+	default:
+		return fmt.Sprintf("%d 小时 %d 分 %d 秒", hours, minutes, seconds)
+	}
 }
 
 const (
