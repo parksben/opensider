@@ -5660,7 +5660,7 @@ export function App() {
                       }}
                       onPlan={(accepted) => void replyFeishuInteraction(item, accepted ? "accept" : "reject")}
                     />
-                    <button type="button" onClick={() => void replyFeishuInteraction(item, "cancel")} className="mb-2 rounded-md border border-[var(--line)] px-2.5 py-1 text-[12px] text-[var(--muted)]">{t(locale, "cancel")}</button>
+                    <button type="button" onClick={() => void replyFeishuInteraction(item, "cancel")} className="mb-2 rounded-md border border-[var(--line)] px-2.5 py-1 text-[12px] text-[var(--muted)]">{t(locale, "connectorsCancel")}</button>
                   </div>
                 ))}
                 <PermissionBar
