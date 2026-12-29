@@ -1625,3 +1625,7 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 - Delivery changed by user request: after verification publish browser v0.11.3 and VS Code v0.6.3, then locally install both releases.
 
 - Daemon turns use a fresh ACP session and reconstruct prior conversation from the ordered journal (existing context budget applies), avoiding stale shared ACP persistence or session/load fallback. This intentionally prioritizes cross-end history correctness over reuse; retained user/assistant history is canonical, while transient tool traces are not replayed to the Agent.
+
+## Release 0.11.3
+
+Publish verified conversation branch isolation, ordered UI/Feishu history and accepted-message scrolling using local multi-platform builds; install macOS arm64 locally.
