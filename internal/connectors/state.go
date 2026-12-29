@@ -27,8 +27,11 @@ type FeishuBinding struct {
 	Cwd                string            `json:"cwd,omitempty"`
 	ProviderID         string            `json:"providerId,omitempty"`
 	ModelID            string            `json:"modelId,omitempty"`
+	OptionValues       map[string]string `json:"optionValues,omitempty"`
+	ConfigRevision     int64             `json:"configRevision,omitempty"`
 	ACPSessionID       string            `json:"acpSessionId,omitempty"`
 	ACPSessionProvider string            `json:"acpSessionProvider,omitempty"`
+	NeedsContext       bool              `json:"needsContext,omitempty"`
 	RespondToAll       bool              `json:"respondToAll"`
 	RespondToOthers    bool              `json:"respondToOthers"`
 	MemberCount        int               `json:"memberCount"`
@@ -49,6 +52,7 @@ type FeishuState struct {
 	MainProviderID         string                    `json:"mainProviderId,omitempty"`
 	MainModelID            string                    `json:"mainModelId,omitempty"`
 	MainOptionValues       map[string]string         `json:"mainOptionValues,omitempty"`
+	MainConfigRevision     int64                     `json:"mainConfigRevision,omitempty"`
 	MainACPSessionID       string                    `json:"mainAcpSessionId,omitempty"`
 	MainACPSessionProvider string                    `json:"mainAcpSessionProvider,omitempty"`
 	MainNeedsContext       bool                      `json:"mainNeedsContext,omitempty"`
@@ -184,6 +188,7 @@ func DetachBindingFromSession(state *FeishuState, binding *FeishuBinding) *Feish
 	binding.Cwd = ""
 	binding.ProviderID = ""
 	binding.ModelID = ""
+	binding.OptionValues = nil
 	binding.ACPSessionID = ""
 	binding.ACPSessionProvider = ""
 	binding.UpdatedAt = time.Now().UnixMilli()

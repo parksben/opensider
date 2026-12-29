@@ -20,6 +20,7 @@ import (
 
 	"github.com/parksben/opensider/internal/log"
 	"github.com/parksben/opensider/internal/paths"
+	"github.com/parksben/opensider/internal/sessionctl"
 )
 
 var errDaemonAlreadyRunning = errors.New("connector daemon already running")
@@ -91,8 +92,9 @@ type Daemon struct {
 	pending          map[string]*pendingInteraction
 	pendingByMessage map[string]string
 
-	lockRelease    func()
-	groupPollEvery time.Duration
+	lockRelease        func()
+	groupPollEvery     time.Duration
+	sessionControlRoot string
 }
 
 func NewDaemon() *Daemon {
@@ -123,6 +125,12 @@ func RunDaemon() int {
 	d := NewDaemon()
 	d.lockRelease = release
 	defer release()
+	d.sessionControlRoot = connectorSessionControlDir()
+	if err := sessionctl.WatchAt(d.ctx, d.sessionControlRoot, func(cmd sessionctl.Command) {
+		go d.handleSessionControlCommand(cmd)
+	}); err != nil {
+		log.Log("connectors: watch session control failed: " + err.Error())
+	}
 	server, err := StartIPCServer(d.handleIPC)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "connectors daemon:", err)
@@ -548,14 +556,20 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		return IPCMessage{OK: true, Data: encodeData(map[string]any{"bindings": bindingsSlice(state), "removed": removed})}
 	case "feishu.mainPrompt":
 		var payload struct {
-			Text       string `json:"text"`
-			MessageID  string `json:"messageId"`
-			ProviderID string `json:"providerId"`
-			ModelID    string `json:"modelId"`
-			Cwd        string `json:"cwd"`
+			Text         string            `json:"text"`
+			MessageID    string            `json:"messageId"`
+			ProviderID   string            `json:"providerId"`
+			ModelID      string            `json:"modelId"`
+			OptionValues map[string]string `json:"optionValues"`
+			Cwd          string            `json:"cwd"`
 		}
 		if err := decodeData(req.Payload, &payload); err != nil {
 			return IPCMessage{Error: err.Error()}
+		}
+		if payload.ProviderID != "" || payload.ModelID != "" || payload.OptionValues != nil {
+			if _, err := d.syncMainConfig("", "", payload.ProviderID, payload.ModelID, payload.Cwd, payload.OptionValues); err != nil {
+				return IPCMessage{Error: err.Error()}
+			}
 		}
 		if err := d.enqueueMainPrompt(payload.Text, payload.MessageID, payload.ProviderID, payload.ModelID, payload.Cwd); err != nil {
 			return IPCMessage{Error: err.Error()}
@@ -585,6 +599,27 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 			return IPCMessage{Error: err.Error()}
 		}
 		return IPCMessage{OK: true, Data: encodeData(result)}
+	case "feishu.sessionConfig":
+		var payload struct {
+			SessionID    string            `json:"sessionId"`
+			ProviderID   string            `json:"providerId"`
+			ModelID      string            `json:"modelId"`
+			OptionValues map[string]string `json:"optionValues"`
+			Revision     int64             `json:"revision"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		result, err := d.syncSessionConfigFromPanel(payload.SessionID, payload.ProviderID, payload.ModelID, payload.OptionValues, payload.Revision)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		state, _ := LoadFeishuState()
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{
+			"result":   result,
+			"status":   d.statusPayload(),
+			"bindings": bindingsSlice(state),
+		})}
 	case "feishu.mainConfig":
 		var payload struct {
 			ProviderID   string            `json:"providerId"`
@@ -637,7 +672,8 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 	trimmedProvider := strings.TrimSpace(providerID)
 	trimmedModel := strings.TrimSpace(modelID)
 	modelChanged := false
-	if trimmedProvider != "" && state.MainProviderID != trimmedProvider {
+	providerChanged := trimmedProvider != "" && state.MainProviderID != trimmedProvider
+	if providerChanged {
 		state.MainProviderID = trimmedProvider
 		state.MainACPSessionID = ""
 		state.MainACPSessionProvider = ""
@@ -662,7 +698,7 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 			state.MainOptionValues = cleaned
 			changed = true
 		}
-	} else if modelChanged && len(state.MainOptionValues) > 0 {
+	} else if (providerChanged || modelChanged) && len(state.MainOptionValues) > 0 {
 		state.MainOptionValues = nil
 		changed = true
 	}
@@ -671,9 +707,17 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 		changed = true
 	}
 	if changed {
+		state.MainConfigRevision++
 		if err := SaveFeishuState(state); err != nil {
 			return nil, err
 		}
+		d.broadcastEvent("feishu.sessionConfig", map[string]any{
+			"sessionId":    FeishuMainSessionID,
+			"providerId":   state.MainProviderID,
+			"modelId":      state.MainModelID,
+			"optionValues": state.MainOptionValues,
+			"revision":     state.MainConfigRevision,
+		})
 	}
 	return state, nil
 }

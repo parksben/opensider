@@ -25,6 +25,7 @@ type Options struct {
 	SessionID    string
 	ModelID      string
 	OptionValues map[string]string
+	Env          map[string]string
 	Prompt       string
 	Timeout      time.Duration
 	Interactive  InteractionHook
@@ -296,11 +297,18 @@ func Run(parent context.Context, opts Options) Result {
 			}
 		},
 	}
+	env := make(map[string]string, len(agent.Profile.Env)+len(opts.Env))
+	for k, v := range agent.Profile.Env {
+		env[k] = v
+	}
+	for k, v := range opts.Env {
+		env[k] = v
+	}
 	client = acp.New(acp.Launch{
 		Command: agent.Command,
 		Args:    agent.Args,
 		Cwd:     cwd,
-		Env:     agent.Profile.Env,
+		Env:     env,
 		Auth:    agent.Profile.Auth,
 		Profile: agent.Profile,
 	}, handlers)

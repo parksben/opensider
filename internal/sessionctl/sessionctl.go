@@ -56,20 +56,30 @@ func NewID() string {
 }
 
 func WriteCommand(cmd Command) error {
+	return WriteCommandAt(paths.SessionControlRoot(), cmd)
+}
+
+func WriteCommandAt(root string, cmd Command) error {
+	if strings.TrimSpace(root) == "" {
+		root = paths.SessionControlRoot()
+	}
 	if strings.TrimSpace(cmd.ID) == "" {
 		cmd.ID = NewID()
 	}
 	if cmd.CreatedAt.IsZero() {
 		cmd.CreatedAt = time.Now().UTC()
 	}
-	if err := ensureDirs(); err != nil {
+	if strings.TrimSpace(cmd.Root) == "" {
+		cmd.Root = root
+	}
+	if err := ensureDirsAt(root); err != nil {
 		return err
 	}
 	raw, err := json.MarshalIndent(cmd, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(CommandsDir(), cmd.ID+".json"), append(raw, '\n'))
+	return writeAtomic(filepath.Join(CommandsDirAt(root), cmd.ID+".json"), append(raw, '\n'))
 }
 
 func WriteResult(res Result) error { return WriteResultAt(paths.SessionControlRoot(), res) }
@@ -89,7 +99,14 @@ func WriteResultAt(root string, res Result) error {
 }
 
 func WaitResult(id string, timeout time.Duration) (Result, error) {
-	path := filepath.Join(ResultsDir(), id+".json")
+	return WaitResultAt(paths.SessionControlRoot(), id, timeout)
+}
+
+func WaitResultAt(root, id string, timeout time.Duration) (Result, error) {
+	if strings.TrimSpace(root) == "" {
+		root = paths.SessionControlRoot()
+	}
+	path := filepath.Join(ResultsDirAt(root), id+".json")
 	deadline := time.Now().Add(timeout)
 	for {
 		raw, err := os.ReadFile(path)
@@ -101,7 +118,7 @@ func WaitResult(id string, timeout time.Duration) (Result, error) {
 			}
 		}
 		if !time.Now().Before(deadline) {
-			_ = os.Remove(filepath.Join(CommandsDir(), id+".json"))
+			_ = os.Remove(filepath.Join(CommandsDirAt(root), id+".json"))
 			return Result{}, ErrTimeout
 		}
 		time.Sleep(100 * time.Millisecond)

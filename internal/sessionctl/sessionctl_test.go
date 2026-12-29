@@ -59,3 +59,37 @@ func TestWaitResultTimeoutRemovesPendingCommand(t *testing.T) {
 		t.Fatalf("pending command should be removed on timeout, stat err=%v", err)
 	}
 }
+
+func TestWatchAtUsesScopedRoot(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	seen := make(chan Command, 1)
+	if err := WatchAt(ctx, root, func(cmd Command) {
+		seen <- cmd
+		if err := WriteResultAt(cmd.Root, Result{ID: cmd.ID, OK: true, Data: map[string]any{"scoped": true}}); err != nil {
+			t.Errorf("write result: %v", err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := Command{ID: "scoped-1", Action: "config", Args: map[string]any{"id": "s-1"}, CreatedAt: time.Now().UTC()}
+	if err := WriteCommandAt(root, cmd); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-seen:
+		if got.Root != root {
+			t.Fatalf("command root = %q, want %q", got.Root, root)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("watcher did not observe scoped command")
+	}
+	res, err := WaitResultAt(root, cmd.ID, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || res.ID != cmd.ID {
+		t.Fatalf("unexpected result: %#v", res)
+	}
+}

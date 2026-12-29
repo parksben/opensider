@@ -2,8 +2,10 @@ package host
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/parksben/opensider/internal/acp"
+	"github.com/parksben/opensider/internal/detect"
 	"github.com/parksben/opensider/internal/log"
 	"github.com/parksben/opensider/internal/models"
 	"github.com/parksben/opensider/internal/paths"
@@ -24,22 +26,32 @@ func cloneSessionOptions(options []sessioncfg.Option) []sessioncfg.Option {
 	return out
 }
 
-func (h *Host) cacheModelOptionsLocked(modelID string, options []sessioncfg.Option) {
-	if modelID == "" {
+func (h *Host) cacheModelOptionsForLocked(p *providerState, modelID string, options []sessioncfg.Option) {
+	if p == nil || modelID == "" {
 		return
 	}
-	if h.modelOptions == nil {
-		h.modelOptions = map[string][]sessioncfg.Option{}
+	if p.modelOptions == nil {
+		p.modelOptions = map[string][]sessioncfg.Option{}
 	}
-	h.modelOptions[modelID] = cloneSessionOptions(pushableOptions(options))
+	p.modelOptions[modelID] = cloneSessionOptions(pushableOptions(options))
 }
 
-func (h *Host) preparedRuntime() *acpRuntime {
+func (h *Host) preparedRuntimeFor(providerID string) *acpRuntime {
+	id := strings.TrimSpace(providerID)
 	h.mu.Lock()
 	runtimes := append([]*acpRuntime{}, h.runtimes...)
 	h.mu.Unlock()
+	// Prefer the active provider when no explicit provider was supplied.
+	if id == "" {
+		h.mu.Lock()
+		id = h.activeProvider
+		h.mu.Unlock()
+	}
 	for _, runtime := range runtimes {
 		if runtime == nil || runtime.utility || runtime.client == nil || runtime.prepared == nil {
+			continue
+		}
+		if id != "" && runtimeProviderID(runtime, id) != id {
 			continue
 		}
 		if h.isPrompting(runtime) {
@@ -53,37 +65,51 @@ func (h *Host) preparedRuntime() *acpRuntime {
 	return nil
 }
 
-func (h *Host) publishCachedAgentOptions(modelID string) bool {
+func (h *Host) publishCachedAgentOptions(providerID, modelID string) bool {
 	if modelID == "" {
 		return false
 	}
 	h.mu.Lock()
-	cached, ok := h.modelOptions[modelID]
-	if !ok || h.catalog.CurrentID != modelID {
+	p := h.stateForLocked(providerID)
+	if p == nil {
+		h.mu.Unlock()
+		return false
+	}
+	cached, ok := p.modelOptions[modelID]
+	if !ok || p.catalog.CurrentID != modelID {
 		h.mu.Unlock()
 		return false
 	}
 	options := cloneSessionOptions(cached)
-	pinned := h.pinnedOptions[modelID]
+	pinned := p.pinnedOptions[modelID]
 	for i := range options {
 		if value := pinned[options[i].ID]; value != "" && options[i].Accepts(value) {
 			options[i].Current = value
 		}
 	}
-	h.agentOptions = options
-	h.agentModelID = modelID
+	p.agentOptions = options
+	p.agentModelID = modelID
+	if h.activeProvider == providerID {
+		h.agentOptions = options
+		h.agentModelID = modelID
+	}
 	h.mu.Unlock()
-	h.sendAgentOptions()
+	h.sendAgentOptionsFor(providerID)
 	return true
 }
 
-func (h *Host) applyVirtualModel(modelID string) {
+func (h *Host) applyVirtualModel(modelID, providerID string) {
 	if modelID == "" || models.IsUnsetModel(modelID) {
 		return
 	}
+	if strings.TrimSpace(providerID) == "" {
+		h.mu.Lock()
+		providerID = h.activeProvider
+		h.mu.Unlock()
+	}
 	applied := false
 	_ = h.enqueueSessionOp(func() error {
-		runtime := h.preparedRuntime()
+		runtime := h.preparedRuntimeFor(providerID)
 		if runtime == nil {
 			return nil
 		}
@@ -97,19 +123,19 @@ func (h *Host) applyVirtualModel(modelID string) {
 	if applied {
 		return
 	}
-	if h.publishCachedAgentOptions(modelID) {
+	if h.publishCachedAgentOptions(providerID, modelID) {
 		return
 	}
-	h.startOptionsProbe(modelID)
+	h.startOptionsProbe(modelID, providerID)
 }
 
-func (h *Host) applyVirtualAgentOption(model, configID, value string) bool {
+func (h *Host) applyVirtualAgentOption(model, configID, value, providerID string) bool {
 	if model == "" || configID == "" || value == "" {
 		return false
 	}
 	applied := false
 	_ = h.enqueueSessionOp(func() error {
-		runtime := h.preparedRuntime()
+		runtime := h.preparedRuntimeFor(providerID)
 		if runtime == nil || runtime.client == nil {
 			return nil
 		}
@@ -130,7 +156,12 @@ func (h *Host) applyVirtualAgentOption(model, configID, value string) bool {
 		return true
 	}
 	h.mu.Lock()
-	cached, ok := h.modelOptions[model]
+	p := h.stateForLocked(providerID)
+	if p == nil {
+		h.mu.Unlock()
+		return false
+	}
+	cached, ok := p.modelOptions[model]
 	if ok {
 		updated := cloneSessionOptions(cached)
 		changed := false
@@ -141,58 +172,77 @@ func (h *Host) applyVirtualAgentOption(model, configID, value string) bool {
 			}
 		}
 		if changed {
-			h.modelOptions[model] = updated
+			p.modelOptions[model] = updated
 			h.mu.Unlock()
-			return h.publishCachedAgentOptions(model)
+			return h.publishCachedAgentOptions(providerID, model)
 		}
 	}
 	h.mu.Unlock()
 	return false
 }
 
-func (h *Host) startOptionsProbe(modelID string) {
+func (h *Host) startOptionsProbe(modelID, providerID string) {
 	if modelID == "" || models.IsUnsetModel(modelID) {
 		return
 	}
-	h.optionsProbeMu.Lock()
-	if h.optionsProbeActive {
-		h.optionsProbeNext = modelID
-		h.optionsProbeMu.Unlock()
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	if p == nil {
+		h.mu.Unlock()
 		return
 	}
-	h.optionsProbeActive = true
-	h.optionsProbeMu.Unlock()
+	if p.optionsProbeActive {
+		p.optionsProbeNext = modelID
+		h.mu.Unlock()
+		return
+	}
+	p.optionsProbeActive = true
+	h.mu.Unlock()
 	go func(first string) {
 		model := first
 		for model != "" {
-			h.probeModelOptions(model)
-			h.optionsProbeMu.Lock()
-			next := h.optionsProbeNext
-			h.optionsProbeNext = ""
-			if next == "" {
-				h.mu.Lock()
-				desired := h.catalog.CurrentID
-				_, cached := h.modelOptions[desired]
-				h.mu.Unlock()
-				if desired != "" && !models.IsUnsetModel(desired) && desired != model && !cached {
-					next = desired
+			h.probeModelOptions(model, providerID)
+			h.mu.Lock()
+			p := h.stateForLocked(providerID)
+			next := ""
+			if p != nil {
+				next = p.optionsProbeNext
+				p.optionsProbeNext = ""
+				if next == "" {
+					desired := p.catalog.CurrentID
+					_, cached := p.modelOptions[desired]
+					if desired != "" && !models.IsUnsetModel(desired) && desired != model && !cached {
+						next = desired
+					}
+				}
+				if next == "" {
+					p.optionsProbeActive = false
 				}
 			}
-			if next == "" {
-				h.optionsProbeActive = false
-			}
-			h.optionsProbeMu.Unlock()
+			h.mu.Unlock()
 			model = next
 		}
 	}(modelID)
 }
 
-func (h *Host) startProbeClient() (*acp.Client, error) {
+func (h *Host) startProbeClient(providerID string) (*acp.Client, error) {
 	h.mu.Lock()
-	agent := h.currentAgent
+	p := h.stateForLocked(providerID)
+	var agent *detect.ResolvedAgent
 	policy := h.currentPolicy
-	pinnedMode := h.pinnedMode
-	pinnedOptions := h.pinnedOptions
+	var pinnedMode string
+	var pinnedOptions map[string]map[string]string
+	if p != nil {
+		agent = p.agent
+		pinnedMode = p.pinnedMode
+		pinnedOptions = p.pinnedOptions
+		if p.policy != "" {
+			policy = p.policy
+		}
+	}
+	if agent == nil {
+		agent = h.currentAgent
+	}
 	h.mu.Unlock()
 	if agent == nil {
 		return nil, errors.New("no agent selected")
@@ -218,23 +268,32 @@ func (h *Host) startProbeClient() (*acp.Client, error) {
 	return client, nil
 }
 
-func (h *Host) probeModelOptions(modelID string) {
+func (h *Host) probeModelOptions(modelID, providerID string) {
 	h.mu.Lock()
-	seq := h.connectSeq
-	ready := h.hostState == "ready" && h.currentAgent != nil
-	configID := h.catalog.ModelConfigID
-	desired := h.catalog.CurrentID
+	p := h.stateForLocked(providerID)
+	if p == nil {
+		h.mu.Unlock()
+		return
+	}
+	seq := p.connectSeq
+	ready := p.agent != nil
+	configID := p.catalog.ModelConfigID
+	desired := p.catalog.CurrentID
 	h.mu.Unlock()
 	if !ready || desired != modelID {
 		return
 	}
-	client, err := h.startProbeClient()
+	client, err := h.startProbeClient(providerID)
 	if err != nil {
 		log.Log("model options probe skipped: " + err.Error())
 		return
 	}
 	defer client.Stop()
-	if h.connectInvalid(seq) {
+	h.mu.Lock()
+	p = h.stateForLocked(providerID)
+	stale := p == nil || p.connectSeq != seq
+	h.mu.Unlock()
+	if stale {
 		return
 	}
 	if _, err := client.CreateSession(); err != nil {
@@ -250,11 +309,12 @@ func (h *Host) probeModelOptions(modelID string) {
 	}
 	options := client.SessionOptions()
 	h.mu.Lock()
-	if h.connectSeq != seq || h.hostState != "ready" {
+	p = h.stateForLocked(providerID)
+	if p == nil || p.connectSeq != seq {
 		h.mu.Unlock()
 		return
 	}
-	h.cacheModelOptionsLocked(modelID, options)
+	h.cacheModelOptionsForLocked(p, modelID, options)
 	h.mu.Unlock()
-	h.publishCachedAgentOptions(modelID)
+	h.publishCachedAgentOptions(providerID, modelID)
 }

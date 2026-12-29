@@ -498,28 +498,28 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		h.sendConnectorResult(requestID, command, status, nil)
 		return nil
 	case "clientConfig":
-		cfg := map[string]string{}
-		if v := strings.TrimSpace(str(payload["providerId"])); v != "" {
-			cfg["providerId"] = v
+		cwd := strings.TrimSpace(str(payload["cwd"]))
+		if cwd == "" {
+			cwd = paths.WorkspaceDir()
 		}
-		if v := strings.TrimSpace(str(payload["modelId"])); v != "" {
-			cfg["modelId"] = v
+		h.connectorMu.Lock()
+		if h.connectorClientConfig == nil {
+			h.connectorClientConfig = map[string]string{}
 		}
-		if v := strings.TrimSpace(str(payload["cwd"])); v != "" {
-			cfg["cwd"] = v
-		} else if dir := paths.WorkspaceDir(); dir != "" {
-			cfg["cwd"] = dir
-		}
+		// Replace the cached selection wholesale: an empty model must clear the
+		// previous value instead of silently reusing the old Agent's model.
+		h.connectorClientConfig["providerId"] = strings.TrimSpace(str(payload["providerId"]))
+		h.connectorClientConfig["modelId"] = strings.TrimSpace(str(payload["modelId"]))
+		h.connectorClientConfig["cwd"] = cwd
 		if raw, ok := payload["optionValues"]; ok {
 			options := optionValuesFromAny(raw)
 			if options == nil {
 				options = map[string]string{}
 			}
-			h.connectorMu.Lock()
 			h.connectorMainOptions = options
-			h.connectorMu.Unlock()
 		}
-		h.syncConnectorMainConfig(cfg)
+		h.connectorMu.Unlock()
+		h.syncConnectorMainConfig(nil)
 		h.sendConnectorResult(requestID, command, nil, nil)
 		return nil
 	case "feishu.createGroup":
@@ -986,15 +986,25 @@ func (h *Host) runMeegleOnboarding(ctx context.Context, hostName string) {
 	h.sendConnectorsState()
 }
 
-func (h *Host) connectorPromptPreamble() string {
+func (h *Host) connectorPromptPreamble(runtime *acpRuntime, localSessionID string) string {
 	h.mu.Lock()
+	providerID := runtimeProviderID(runtime, h.activeProvider)
+	p := h.stateForLocked(providerID)
 	driverName := ""
-	if h.currentAgent != nil {
-		driverName = h.currentAgent.Profile.Name
-	}
 	modelName := ""
-	if h.catalog.CurrentID != "" && !strings.EqualFold(h.catalog.CurrentID, "auto") {
+	if p != nil {
+		if p.agent != nil {
+			driverName = p.agent.Profile.Name
+		}
+		modelName = p.catalog.CurrentID
+	} else {
+		if h.currentAgent != nil {
+			driverName = h.currentAgent.Profile.Name
+		}
 		modelName = h.catalog.CurrentID
+	}
+	if strings.EqualFold(modelName, "auto") {
+		modelName = ""
 	}
 	h.mu.Unlock()
 	preamble := strings.TrimSpace(connectors.PromptPreamble(paths.RuntimeBinaryPath(), driverName, modelName))
@@ -1003,6 +1013,12 @@ func (h *Host) connectorPromptPreamble() string {
 			preamble += "\n\n"
 		}
 		preamble += extra
+	}
+	if cfg := h.sessionConfigPromptPreamble(localSessionID); cfg != "" {
+		if preamble != "" {
+			preamble += "\n\n"
+		}
+		preamble += cfg
 	}
 	if preamble == "" {
 		return ""

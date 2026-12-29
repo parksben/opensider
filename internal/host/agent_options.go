@@ -21,15 +21,41 @@ import (
 
 func (h *Host) sendAgentOptions() {
 	h.mu.Lock()
-	options := pushableOptions(h.agentOptions)
-	modelID := h.agentModelID
+	providerID := h.activeProvider
+	p := h.stateForLocked(providerID)
+	var options []sessioncfg.Option
+	modelID := ""
+	if p != nil {
+		options = pushableOptions(p.agentOptions)
+		modelID = p.agentModelID
+	}
 	h.mu.Unlock()
+	h.sendAgentOptionsPayload(providerID, options, modelID)
+}
+
+func (h *Host) sendAgentOptionsFor(providerID string) {
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	var options []sessioncfg.Option
+	modelID := ""
+	if p != nil {
+		options = pushableOptions(p.agentOptions)
+		modelID = p.agentModelID
+	}
+	h.mu.Unlock()
+	h.sendAgentOptionsPayload(providerID, options, modelID)
+}
+
+func (h *Host) sendAgentOptionsPayload(providerID string, options []sessioncfg.Option, modelID string) {
 	if options == nil {
 		options = []sessioncfg.Option{}
 	}
 	msg := map[string]any{"type": "agentOptions", "options": options}
 	if modelID != "" {
 		msg["modelId"] = modelID
+	}
+	if providerID != "" {
+		msg["providerId"] = providerID
 	}
 	h.send(msg)
 }
@@ -58,17 +84,26 @@ func (h *Host) refreshAgentOptions(runtime *acpRuntime) {
 	if model, ok := sessioncfg.LookupModel(options); ok {
 		modelID = model.Current
 	}
+	providerID := runtimeProviderID(runtime, h.activeProvider)
 	h.mu.Lock()
-	h.agentOptions = options
-	if modelID == "" {
-		modelID = h.catalog.CurrentID
-	}
-	if modelID != "" {
-		h.agentModelID = modelID
-		h.cacheModelOptionsLocked(modelID, options)
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.agentOptions = options
+		if modelID == "" {
+			modelID = p.catalog.CurrentID
+		}
+		if modelID != "" {
+			p.agentModelID = modelID
+			h.cacheModelOptionsForLocked(p, modelID, options)
+		}
+		if h.activeProvider == providerID {
+			h.agentOptions = p.agentOptions
+			h.agentModelID = p.agentModelID
+			h.modelOptions = p.modelOptions
+		}
 	}
 	h.mu.Unlock()
-	h.sendAgentOptions()
+	h.sendAgentOptionsFor(providerID)
 }
 
 // applyPinnedOptions 按运行中会话当前模型（没有 model 配置项时退回 Host 记录的模型）
@@ -83,10 +118,19 @@ func (h *Host) applyPinnedOptions(runtime *acpRuntime) {
 		modelID = model.Current
 	}
 	if modelID == "" {
+		providerID := runtimeProviderID(runtime, h.activeProvider)
 		h.mu.Lock()
-		modelID = h.agentModelID
-		if modelID == "" {
-			modelID = h.catalog.CurrentID
+		p := h.stateForLocked(providerID)
+		if p != nil {
+			modelID = p.agentModelID
+			if modelID == "" {
+				modelID = p.catalog.CurrentID
+			}
+		} else {
+			modelID = h.agentModelID
+			if modelID == "" {
+				modelID = h.catalog.CurrentID
+			}
 		}
 		h.mu.Unlock()
 	}
@@ -95,11 +139,19 @@ func (h *Host) applyPinnedOptions(runtime *acpRuntime) {
 
 // setAgentOption 处理用户在侧栏选的配置项值。只作用于已持有该会话的进程（与 agent.setMode
 // 同一套纪律：不去抢别的空闲进程做 session/load，那会静默换掉别人的会话绑定）。
-func (h *Host) setAgentOption(configID, value, sessionID, modelID string) error {
+func (h *Host) setAgentOption(configID, value, sessionID, modelID, providerID string) error {
 	if configID == "" || value == "" {
 		return nil
 	}
 	runtime := h.runtimeBySession(sessionID)
+	if strings.TrimSpace(providerID) == "" && runtime != nil {
+		providerID = runtimeProviderID(runtime, h.activeProvider)
+	}
+	if strings.TrimSpace(providerID) == "" {
+		h.mu.Lock()
+		providerID = h.activeProvider
+		h.mu.Unlock()
+	}
 	model := strings.TrimSpace(modelID)
 	if model == "" && runtime != nil && runtime.client != nil {
 		if option, ok := sessioncfg.LookupModel(runtime.client.SessionOptions()); ok {
@@ -107,34 +159,37 @@ func (h *Host) setAgentOption(configID, value, sessionID, modelID string) error 
 		}
 	}
 	h.mu.Lock()
-	if h.pinnedOptions == nil {
-		h.pinnedOptions = map[string]map[string]string{}
-	}
-	if model == "" {
-		model = h.agentModelID
-	}
-	if model == "" {
-		model = h.catalog.CurrentID
-	}
-	if h.pinnedOptions[model] == nil {
-		h.pinnedOptions[model] = map[string]string{}
-	}
-	h.pinnedOptions[model][configID] = value
-	pinned := clonePinnedOptions(h.pinnedOptions)
-	runtimes := append([]*acpRuntime{}, h.runtimes...)
-	h.mu.Unlock()
-	for _, rt := range runtimes {
-		if rt.client == nil || rt.utility {
-			continue
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		if p.pinnedOptions == nil {
+			p.pinnedOptions = map[string]map[string]string{}
 		}
-		rt.client.SetPinnedOptionsByModel(pinned)
+		if model == "" {
+			model = p.agentModelID
+		}
+		if model == "" {
+			model = p.catalog.CurrentID
+		}
+		if p.pinnedOptions[model] == nil {
+			p.pinnedOptions[model] = map[string]string{}
+		}
+		p.pinnedOptions[model][configID] = value
+		if h.activeProvider == providerID {
+			h.pinnedOptions = p.pinnedOptions
+		}
 	}
-	if runtime == nil || runtime.client == nil || runtime.utility {
-		if sessionID == "" && h.applyVirtualAgentOption(model, configID, value) {
+	h.mu.Unlock()
+	if runtime == nil || runtime.client == nil || runtime.utility || runtimeProviderID(runtime, providerID) != providerID {
+		if sessionID == "" && h.applyVirtualAgentOption(model, configID, value, providerID) {
 			return nil
 		}
-		// 会话还没起来：先记住，下次开会话时 applySessionOptions 会补上。
-		h.sendAgentOptions()
+		// 会话还没起来：先记住，下次开会话 / 下一轮会补上。
+		h.sendAgentOptionsFor(providerID)
+		return nil
+	}
+	if runtime.prompting {
+		// Never mutate the active turn's options; it applies before the next prompt.
+		h.sendAgentOptionsFor(providerID)
 		return nil
 	}
 	runtime.client.ApplyPinnedOptionsForModel(model)
@@ -142,18 +197,32 @@ func (h *Host) setAgentOption(configID, value, sessionID, modelID string) error 
 	return nil
 }
 
-// adoptPinnedOptions 把侧栏记住的选择交给所有 ACP 客户端：下次开会话或换模型时由
+// adoptPinnedOptions 把侧栏记住的选择交给该 Agent 的 ACP 客户端：下次开会话或换模型时由
 // applySessionOptions 应用（发现不到、或值不再合法就自动放弃，不会盲发）。
-func (h *Host) adoptPinnedOptions(values map[string]map[string]string) {
+func (h *Host) adoptPinnedOptions(values map[string]map[string]string, providerID string) {
 	pinned := normalizePinnedOptions(values)
 	h.mu.Lock()
-	h.pinnedOptions = pinned
-	runtimes := append([]*acpRuntime{}, h.runtimes...)
-	h.mu.Unlock()
-	for _, runtime := range runtimes {
-		if runtime.client == nil || runtime.utility {
+	if strings.TrimSpace(providerID) == "" {
+		providerID = h.activeProvider
+	}
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.pinnedOptions = pinned
+		if h.activeProvider == providerID {
+			h.pinnedOptions = pinned
+		}
+	}
+	var runtimes []*acpRuntime
+	for _, runtime := range h.runtimes {
+		if runtime.client == nil || runtime.utility || runtime.prompting {
 			continue
 		}
+		if runtimeProviderID(runtime, providerID) == providerID {
+			runtimes = append(runtimes, runtime)
+		}
+	}
+	h.mu.Unlock()
+	for _, runtime := range runtimes {
 		runtime.client.SetPinnedOptionsByModel(pinned)
 	}
 }
@@ -163,6 +232,8 @@ func (h *Host) adoptPinnedOptions(values map[string]map[string]string) {
 // 侧栏在 agent.connect 里已经按新的 Agent 设置好了，这里清掉就把记忆抹了。
 func (h *Host) resetAgentOptions() {
 	h.mu.Lock()
+	providerID := h.activeProvider
+	h.resetAgentOptionsForLocked(providerID)
 	h.agentOptions = nil
 	h.agentModelID = ""
 	h.modelOptions = map[string][]sessioncfg.Option{}
@@ -170,6 +241,32 @@ func (h *Host) resetAgentOptions() {
 	h.optionsProbeMu.Lock()
 	h.optionsProbeNext = ""
 	h.optionsProbeMu.Unlock()
+}
+
+func (h *Host) resetAgentOptionsFor(providerID string) {
+	h.mu.Lock()
+	h.resetAgentOptionsForLocked(providerID)
+	if h.activeProvider == providerID {
+		h.agentOptions = nil
+		h.agentModelID = ""
+		h.modelOptions = map[string][]sessioncfg.Option{}
+	}
+	h.mu.Unlock()
+	h.optionsProbeMu.Lock()
+	h.optionsProbeNext = ""
+	h.optionsProbeMu.Unlock()
+}
+
+func (h *Host) resetAgentOptionsForLocked(providerID string) {
+	p := h.stateForLocked(providerID)
+	if p == nil {
+		return
+	}
+	p.agentOptions = nil
+	p.agentModelID = ""
+	p.modelOptions = map[string][]sessioncfg.Option{}
+	p.optionsProbeActive = false
+	p.optionsProbeNext = ""
 }
 
 func clonePinnedOptions(values map[string]map[string]string) map[string]map[string]string {

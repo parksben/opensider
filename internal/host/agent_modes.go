@@ -20,16 +20,39 @@ import (
 
 func (h *Host) sendAgentModes() {
 	h.mu.Lock()
-	target := h.agentModes
-	has := h.hasAgentModes
-	pinned := h.pinnedMode
+	providerID := h.activeProvider
+	p := h.stateForLocked(providerID)
+	var target modes.Target
+	var has bool
+	var pinned string
+	if p != nil {
+		target, has, pinned = p.agentModes, p.hasAgentModes, p.pinnedMode
+	} else {
+		target, has, pinned = h.agentModes, h.hasAgentModes, h.pinnedMode
+	}
 	h.mu.Unlock()
+	h.sendAgentModesPayload(providerID, target, has, pinned)
+}
+
+func (h *Host) sendAgentModesFor(providerID string) {
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	var target modes.Target
+	var has bool
+	var pinned string
+	if p != nil {
+		target, has, pinned = p.agentModes, p.hasAgentModes, p.pinnedMode
+	}
+	h.mu.Unlock()
+	h.sendAgentModesPayload(providerID, target, has, pinned)
+}
+
+func (h *Host) sendAgentModesPayload(providerID string, target modes.Target, has bool, pinned string) {
 	options := target.Options
 	if options == nil {
 		options = []modes.Option{}
 	}
-	// available 是给侧栏的判据：少于两项等于没得切，控件不该出现。
-	h.send(map[string]any{
+	msg := map[string]any{
 		"type":      "agentModes",
 		"source":    string(target.Source),
 		"configId":  target.ConfigID,
@@ -37,7 +60,11 @@ func (h *Host) sendAgentModes() {
 		"options":   options,
 		"pinned":    pinned,
 		"available": has && len(options) > 1,
-	})
+	}
+	if providerID != "" {
+		msg["providerId"] = providerID
+	}
+	h.send(msg)
 }
 
 // refreshAgentModes 从这个进程重新发现可切换的模式并推给侧栏。
@@ -46,23 +73,53 @@ func (h *Host) refreshAgentModes(runtime *acpRuntime) {
 		return
 	}
 	target, has := runtime.client.SessionModes()
+	providerID := runtimeProviderID(runtime, h.activeProvider)
 	h.mu.Lock()
-	h.agentModes = target
-	h.hasAgentModes = has
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.agentModes = target
+		p.hasAgentModes = has
+		if h.activeProvider == providerID {
+			h.agentModes = target
+			h.hasAgentModes = has
+		}
+	} else {
+		h.agentModes = target
+		h.hasAgentModes = has
+	}
 	h.mu.Unlock()
-	h.sendAgentModes()
+	h.sendAgentModesFor(providerID)
 }
 
 // setAgentMode 处理用户在侧栏选的模式。只作用于已持有该会话的进程（与 model.set 同一套
 // 纪律：不去抢别的空闲进程做 session/load，那会静默换掉别人的会话绑定）。
-func (h *Host) setAgentMode(modeID, sessionID string) error {
-	h.mu.Lock()
-	h.pinnedMode = modeID
-	h.mu.Unlock()
+func (h *Host) setAgentMode(modeID, sessionID, providerID string) error {
 	runtime := h.runtimeBySession(sessionID)
-	if runtime == nil || runtime.client == nil {
+	if strings.TrimSpace(providerID) == "" && runtime != nil {
+		providerID = runtimeProviderID(runtime, h.activeProvider)
+	}
+	if strings.TrimSpace(providerID) == "" {
+		h.mu.Lock()
+		providerID = h.activeProvider
+		h.mu.Unlock()
+	}
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.pinnedMode = modeID
+		if h.activeProvider == providerID {
+			h.pinnedMode = modeID
+		}
+	}
+	h.mu.Unlock()
+	if runtime == nil || runtime.client == nil || runtimeProviderID(runtime, providerID) != providerID {
 		// 会话还没起来：先记住，下次开会话时 applySessionModes 会补上。
-		h.sendAgentModes()
+		h.sendAgentModesFor(providerID)
+		return nil
+	}
+	if runtime.prompting {
+		// The running turn must keep its bound mode; the switch is applied before the next prompt.
+		h.sendAgentModesFor(providerID)
 		return nil
 	}
 	runtime.client.SetPinnedMode(modeID)
@@ -73,17 +130,29 @@ func (h *Host) setAgentMode(modeID, sessionID string) error {
 	return nil
 }
 
-// adoptPinnedMode 把侧栏记住的选择交给所有 ACP 客户端：下次开会话时由
+// adoptPinnedMode 把侧栏记住的选择交给该 Agent 的 ACP 客户端：下次开会话时由
 // applySessionModes 应用（发现不到就自动放弃，不会盲发）。
-func (h *Host) adoptPinnedMode(modeID string) {
+func (h *Host) adoptPinnedMode(modeID, providerID string) {
 	h.mu.Lock()
-	h.pinnedMode = modeID
-	runtimes := append([]*acpRuntime{}, h.runtimes...)
+	if strings.TrimSpace(providerID) == "" {
+		providerID = h.activeProvider
+	}
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.pinnedMode = modeID
+		if h.activeProvider == providerID {
+			h.pinnedMode = modeID
+		}
+	}
+	var runtimes []*acpRuntime
+	for _, runtime := range h.runtimes {
+		if runtime.client != nil && runtimeProviderID(runtime, providerID) == providerID {
+			runtimes = append(runtimes, runtime)
+		}
+	}
 	h.mu.Unlock()
 	for _, runtime := range runtimes {
-		if runtime.client != nil {
-			runtime.client.SetPinnedMode(modeID)
-		}
+		runtime.client.SetPinnedMode(modeID)
 	}
 }
 
@@ -96,7 +165,7 @@ func (h *Host) absorbSessionUpdate(update map[string]any, runtime *acpRuntime) {
 		h.noteToolCall(runtime, update)
 		h.maybeEnsurePermissions(update, runtime)
 	case "config_option_update":
-		h.absorbConfigUpdate(update)
+		h.absorbConfigUpdate(update, runtime)
 		h.refreshAgentModes(runtime)
 		h.refreshAgentOptions(runtime)
 	case "current_mode_update":
@@ -120,7 +189,7 @@ func (h *Host) openPrepared(runtime *acpRuntime) {
 		return
 	}
 	runtime.prepared = &opened
-	h.absorbSessionOptions(opened)
+	h.absorbSessionOptions(opened, runtime)
 	h.refreshAgentModes(runtime)
 	h.refreshAgentOptions(runtime)
 	log.Log("prepared session " + opened.SessionID)
@@ -149,8 +218,28 @@ func (h *Host) takePrepared(runtime *acpRuntime, wantID string) (acp.SessionOpen
 // resetAgentModes 换 Agent 时清空：模式集合是每家引擎自己的，不能串。
 func (h *Host) resetAgentModes() {
 	h.mu.Lock()
+	providerID := h.activeProvider
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.agentModes = modes.Target{}
+		p.hasAgentModes = false
+	}
 	h.agentModes = modes.Target{}
 	h.hasAgentModes = false
+	h.mu.Unlock()
+}
+
+func (h *Host) resetAgentModesFor(providerID string) {
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.agentModes = modes.Target{}
+		p.hasAgentModes = false
+	}
+	if h.activeProvider == providerID {
+		h.agentModes = modes.Target{}
+		h.hasAgentModes = false
+	}
 	h.mu.Unlock()
 }
 

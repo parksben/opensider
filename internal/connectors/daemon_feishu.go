@@ -1387,7 +1387,22 @@ func (d *Daemon) processTask(task *chatTask) {
 			acpSessionID = state.MainACPSessionID
 		}
 	}
+	optionValues := map[string]string(nil)
+	if task.Kind == "main" && state != nil && len(state.MainOptionValues) > 0 {
+		if strings.TrimSpace(modelID) == "" || strings.TrimSpace(modelID) == strings.TrimSpace(state.MainModelID) {
+			optionValues = cloneStringMap(state.MainOptionValues)
+		}
+	} else if task.Kind == "group" && bindingSnapshot != nil && len(bindingSnapshot.OptionValues) > 0 {
+		if strings.TrimSpace(modelID) == "" || strings.TrimSpace(modelID) == strings.TrimSpace(bindingSnapshot.ModelID) {
+			optionValues = cloneStringMap(bindingSnapshot.OptionValues)
+		}
+	}
+	if configSkill := SessionConfigSkill(paths.RuntimeBinaryPath(), sessionID, agent.Profile.ID, modelID, optionValues); configSkill != "" {
+		preamble = strings.TrimSpace(preamble + "\n\n" + configSkill)
+		prompt = preamble + "\n\n" + feishuGroupPromptContext(task, bindingSnapshot) + userPrompt
+	}
 	injectedMainContext := false
+	injectedGroupContext := false
 	mainNoticeLastID := ""
 	if task.Kind == "main" && acpSessionID == "" && state != nil && state.MainNeedsContext {
 		injectedMainContext = true
@@ -1395,6 +1410,14 @@ func (d *Daemon) processTask(task *chatTask) {
 			mainNoticeLastID = latestMainNoticeID(events, task.MessageID)
 			if contextText := BuildJournalContext(events, task.MessageID); contextText != "" {
 				prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + userPrompt
+			}
+		}
+	}
+	if task.Kind == "group" && acpSessionID == "" && bindingSnapshot != nil && bindingSnapshot.NeedsContext {
+		if events, readErr := ReadJournal(task.SessionID); readErr == nil {
+			if contextText := BuildJournalContext(events, task.MessageID); contextText != "" {
+				prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + userPrompt
+				injectedGroupContext = true
 			}
 		}
 	}
@@ -1411,11 +1434,9 @@ func (d *Daemon) processTask(task *chatTask) {
 	}
 	interactive := d.makeInteractionHook(profile, task.ReplyChatID, task.UserID, task.Kind, task.Allowed)
 	providerID := agent.Profile.ID
-	optionValues := map[string]string(nil)
-	if task.Kind == "main" && state != nil && len(state.MainOptionValues) > 0 {
-		if strings.TrimSpace(modelID) == "" || strings.TrimSpace(modelID) == strings.TrimSpace(state.MainModelID) {
-			optionValues = state.MainOptionValues
-		}
+	controlEnv := map[string]string(nil)
+	if d.sessionControlRoot != "" {
+		controlEnv = map[string]string{"OPENSIDER_SESSION_CONTROL_DIR": d.sessionControlRoot}
 	}
 	result := agentrun.Run(taskCtx, agentrun.Options{
 		ProviderID:   providerID,
@@ -1424,6 +1445,7 @@ func (d *Daemon) processTask(task *chatTask) {
 		SessionID:    acpSessionID,
 		ModelID:      modelID,
 		OptionValues: optionValues,
+		Env:          controlEnv,
 		Prompt:       prompt,
 		Interactive:  interactive,
 		OnUpdate: func(update map[string]any, _ string) {
@@ -1453,6 +1475,12 @@ func (d *Daemon) processTask(task *chatTask) {
 			if injectedMainContext && latest.MainNeedsContext {
 				latest.MainNeedsContext = false
 				changed = true
+			}
+			if injectedGroupContext {
+				if binding := BindingBySession(latest, task.SessionID); binding != nil && binding.NeedsContext {
+					binding.NeedsContext = false
+					changed = true
+				}
 			}
 			if mainNoticeLastID != "" && result.Err == nil && latest.MainLastNoticeID != mainNoticeLastID {
 				latest.MainLastNoticeID = mainNoticeLastID
@@ -1568,6 +1596,9 @@ func (d *Daemon) updateChatSessionID(task *chatTask, providerID, modelID, cwd, a
 		return
 	}
 	if task.Kind == "main" {
+		if state.MainProviderID != "" && state.MainProviderID != providerID {
+			return
+		}
 		if state.MainACPSessionID == acpSessionID && state.MainACPSessionProvider == providerID {
 			return
 		}
@@ -1598,6 +1629,9 @@ func (d *Daemon) updateChatSessionID(task *chatTask, providerID, modelID, cwd, a
 	}
 	binding := BindingBySession(state, task.SessionID)
 	if binding == nil {
+		return
+	}
+	if binding.ProviderID != "" && binding.ProviderID != providerID {
 		return
 	}
 	if binding.ACPSessionID == acpSessionID && binding.ProviderID == providerID {

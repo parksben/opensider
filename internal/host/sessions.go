@@ -42,6 +42,18 @@ func (h *Host) startSessionCommands() {
 }
 
 func (h *Host) runSessionCommand(cmd sessionctl.Command) {
+	if cmd.Action == "config" || cmd.Action == "switch" {
+		res := h.handleSessionConfigCommand(cmd)
+		res.ID = cmd.ID
+		root := strings.TrimSpace(cmd.Root)
+		if root == "" {
+			root = paths.SessionControlRoot()
+		}
+		if err := sessionctl.WriteResultAt(root, res); err != nil {
+			log.Log("write session command result: " + err.Error())
+		}
+		return
+	}
 	timeout := 20 * time.Second
 	if cmd.Action == "create" {
 		timeout = 85 * time.Second

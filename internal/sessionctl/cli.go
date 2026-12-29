@@ -11,13 +11,15 @@ import (
 	"github.com/parksben/opensider/internal/paths"
 )
 
-const usage = `Usage: sessions <list|get|create|update|delete> [options]
+const usage = `Usage: sessions <list|get|create|update|delete|config|switch> [options]
 Commands:
   sessions list
   sessions get <session-id>
   sessions create --title <title> [--no-feishu-group]
   sessions update <session-id> --title <title>
   sessions delete <session-id>
+  sessions config <session-id>
+  sessions switch <session-id> [--agent <id>] [--model <id>] [--effort <value>]
   --json is accepted and JSON output is always used.`
 
 func RunCLI(args []string) int {
@@ -28,6 +30,9 @@ func RunCLI(args []string) int {
 	rest := args[1:]
 	id := ""
 	title := ""
+	agentID := ""
+	modelID := ""
+	effort := ""
 	createFeishu := true
 	for i := 0; i < len(rest); i++ {
 		arg := rest[i]
@@ -47,6 +52,27 @@ func RunCLI(args []string) int {
 		case strings.HasPrefix(arg, "--title="):
 			title = strings.TrimPrefix(arg, "--title=")
 			continue
+		case arg == "--agent" && i+1 < len(rest):
+			i++
+			agentID = rest[i]
+			continue
+		case strings.HasPrefix(arg, "--agent="):
+			agentID = strings.TrimPrefix(arg, "--agent=")
+			continue
+		case arg == "--model" && i+1 < len(rest):
+			i++
+			modelID = rest[i]
+			continue
+		case strings.HasPrefix(arg, "--model="):
+			modelID = strings.TrimPrefix(arg, "--model=")
+			continue
+		case arg == "--effort" && i+1 < len(rest):
+			i++
+			effort = rest[i]
+			continue
+		case strings.HasPrefix(arg, "--effort="):
+			effort = strings.TrimPrefix(arg, "--effort=")
+			continue
 		case strings.HasPrefix(arg, "--"):
 			return printResult(Result{OK: false, Error: fmt.Sprintf("unknown flag %q", arg)})
 		case id == "":
@@ -62,11 +88,28 @@ func RunCLI(args []string) int {
 		if id != "" {
 			return printResult(Result{OK: false, Error: "list does not take a session id"})
 		}
-	case "get", "delete":
+	case "get", "delete", "config":
 		if strings.TrimSpace(id) == "" {
 			return printResult(Result{OK: false, Error: "session id is required"})
 		}
 		argsMap["id"] = id
+	case "switch":
+		if strings.TrimSpace(id) == "" {
+			return printResult(Result{OK: false, Error: "session id is required"})
+		}
+		if strings.TrimSpace(agentID) == "" && strings.TrimSpace(modelID) == "" && strings.TrimSpace(effort) == "" {
+			return printResult(Result{OK: false, Error: "at least one of --agent, --model, or --effort is required"})
+		}
+		argsMap["id"] = id
+		if strings.TrimSpace(agentID) != "" {
+			argsMap["agent"] = strings.TrimSpace(agentID)
+		}
+		if strings.TrimSpace(modelID) != "" {
+			argsMap["model"] = strings.TrimSpace(modelID)
+		}
+		if strings.TrimSpace(effort) != "" {
+			argsMap["effort"] = strings.TrimSpace(effort)
+		}
 	case "update":
 		if strings.TrimSpace(id) == "" {
 			return printResult(Result{OK: false, Error: "session id is required"})
@@ -103,7 +146,7 @@ func RunCLI(args []string) int {
 	res, err := WaitResult(cmd.ID, timeout)
 	if err != nil {
 		if errors.Is(err, ErrTimeout) {
-			res = Result{ID: cmd.ID, OK: false, Error: "timed out waiting for OpenSider panel; make sure the OpenSider side panel is open"}
+			res = Result{ID: cmd.ID, OK: false, Error: "timed out waiting for OpenSider; make sure the OpenSider Host or connector daemon is running"}
 		} else {
 			res = Result{ID: cmd.ID, OK: false, Error: err.Error()}
 		}

@@ -35,9 +35,10 @@ import (
 )
 
 type acpRuntime struct {
-	client    *acp.Client
-	prompting bool
-	binding   bool
+	providerID string
+	client     *acp.Client
+	prompting  bool
+	binding    bool
 	// steer 表示这个 Agent 能把消息注入当前正在跑的 turn（目前是 Hermes 的
 	// `/steer`）。只有 profile 明确声明时才为 true，不能对所有 ACP Agent 试。
 	steer bool
@@ -93,10 +94,13 @@ const interruptWait = 15 * time.Second
 var errConnectCancelled = errors.New("connect cancelled")
 
 type Host struct {
-	io       *native.IO
-	mu       sync.Mutex
-	bindMu   sync.Mutex
-	runtimes []*acpRuntime
+	io                 *native.IO
+	mu                 sync.Mutex
+	providers          map[string]*providerState
+	activeProvider     string
+	sessionConfigStore *sessionConfigStore
+	bindMu             sync.Mutex
+	runtimes           []*acpRuntime
 
 	// permTried records recently triggered capability onboarding to avoid reopening
 	// the helper on every streamed tool update. Protected by h.mu.
@@ -163,6 +167,7 @@ func Run() {
 	log.Log("go host starting")
 	workspace.Ensure()
 	h := &Host{
+		providers:          map[string]*providerState{},
 		rpcClients:         map[int]*acp.Client{},
 		currentPolicy:      protocol.PolicyAsk,
 		hostState:          "starting",
@@ -320,14 +325,43 @@ func (h *Host) readFile(requestID, path string) {
 
 func (h *Host) sendModels() {
 	h.mu.Lock()
+	providerID := h.activeProvider
+	if providerID == "" && h.currentAgent != nil {
+		providerID = strings.TrimSpace(h.currentAgent.Profile.ID)
+	}
 	models := h.catalog.Models
 	current := h.catalog.CurrentID
 	h.mu.Unlock()
+	h.sendModelsPayload(providerID, models, current)
+	h.persistAutomationSelection()
+}
+
+func (h *Host) sendModelsFor(providerID string) {
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	var models []protocol.AgentModel
+	current := ""
+	if p != nil {
+		models = p.catalog.Models
+		current = p.catalog.CurrentID
+		if providerID == h.activeProvider {
+			h.catalog = p.catalog
+			h.currentAgent = p.agent
+		}
+	}
+	h.mu.Unlock()
+	h.sendModelsPayload(providerID, models, current)
+}
+
+func (h *Host) sendModelsPayload(providerID string, models []protocol.AgentModel, current string) {
 	if models == nil {
 		models = []protocol.AgentModel{}
 	}
-	h.send(map[string]any{"type": "models", "models": models, "currentId": current})
-	h.persistAutomationSelection()
+	msg := map[string]any{"type": "models", "models": models, "currentId": current}
+	if providerID != "" {
+		msg["providerId"] = providerID
+	}
+	h.send(msg)
 }
 
 func (h *Host) setHostState(state, errText string) {
@@ -335,6 +369,11 @@ func (h *Host) setHostState(state, errText string) {
 	h.hostState = state
 	h.mu.Unlock()
 	msg := map[string]any{"type": "status", "state": state}
+	h.mu.Lock()
+	if h.activeProvider != "" {
+		msg["providerId"] = h.activeProvider
+	}
+	h.mu.Unlock()
 	if errText != "" {
 		msg["error"] = errText
 	}
@@ -345,7 +384,9 @@ func (h *Host) sendAgents() {
 	h.mu.Lock()
 	agents := append([]protocol.AgentInfo{}, h.lastAgents...)
 	var selected string
-	if h.currentAgent != nil {
+	if p := h.stateForLocked(h.activeProvider); p != nil && p.agent != nil {
+		selected = p.agent.Profile.ID
+	} else if h.currentAgent != nil {
 		selected = h.currentAgent.Profile.ID
 	}
 	h.mu.Unlock()
@@ -511,21 +552,27 @@ func stopRuntimeList(runtimes []*acpRuntime) {
 	}
 }
 
-func (h *Host) beginConnect() int {
+func (h *Host) beginConnectFor(providerID string) int {
 	h.mu.Lock()
-	h.connectSeq++
-	seq := h.connectSeq
-	if h.hostState == "ready" && h.currentAgent != nil {
-		snapshot := *h.currentAgent
-		h.previousAgent = &snapshot
-	} else if h.hostState != "connecting" {
-		h.previousAgent = nil
+	if strings.TrimSpace(providerID) != "" {
+		h.loadActiveLocked(providerID)
 	}
+	p := h.stateForLocked(providerID)
+	p.connectSeq++
+	h.connectSeq = p.connectSeq
+	seq := p.connectSeq
+	if h.hostState == "ready" && p.agent != nil {
+		snapshot := *p.agent
+		p.previousAgent = &snapshot
+	} else if h.hostState != "connecting" {
+		p.previousAgent = nil
+	}
+	h.previousAgent = p.previousAgent
 	h.hostState = "connecting"
-	stale := h.connectingClient
+	stale := p.connectingClient
+	p.connectingClient = nil
 	h.connectingClient = nil
 	h.mu.Unlock()
-	// 换 Agent 时在飞的划词请求已经没有意义了（进程马上会被停掉），先取消。
 	h.cancelSelection("")
 	if stale != nil {
 		stale.Stop()
@@ -536,7 +583,11 @@ func (h *Host) beginConnect() int {
 func (h *Host) connectInvalid(seq int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return seq != h.connectSeq
+	p := h.stateForLocked(h.activeProvider)
+	if p == nil {
+		return seq != h.connectSeq
+	}
+	return seq != p.connectSeq
 }
 
 func (h *Host) abortConnect(seq int, runtime *acpRuntime, err error) error {
@@ -544,10 +595,19 @@ func (h *Host) abortConnect(seq int, runtime *acpRuntime, err error) error {
 		runtime.client.Stop()
 	}
 	h.mu.Lock()
+	p := h.stateForLocked(runtimeProviderID(runtime, h.activeProvider))
+	if runtime != nil && p != nil && p.connectingClient == runtime.client {
+		p.connectingClient = nil
+	}
 	if runtime != nil && h.connectingClient == runtime.client {
 		h.connectingClient = nil
 	}
-	cancelled := seq != h.connectSeq
+	cancelled := false
+	if p != nil {
+		cancelled = seq != p.connectSeq
+	} else {
+		cancelled = seq != h.connectSeq
+	}
 	h.mu.Unlock()
 	if cancelled || errors.Is(err, errConnectCancelled) {
 		return errConnectCancelled
@@ -561,47 +621,95 @@ func (h *Host) cancelConnect() error {
 		h.mu.Unlock()
 		return nil
 	}
-	h.connectSeq++
-	client := h.connectingClient
+	p := h.stateForLocked(h.activeProvider)
+	if p == nil {
+		h.hostState = "idle"
+		h.mu.Unlock()
+		return nil
+	}
+	p.connectSeq++
+	h.connectSeq = p.connectSeq
+	client := p.connectingClient
+	p.connectingClient = nil
 	h.connectingClient = nil
-	prev := h.previousAgent
-	hasPrev := len(h.runtimes) > 0
+	prev := p.previousAgent
+	p.previousAgent = nil
+	prevProvider := ""
+	if prev != nil {
+		prevProvider = strings.TrimSpace(prev.Profile.ID)
+	}
+	hasRuntime := false
+	for _, runtime := range h.runtimes {
+		if !runtime.utility {
+			hasRuntime = true
+			break
+		}
+	}
+	if prevProvider != "" {
+		if _, ok := h.providers[prevProvider]; ok {
+			h.loadActiveLocked(prevProvider)
+		}
+	}
 	h.mu.Unlock()
 
 	if client != nil {
 		client.Stop()
 	}
-
-	if hasPrev {
-		h.mu.Lock()
-		if prev != nil {
-			h.currentAgent = prev
-		}
-		h.mu.Unlock()
+	if hasRuntime {
 		h.sendHello()
 		h.sendModels()
 		h.sendAgents()
+		h.sendAgentModes()
+		h.sendAgentOptions()
 		h.setHostState("ready", "")
 		log.Log("connect cancelled; restored previous agent")
 		return nil
 	}
-
-	h.mu.Lock()
-	h.currentAgent = nil
-	h.previousAgent = nil
-	h.mu.Unlock()
 	h.setHostState("idle", "")
 	log.Log("connect cancelled; idle")
 	return nil
 }
 
 func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) error {
-	seq := h.beginConnect()
-	if policy != "" {
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" {
 		h.mu.Lock()
-		h.currentPolicy = policy
+		providerID = h.activeProvider
 		h.mu.Unlock()
 	}
+	if providerID == "" {
+		return errors.New("provider id is required")
+	}
+	h.mu.Lock()
+	h.loadActiveLocked(providerID)
+	p := h.stateForLocked(providerID)
+	if policy != "" {
+		p.policy = policy
+		h.currentPolicy = policy
+	}
+	// Already initialized for this provider: reactivate it without disturbing other
+	// providers' runtimes (a running session on another Agent must never be killed).
+	existingRuntime := false
+	for _, runtime := range h.runtimes {
+		if !runtime.utility && runtimeProviderID(runtime, providerID) == providerID {
+			existingRuntime = true
+			break
+		}
+	}
+	if existingRuntime && p.agent != nil {
+		h.hostState = "ready"
+		h.mu.Unlock()
+		h.sendHello()
+		h.sendModels()
+		h.sendAgents()
+		h.sendAgentModes()
+		h.sendAgentOptions()
+		h.setHostState("ready", "")
+		return nil
+	}
+	h.mu.Unlock()
+
+	seq := h.beginConnectFor(providerID)
 	h.setHostState("connecting", "")
 	h.sendProgress(1, 6, "resolve", "Resolving CLI")
 	resolved := detect.CachedResolved(providerID)
@@ -615,18 +723,32 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 		return errConnectCancelled
 	}
 	h.mu.Lock()
-	h.currentAgent = resolved
+	p = h.stateForLocked(providerID)
+	p.agent = resolved
+	p.catalog = models.Catalog{ModelConfigID: "model"}
+	p.pendingModelID = ""
+	p.agentModes = modes.Target{}
+	p.hasAgentModes = false
+	p.agentOptions = nil
+	p.agentModelID = ""
+	p.modelOptions = map[string][]sessioncfg.Option{}
+	p.optionsProbeActive = false
+	p.optionsProbeNext = ""
+	if h.activeProvider == providerID {
+		h.currentAgent = resolved
+		h.catalog = p.catalog
+		h.pendingModelID = ""
+		h.agentModes = p.agentModes
+		h.hasAgentModes = false
+		h.agentOptions = nil
+		h.agentModelID = ""
+		h.modelOptions = p.modelOptions
+	}
 	h.mu.Unlock()
 	detect.RememberResolved(*resolved)
 
 	h.sendProgress(2, 6, "spawn", "Starting process")
-	h.mu.Lock()
-	h.catalog = models.Catalog{ModelConfigID: "model"}
-	h.mu.Unlock()
-	// 模式与配置项集合都属于上一家引擎，换 Agent 就清掉（跟着 catalog 一起重置）。
-	h.resetAgentModes()
-	h.resetAgentOptions()
-	runtime := &acpRuntime{}
+	runtime := &acpRuntime{providerID: providerID}
 	if err := h.attachClient(runtime); err != nil {
 		return h.abortConnect(seq, runtime, err)
 	}
@@ -637,7 +759,11 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 		return h.abortConnect(seq, runtime, errConnectCancelled)
 	}
 	h.mu.Lock()
-	h.connectingClient = runtime.client
+	p = h.stateForLocked(providerID)
+	p.connectingClient = runtime.client
+	if h.activeProvider == providerID {
+		h.connectingClient = runtime.client
+	}
 	h.mu.Unlock()
 
 	h.sendProgress(3, 6, "handshake", "ACP handshake")
@@ -646,67 +772,101 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 		return h.abortConnect(seq, runtime, err)
 	}
 	h.mu.Lock()
-	if seq != h.connectSeq {
+	p = h.stateForLocked(providerID)
+	if seq != p.connectSeq {
 		h.mu.Unlock()
 		return h.abortConnect(seq, runtime, errConnectCancelled)
 	}
-	old := h.runtimes
-	h.runtimes = []*acpRuntime{runtime}
-	h.rpcClients = map[int]*acp.Client{}
-	h.connectingClient = nil
-	h.previousAgent = nil
+	h.runtimes = append(h.runtimes, runtime)
+	p.connectingClient = nil
+	p.previousAgent = nil
+	if h.activeProvider == providerID {
+		h.connectingClient = nil
+		h.previousAgent = nil
+	}
 	count := len(h.runtimes)
 	h.mu.Unlock()
-	stopRuntimeList(old)
 	log.Log(fmt.Sprintf("acp runtime ready provider=%s count=%d", resolved.Profile.ID, count))
 
 	h.sendProgress(5, 6, "session", "Ready for sessions")
-	// 连接成功就先把会话建起来：Agent 自己的模式只在会话建立时才被广告，挂在侧栏那次
-	// 绑定上会让模式下拉迟到（用户报过）。侧栏随后那次 session.new 会采用它。
 	h.openPrepared(runtime)
 	h.sendProgress(6, 6, "models", "Loading models")
-	h.refreshModels()
-	h.applyFallbackModels()
-	h.sendModels()
+	h.refreshModelsFor(providerID)
+	h.applyFallbackModelsFor(providerID)
+	h.sendModelsFor(providerID)
 	h.sendAgents()
 	h.sendHello()
-	h.syncConnectorMainConfig(map[string]string{"providerId": resolved.Profile.ID})
 	h.setHostState("ready", "")
 	return nil
 }
 
 func (h *Host) refreshModels() {
 	h.mu.Lock()
-	agent := h.currentAgent
+	providerID := h.activeProvider
+	h.mu.Unlock()
+	h.refreshModelsFor(providerID)
+}
+
+func (h *Host) refreshModelsFor(providerID string) {
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	var agent *detect.ResolvedAgent
+	if p != nil {
+		agent = p.agent
+	}
 	h.mu.Unlock()
 	if agent == nil || agent.Profile.ListModels == "" {
 		return
 	}
 	catalog := models.ListCLIModels(agent.Command, agent.Profile.ListModels)
 	h.mu.Lock()
-	h.catalog = models.MergeCatalog(h.catalog, catalog)
+	p = h.stateForLocked(providerID)
+	if p != nil {
+		p.catalog = models.MergeCatalog(p.catalog, catalog)
+		if h.activeProvider == providerID {
+			h.catalog = p.catalog
+		}
+	}
 	h.mu.Unlock()
 }
 
-func (h *Host) absorbConfigUpdate(update map[string]any) {
+func (h *Host) absorbConfigUpdate(update map[string]any, runtime *acpRuntime) {
 	overlay := models.CatalogFromConfigOptions(sessioncfg.Parse(update["configOptions"]))
 	h.mu.Lock()
-	h.catalog = models.MergeCatalog(h.catalog, overlay)
-	h.catalog = models.MergeCatalog(h.catalog, models.CatalogFromSessionModels(update["models"]))
+	providerID := runtimeProviderID(runtime, h.activeProvider)
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.catalog = models.MergeCatalog(p.catalog, overlay)
+		p.catalog = models.MergeCatalog(p.catalog, models.CatalogFromSessionModels(update["models"]))
+		if h.activeProvider == providerID {
+			h.catalog = p.catalog
+		}
+	}
 	h.mu.Unlock()
-	h.sendModels()
+	h.sendModelsFor(providerID)
 }
 
-func (h *Host) absorbSessionOptions(opened acp.SessionOpen) {
+func (h *Host) absorbSessionOptions(opened acp.SessionOpen, runtime *acpRuntime) {
 	overlay := models.CatalogFromConfigOptions(sessioncfg.Parse(opened.ConfigOptions))
+	providerID := runtimeProviderID(runtime, h.activeProvider)
 	h.mu.Lock()
-	h.catalog = models.MergeCatalog(h.catalog, overlay)
-	h.catalog = models.MergeCatalog(h.catalog, models.CatalogFromSessionModels(opened.Models))
+	p := h.stateForLocked(providerID)
+	if p != nil {
+		p.catalog = models.MergeCatalog(p.catalog, overlay)
+		p.catalog = models.MergeCatalog(p.catalog, models.CatalogFromSessionModels(opened.Models))
+		if h.activeProvider == providerID {
+			h.catalog = p.catalog
+		}
+	}
 	h.mu.Unlock()
-	h.applyFallbackModels()
+	h.applyFallbackModelsFor(providerID)
 	h.mu.Lock()
-	n := len(h.catalog.Models)
-	current := h.catalog.CurrentID
+	p = h.stateForLocked(providerID)
+	n, current := 0, ""
+	if p != nil {
+		n = len(p.catalog.Models)
+		current = p.catalog.CurrentID
+	}
 	h.mu.Unlock()
 	if n > 0 {
 		log.Log(fmt.Sprintf("models %d current=%s", n, current))
@@ -728,15 +888,32 @@ func (h *Host) absorbSessionOptions(opened acp.SessionOpen) {
 
 func (h *Host) applyFallbackModels() {
 	h.mu.Lock()
-	empty := len(h.catalog.Models) == 0
-	isCopilot := h.currentAgent != nil && h.currentAgent.Profile.ID == "copilot"
+	providerID := h.activeProvider
+	h.mu.Unlock()
+	h.applyFallbackModelsFor(providerID)
+}
+
+func (h *Host) applyFallbackModelsFor(providerID string) {
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	empty := p != nil && len(p.catalog.Models) == 0
+	isCopilot := p != nil && p.agent != nil && p.agent.Profile.ID == "copilot"
 	h.mu.Unlock()
 	if !empty || !isCopilot {
 		return
 	}
 	h.mu.Lock()
-	h.catalog = models.MergeCatalog(h.catalog, models.CopilotFallbackCatalog())
-	n := len(h.catalog.Models)
+	p = h.stateForLocked(providerID)
+	if p != nil {
+		p.catalog = models.MergeCatalog(p.catalog, models.CopilotFallbackCatalog())
+		if h.activeProvider == providerID {
+			h.catalog = p.catalog
+		}
+	}
+	n := 0
+	if p != nil {
+		n = len(p.catalog.Models)
+	}
 	h.mu.Unlock()
 	log.Log(fmt.Sprintf("models fallback copilot %d", n))
 }
@@ -831,10 +1008,22 @@ func waitTurnDone(done <-chan struct{}, timeout time.Duration) bool {
 
 func (h *Host) attachClient(runtime *acpRuntime) error {
 	h.mu.Lock()
-	agent := h.currentAgent
+	p := h.stateForLocked(runtimeProviderID(runtime, h.activeProvider))
+	var agent *detect.ResolvedAgent
+	var pinned string
+	var pinnedOptions map[string]map[string]string
+	if p != nil {
+		agent = p.agent
+		pinned = p.pinnedMode
+		pinnedOptions = p.pinnedOptions
+	}
+	if agent == nil {
+		agent = h.currentAgent
+	}
 	policy := h.currentPolicy
-	pinned := h.pinnedMode
-	pinnedOptions := h.pinnedOptions
+	if p != nil && p.policy != "" {
+		policy = p.policy
+	}
 	h.mu.Unlock()
 	if agent == nil {
 		return errors.New("no agent selected")
@@ -946,7 +1135,32 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 }
 
 func (h *Host) spawnRuntime(prepareSession bool) (*acpRuntime, error) {
-	runtime := &acpRuntime{}
+	h.mu.Lock()
+	providerID := h.activeProvider
+	h.mu.Unlock()
+	return h.spawnRuntimeFor(providerID, prepareSession)
+}
+
+func (h *Host) spawnRuntimeFor(providerID string, prepareSession bool) (*acpRuntime, error) {
+	providerID = strings.TrimSpace(providerID)
+	h.mu.Lock()
+	if providerID == "" {
+		providerID = h.activeProvider
+	}
+	p := h.stateForLocked(providerID)
+	if p != nil && p.agent == nil && providerID != "" {
+		if resolved := detect.CachedResolved(providerID); resolved != nil {
+			p.agent = resolved
+		} else if resolved := detect.ResolveProfile(providerID); resolved != nil {
+			p.agent = resolved
+			detect.RememberResolved(*resolved)
+		}
+		if p.agent != nil && h.activeProvider == providerID {
+			h.currentAgent = p.agent
+		}
+	}
+	h.mu.Unlock()
+	runtime := &acpRuntime{providerID: providerID}
 	if err := h.attachClient(runtime); err != nil {
 		return nil, err
 	}
@@ -961,7 +1175,7 @@ func (h *Host) spawnRuntime(prepareSession bool) (*acpRuntime, error) {
 	h.runtimes = append(h.runtimes, runtime)
 	count := len(h.runtimes)
 	h.mu.Unlock()
-	log.Log(fmt.Sprintf("acp runtime ready count=%d", count))
+	log.Log(fmt.Sprintf("acp runtime ready provider=%s count=%d", providerID, count))
 	if prepareSession {
 		h.openPrepared(runtime)
 	}
@@ -1002,15 +1216,26 @@ func (h *Host) isPrompting(runtime *acpRuntime) bool {
 	return runtime.prompting
 }
 
-func (h *Host) acquireRuntime(preferSessionID string) (*acpRuntime, error) {
-	if owned := h.runtimeBySession(preferSessionID); owned != nil && !owned.prompting {
+func (h *Host) acquireRuntime(preferSessionID string, providerID ...string) (*acpRuntime, error) {
+	wantProvider := ""
+	if len(providerID) > 0 {
+		wantProvider = strings.TrimSpace(providerID[0])
+	}
+	if wantProvider == "" {
+		h.mu.Lock()
+		wantProvider = h.activeProvider
+		h.mu.Unlock()
+	}
+	if owned := h.runtimeBySession(preferSessionID); owned != nil && !owned.prompting &&
+		(wantProvider == "" || runtimeProviderID(owned, wantProvider) == wantProvider) {
 		return owned, nil
 	}
 	h.mu.Lock()
 	var idle *acpRuntime
 	for _, runtime := range h.runtimes {
 		// 隐藏通道不参与聊天的进程复用：它的会话是划词专用的，借去聊天会串上下文。
-		if !runtime.prompting && !runtime.utility {
+		if !runtime.prompting && !runtime.utility &&
+			(wantProvider == "" || runtimeProviderID(runtime, wantProvider) == wantProvider) {
 			idle = runtime
 			break
 		}
@@ -1021,7 +1246,7 @@ func (h *Host) acquireRuntime(preferSessionID string) (*acpRuntime, error) {
 	}
 	// 按需补的进程不预建会话：调用方接着会 session/load|fork 自己要的那个会话，
 	// 预建只会多出一个没人用的 ACP 会话。
-	return h.spawnRuntime(false)
+	return h.spawnRuntimeFor(wantProvider, false)
 }
 
 func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID string, open func() (acp.SessionOpen, error)) (acp.SessionOpen, error) {
@@ -1034,7 +1259,7 @@ func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID str
 		}
 	}
 	workspace.WriteSessionID(opened.SessionID)
-	h.absorbSessionOptions(opened)
+	h.absorbSessionOptions(opened, runtime)
 	h.applyPendingModel(runtime)
 	// 采用预建/重载会话时客户端上可能已有更新的记忆值（例如用户刚选了配置项但还没绑定
 	// 这条会话）：在这里补落一次，保证推给侧栏的是真实生效值。
@@ -1050,7 +1275,7 @@ func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID str
 		h.applyFallbackModels()
 	}
 	h.send(sessionMessage(opened, requestID))
-	h.sendModels()
+	h.sendModelsFor(runtimeProviderID(runtime, h.activeProvider))
 	return opened, nil
 }
 
@@ -1072,8 +1297,15 @@ func sessionMessage(opened acp.SessionOpen, requestID string) map[string]any {
 }
 
 func (h *Host) applyPendingModel(runtime *acpRuntime) {
+	providerID := runtimeProviderID(runtime, h.activeProvider)
 	h.mu.Lock()
-	pending := h.pendingModelID
+	p := h.stateForLocked(providerID)
+	pending := ""
+	if p != nil {
+		pending = p.pendingModelID
+	} else {
+		pending = h.pendingModelID
+	}
 	h.mu.Unlock()
 	if pending == "" || models.IsUnsetModel(pending) || runtime.client.GetSessionID() == "" || runtime.prompting {
 		return
@@ -1084,17 +1316,33 @@ func (h *Host) applyPendingModel(runtime *acpRuntime) {
 }
 
 func (h *Host) applyModel(runtime *acpRuntime, modelID string) error {
+	providerID := runtimeProviderID(runtime, h.activeProvider)
 	if models.IsUnsetModel(modelID) {
 		h.mu.Lock()
-		h.catalog.CurrentID = modelID
-		if modelID != "" {
-			h.agentModelID = modelID
+		p := h.stateForLocked(providerID)
+		if p != nil {
+			p.catalog.CurrentID = modelID
+			p.pendingModelID = modelID
+			if modelID != "" {
+				p.agentModelID = modelID
+			}
+			if h.activeProvider == providerID {
+				h.catalog = p.catalog
+				h.pendingModelID = modelID
+				h.agentModelID = p.agentModelID
+			}
 		}
 		h.mu.Unlock()
 		return nil
 	}
 	h.mu.Lock()
-	configID := h.catalog.ModelConfigID
+	p := h.stateForLocked(providerID)
+	configID := "model"
+	if p != nil && p.catalog.ModelConfigID != "" {
+		configID = p.catalog.ModelConfigID
+	} else if h.catalog.ModelConfigID != "" {
+		configID = h.catalog.ModelConfigID
+	}
 	h.mu.Unlock()
 	result, err := runtime.client.SetModel(modelID, configID)
 	if err != nil {
@@ -1107,8 +1355,21 @@ func (h *Host) applyModel(runtime *acpRuntime, modelID string) error {
 	overlay := models.CatalogFromConfigOptions(options)
 	overlay.CurrentID = modelID
 	h.mu.Lock()
-	h.catalog = models.MergeCatalog(h.catalog, overlay)
-	h.agentModelID = modelID
+	p = h.stateForLocked(providerID)
+	if p != nil {
+		p.catalog = models.MergeCatalog(p.catalog, overlay)
+		p.catalog.CurrentID = modelID
+		p.pendingModelID = modelID
+		p.agentModelID = modelID
+		if h.activeProvider == providerID {
+			h.catalog = p.catalog
+			h.pendingModelID = modelID
+			h.agentModelID = modelID
+		}
+	} else {
+		h.catalog = models.MergeCatalog(h.catalog, overlay)
+		h.agentModelID = modelID
+	}
 	h.mu.Unlock()
 	if runtime.prepared != nil {
 		runtime.prepared.ConfigOptions = runtime.client.SessionOptions()
@@ -1162,11 +1423,18 @@ func (h *Host) handleExt(msg map[string]any) {
 
 func (h *Host) dispatch(typ string, msg map[string]any) error {
 	switch typ {
+	case "session.new", "session.use", "session.fork", "model.set", "agent.setMode", "agent.setOption":
+		h.updateDesiredFromMsg(msg)
+	}
+	switch typ {
 	case "ui.state.set":
 		h.acceptStateSet(msg)
 		return nil
 	case "sessions.commandResult":
 		h.resolveSessionCommand(msg)
+		return nil
+	case "session.config":
+		h.updateDesiredFromMsg(msg)
 		return nil
 	case "hello":
 		h.sendHello()
@@ -1201,25 +1469,24 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		go h.checkRelease(true, announce, !announce, requestID)
 		return nil
 	case "agent.connect":
+		providerID := providerIDFromMsg(msg)
 		// 侧栏把自己记住的模式 / 配置项值一起带上来，连接后立刻交给客户端。
 		if modeID := str(msg["modeId"]); modeID != "" {
-			h.mu.Lock()
-			h.pinnedMode = modeID
-			h.mu.Unlock()
+			h.adoptPinnedMode(modeID, providerID)
 		}
 		if raw, ok := msg["optionValuesByModel"]; ok {
-			h.adoptPinnedOptions(optionValuesByModelFromAny(raw))
+			h.adoptPinnedOptions(optionValuesByModelFromAny(raw), providerID)
 		} else if raw, ok := msg["optionValues"]; ok {
-			h.adoptPinnedOptions(legacyPinnedOptions(optionValuesFromAny(raw)))
+			h.adoptPinnedOptions(legacyPinnedOptions(optionValuesFromAny(raw)), providerID)
 		} else {
 			// 侧栏没有带任何记忆：清空上一次 Agent 的选择，避免跨 Agent 残留。
-			h.adoptPinnedOptions(nil)
+			h.adoptPinnedOptions(nil, providerID)
 		}
-		return h.connectAgent(str(msg["providerId"]), protocol.AgentPolicy(str(msg["policy"])))
+		return h.connectAgent(providerID, protocol.AgentPolicy(str(msg["policy"])))
 	case "agent.setMode":
-		return h.setAgentMode(str(msg["modeId"]), str(msg["sessionId"]))
+		return h.setAgentMode(str(msg["modeId"]), str(msg["sessionId"]), providerIDFromMsg(msg))
 	case "agent.setOption":
-		return h.setAgentOption(str(msg["configId"]), str(msg["value"]), str(msg["sessionId"]), str(msg["modelId"]))
+		return h.setAgentOption(str(msg["configId"]), str(msg["value"]), str(msg["sessionId"]), str(msg["modelId"]), providerIDFromMsg(msg))
 	case "agent.cancelConnect":
 		return h.cancelConnect()
 	case "agent.setPolicy":
@@ -1260,24 +1527,30 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		h.handleNativeUi(msg)
 		return nil
 	case "session.new":
+		providerID := providerIDFromMsg(msg)
 		h.mu.Lock()
-		ready := len(h.runtimes) > 0
+		ready := len(h.runtimes) > 0 || (providerID != "" && h.providers[providerID] != nil && h.providers[providerID].agent != nil)
 		h.mu.Unlock()
 		if !ready {
 			return errors.New("agent is not ready")
 		}
 		requestID := str(msg["requestId"])
+		localSessionID := str(msg["localSessionId"])
 		return h.enqueueSessionOp(func() error {
-			runtime, err := h.acquireRuntime("")
+			runtime, err := h.acquireRuntime("", providerID)
 			if err != nil {
 				return err
 			}
-			_, err = h.openAndAnnounce(runtime, requestID, "", runtime.client.CreateSession)
+			opened, err := h.openAndAnnounce(runtime, requestID, "", runtime.client.CreateSession)
+			if err == nil {
+				h.recordSessionACP(localSessionID, opened.SessionID)
+			}
 			return err
 		})
 	case "session.use":
+		providerID := providerIDFromMsg(msg)
 		h.mu.Lock()
-		ready := len(h.runtimes) > 0
+		ready := len(h.runtimes) > 0 || (providerID != "" && h.providers[providerID] != nil && h.providers[providerID].agent != nil)
 		h.mu.Unlock()
 		if !ready {
 			return errors.New("agent is not ready")
@@ -1292,32 +1565,40 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 				h.send(map[string]any{"type": "session", "sessionId": sessionID, "replay": true, "running": true, "requestId": requestID})
 				return nil
 			}
-			runtime, err := h.acquireRuntime(sessionID)
+			runtime, err := h.acquireRuntime(sessionID, providerID)
 			if err != nil {
 				return err
 			}
-			_, err = h.openAndAnnounce(runtime, requestID, sessionID, func() (acp.SessionOpen, error) {
+			opened, err := h.openAndAnnounce(runtime, requestID, sessionID, func() (acp.SessionOpen, error) {
 				return runtime.client.UseSession(sessionID)
 			})
+			if err == nil {
+				h.recordSessionACP(str(msg["localSessionId"]), opened.SessionID)
+			}
 			return err
 		})
 	case "session.fork":
+		providerID := providerIDFromMsg(msg)
 		h.mu.Lock()
-		ready := len(h.runtimes) > 0
+		ready := len(h.runtimes) > 0 || (providerID != "" && h.providers[providerID] != nil && h.providers[providerID].agent != nil)
 		h.mu.Unlock()
 		if !ready {
 			return errors.New("agent is not ready")
 		}
 		sessionID := str(msg["sessionId"])
 		requestID := str(msg["requestId"])
+		localSessionID := str(msg["localSessionId"])
 		return h.enqueueSessionOp(func() error {
-			runtime, err := h.acquireRuntime("")
+			runtime, err := h.acquireRuntime("", providerID)
 			if err != nil {
 				return err
 			}
-			_, err = h.openAndAnnounce(runtime, requestID, sessionID, func() (acp.SessionOpen, error) {
+			opened, err := h.openAndAnnounce(runtime, requestID, sessionID, func() (acp.SessionOpen, error) {
 				return runtime.client.ForkSession(sessionID)
 			})
+			if err == nil {
+				h.recordSessionACP(localSessionID, opened.SessionID)
+			}
 			return err
 		})
 	case "peer.probe":
@@ -1402,34 +1683,51 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	case "model.set":
 		modelID := str(msg["modelId"])
 		sessionID := str(msg["sessionId"])
+		providerID := providerIDFromMsg(msg)
+		if providerID == "" {
+			if runtime := h.runtimeBySession(sessionID); runtime != nil {
+				providerID = runtimeProviderID(runtime, h.activeProvider)
+			} else {
+				h.mu.Lock()
+				providerID = h.activeProvider
+				h.mu.Unlock()
+			}
+		}
 		h.mu.Lock()
-		h.pendingModelID = modelID
-		h.catalog.CurrentID = modelID
+		p := h.stateForLocked(providerID)
+		if p != nil {
+			p.pendingModelID = modelID
+			p.catalog.CurrentID = modelID
+			if h.activeProvider == providerID {
+				h.pendingModelID = modelID
+				h.catalog.CurrentID = modelID
+			}
+		}
 		h.mu.Unlock()
 		if models.IsUnsetModel(modelID) {
-			h.sendModels()
+			h.sendModelsFor(providerID)
 			return nil
 		}
 		if sessionID == "" {
 			// Virtual sessions (feishu-main and pre-binding composer state) have no
 			// ACP session id. Apply the model to an unbound prepared session or cached
 			// option definitions instead of hijacking a session-bound runtime.
-			h.applyVirtualModel(modelID)
-			h.sendModels()
+			h.applyVirtualModel(modelID, providerID)
+			h.sendModelsFor(providerID)
 			return nil
 		}
 		// 只作用于已持有该会话的进程；找不到就只记 pending（下次打开该会话时
 		// applyPendingModel 会补上）。不得抢别的空闲进程做 session/load——那会
 		// 静默换掉别人会话的绑定，是串戏的源头之一。
 		runtime := h.runtimeBySession(sessionID)
-		if runtime == nil || runtime.prompting {
-			h.sendModels()
+		if runtime == nil || runtime.prompting || runtimeProviderID(runtime, providerID) != providerID {
+			h.sendModelsFor(providerID)
 			return nil
 		}
 		if err := h.applyModel(runtime, modelID); err != nil {
 			log.Log("apply model skipped: " + err.Error())
 		}
-		h.sendModels()
+		h.sendModelsFor(providerID)
 		return nil
 	case "connectors.command":
 		return h.handleConnectorCommand(msg)
@@ -1635,15 +1933,26 @@ func (h *Host) sendSteerFailure(requestID, sessionID, reason string) {
 }
 
 func (h *Host) handlePrompt(msg map[string]any) error {
+	sessionID := str(msg["sessionId"])
+	requestID := str(msg["requestId"])
+	localSessionID := str(msg["localSessionId"])
+	providerID := providerIDFromMsg(msg)
+	h.updateDesiredFromMsg(msg)
+	desired := h.sessionConfigEntry(localSessionID)
+	if providerID == "" && desired != nil {
+		providerID = desired.ProviderID
+	}
 	h.mu.Lock()
 	ready := len(h.runtimes) > 0
+	if !ready && providerID != "" {
+		if p := h.stateForLocked(providerID); p != nil && p.agent != nil {
+			ready = true
+		}
+	}
 	h.mu.Unlock()
 	if !ready {
 		return errors.New("agent is not ready")
 	}
-	sessionID := str(msg["sessionId"])
-	requestID := str(msg["requestId"])
-	localSessionID := str(msg["localSessionId"])
 	userText := str(msg["userText"])
 	if strings.TrimSpace(userText) == "" {
 		userText = str(msg["text"])
@@ -1659,6 +1968,10 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	}
 	var runtime *acpRuntime
 	err := h.enqueueSessionOp(func() error {
+		targetProvider := providerID
+		if targetProvider == "" && desired != nil {
+			targetProvider = desired.ProviderID
+		}
 		if sessionID != "" {
 			owned := h.runtimeBySession(sessionID)
 			if h.isPrompting(owned) {
@@ -1669,12 +1982,37 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 				return nil
 			}
 			next := owned
-			if next == nil {
+			if targetProvider == "" && next != nil {
+				targetProvider = runtimeProviderID(next, h.activeProvider)
+			}
+			providerChanged := next != nil && targetProvider != "" && runtimeProviderID(next, targetProvider) != targetProvider
+			if next == nil || providerChanged {
 				var e error
-				next, e = h.acquireRuntime(sessionID)
+				next, e = h.acquireRuntime("", targetProvider)
 				if e != nil {
 					return e
 				}
+			}
+			if providerChanged {
+				// The old ACP id belongs to the previous Agent; the UI provides fork context
+				// in the prompt when it switches providers. Never load that id under a new Agent.
+				opened, e := withBinding(next, next.client.CreateSession)
+				if e != nil {
+					return e
+				}
+				workspace.WriteSessionID(opened.SessionID)
+				h.absorbSessionOptions(opened, next)
+				h.applyPendingModel(next)
+				h.applyPinnedOptions(next)
+				h.applySessionDesiredToRuntime(next, desired)
+				h.refreshAgentModes(next)
+				h.refreshAgentOptions(next)
+				h.send(sessionMessage(opened, requestID))
+				h.sendModelsFor(runtimeProviderID(next, targetProvider))
+				h.recordSessionACP(localSessionID, opened.SessionID)
+				next.prompting = true
+				runtime = next
+				return nil
 			}
 			if next.client.GetSessionID() != sessionID {
 				opened, e := withBinding(next, func() (acp.SessionOpen, error) {
@@ -1684,8 +2022,9 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 					return e
 				}
 				workspace.WriteSessionID(opened.SessionID)
-				h.absorbSessionOptions(opened)
+				h.absorbSessionOptions(opened, next)
 				h.applyPinnedOptions(next)
+				h.applySessionDesiredToRuntime(next, desired)
 				h.refreshAgentModes(next)
 				h.refreshAgentOptions(next)
 				if opened.Created {
@@ -1693,15 +2032,18 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 					// requestId 的会话回执，让侧栏把本地绑定改到新会话上。
 					h.send(sessionMessage(opened, requestID))
 				}
+				h.recordSessionACP(localSessionID, opened.SessionID)
+			} else {
+				h.applyPinnedOptions(next)
+				h.applySessionDesiredToRuntime(next, desired)
 			}
-			h.applyPinnedOptions(next)
 			h.mu.Lock()
 			next.prompting = true
 			h.mu.Unlock()
 			runtime = next
 			return nil
 		}
-		next, e := h.acquireRuntime("")
+		next, e := h.acquireRuntime("", targetProvider)
 		if e != nil {
 			return e
 		}
@@ -1710,20 +2052,23 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 			return e
 		}
 		workspace.WriteSessionID(opened.SessionID)
-		h.absorbSessionOptions(opened)
+		h.absorbSessionOptions(opened, next)
 		h.applyPendingModel(next)
 		h.applyPinnedOptions(next)
+		h.applySessionDesiredToRuntime(next, desired)
 		h.refreshAgentModes(next)
 		h.refreshAgentOptions(next)
 		h.mu.Lock()
 		empty := len(h.catalog.Models) == 0
 		h.mu.Unlock()
 		if empty {
-			h.refreshModels()
-			h.applyFallbackModels()
+			pid := runtimeProviderID(next, targetProvider)
+			h.refreshModelsFor(pid)
+			h.applyFallbackModelsFor(pid)
 		}
 		h.send(sessionMessage(opened, ""))
-		h.sendModels()
+		h.sendModelsFor(runtimeProviderID(next, targetProvider))
+		h.recordSessionACP(localSessionID, opened.SessionID)
 		h.mu.Lock()
 		next.prompting = true
 		h.mu.Unlock()
@@ -1754,7 +2099,7 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	if skillPrefix != "" {
 		skillPrefix += "\n\n"
 	}
-	connectorPreamble := h.connectorPromptPreamble()
+	connectorPreamble := h.connectorPromptPreamble(runtime, localSessionID)
 	turn := h.startAutoArtifactTurn(runtime)
 	h.resetTurnTail(runtime)
 	stop, err := runtime.client.Prompt(skillPrefix + connectorPreamble + automationPromptPreamble() + worktreePromptPreamble() + prefix + str(msg["text"]))

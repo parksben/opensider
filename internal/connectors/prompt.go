@@ -3,6 +3,7 @@ package connectors
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/parksben/opensider/internal/paths"
@@ -85,7 +86,10 @@ func SessionSkill(binaryPath string) string {
 	fmt.Fprintf(&b, "- Create: `%s sessions create --title \"<title>\" [--no-feishu-group]`\n", wrapper)
 	fmt.Fprintf(&b, "- Rename: `%s sessions update <id> --title \"<title>\"`\n", wrapper)
 	fmt.Fprintf(&b, "- Delete: `%s sessions delete <id>`\n", wrapper)
-	b.WriteString("`create` creates a Feishu chat group and binds it automatically when Feishu is enabled (pass `--no-feishu-group` to skip). Use `sessions create` when the user asks to create a session, then report the new session title/ID and the Feishu group/link if returned. Changes appear in OpenSider immediately.")
+	fmt.Fprintf(&b, "- Inspect configuration: `%s sessions config <id>`\n", wrapper)
+	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch <id> [--agent <id>] [--model <id>] [--effort <value>]`\n", wrapper)
+	b.WriteString("`create` creates a Feishu chat group and binds it automatically when Feishu is enabled (pass `--no-feishu-group` to skip). Use `sessions create` when the user asks to create a session, then report the new session title/ID and the Feishu group/link if returned. Changes appear in OpenSider immediately. ")
+	b.WriteString("When the user asks to switch Agent, model, or effort for this conversation, run `sessions switch` for the current session id (shown in the current session configuration block). After a successful switch request, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Never switch another session.")
 	return strings.TrimSpace(b.String())
 }
 
@@ -246,4 +250,43 @@ func WorkspaceAppendix() string {
 		return ""
 	}
 	return "\n\n" + skill + "\n"
+}
+
+// SessionConfigSkill describes the current Feishu task session and how to switch its
+// Agent/model/effort for the next turn through the daemon-owned session control root.
+func SessionConfigSkill(binaryPath, sessionID, providerID, modelID string, optionValues map[string]string) string {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return ""
+	}
+	bin := strings.TrimSpace(binaryPath)
+	if bin == "" {
+		bin = "opensider"
+	}
+	wrapper := shellQuote(bin)
+	var b strings.Builder
+	b.WriteString("### Current session configuration\n")
+	fmt.Fprintf(&b, "- Current session id: `%s`\n", sid)
+	if p := strings.TrimSpace(providerID); p != "" {
+		fmt.Fprintf(&b, "- Agent: `%s`\n", p)
+	}
+	if m := strings.TrimSpace(modelID); m != "" {
+		fmt.Fprintf(&b, "- Model: `%s`\n", m)
+	}
+	if len(optionValues) > 0 {
+		keys := make([]string, 0, len(optionValues))
+		for k := range optionValues {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s=%s", k, optionValues[k]))
+		}
+		fmt.Fprintf(&b, "- Session options: %s\n", strings.Join(parts, ", "))
+	}
+	fmt.Fprintf(&b, "- Inspect current configuration: `%s sessions config %s`\n", wrapper, sid)
+	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch %s [--agent <id>] [--model <id>] [--effort <value>]`\n", wrapper, sid)
+	b.WriteString("When the user asks to switch Agent, model, or effort for this conversation, run the switch command for the current session id above. After a successful switch, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Do not switch other sessions.")
+	return strings.TrimSpace(b.String())
 }
