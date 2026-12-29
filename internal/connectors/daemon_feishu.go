@@ -1117,6 +1117,7 @@ func (d *Daemon) appendJournalMessage(sessionID string, message JournalMessage) 
 	d.broadcastEvent("feishu.message", map[string]any{
 		"sessionId": sessionID,
 		"message":   message,
+		"revision":  d.conversationRevision(sessionID),
 	})
 }
 
@@ -1279,6 +1280,9 @@ func (d *Daemon) processTask(task *chatTask) {
 	if task == nil {
 		return
 	}
+	if task.Kind == "group" {
+		d.seedLegacyPanelHistory(task.SessionID)
+	}
 	taskCtx, active := d.beginActiveTask(task.ChatID, d.ctx)
 	defer d.endActiveTask(task.ChatID, active)
 	_, profile, err := d.feishuConnector()
@@ -1302,7 +1306,9 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 		task.ProviderID = firstNonEmpty(task.ProviderID, bindingSnapshot.ProviderID, bindingSnapshot.ACPSessionProvider)
 		task.ModelID = firstNonEmpty(task.ModelID, bindingSnapshot.ModelID)
-		task.ModeID = bindingSnapshot.ModeID
+		if task.ModeID == "" {
+			task.ModeID = bindingSnapshot.ModeID
+		}
 		if task.Policy == "" {
 			task.Policy = bindingSnapshot.Policy
 		}
@@ -1314,7 +1320,9 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 		task.ProviderID = firstNonEmpty(task.ProviderID, state.MainProviderID, state.MainACPSessionProvider)
 		task.ModelID = firstNonEmpty(task.ModelID, state.MainModelID)
-		task.ModeID = state.MainModeID
+		if task.ModeID == "" {
+			task.ModeID = state.MainModeID
+		}
 		if task.Policy == "" {
 			task.Policy = state.MainPolicy
 		}
@@ -1322,24 +1330,27 @@ func (d *Daemon) processTask(task *chatTask) {
 	}
 
 	sessionID := task.SessionID
-	d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": true})
-	defer d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": false})
+	d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": true, "revision": task.HistoryRevision})
+	defer d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": false, "revision": task.HistoryRevision})
 
 	// Download attachments and append the user message to the journal.
-	attachments := d.downloadAttachments(profile, task)
+	attachments := task.Attachments
+	if !task.PanelOrigin {
+		attachments = d.downloadAttachments(profile, task)
+	}
 	task.Attachments = attachments
 	userText := task.UserText
 	if strings.TrimSpace(userText) == "" && len(attachments) > 0 {
 		userText = "[附件]"
 	}
-	message := JournalMessage{
-		ID:          task.MessageID,
-		Role:        "user",
-		Text:        userText,
-		Attachments: attachments,
-		Sender:      task.SenderName,
-		Source:      "feishu",
-		CreatedAt:   time.Now().Format(time.RFC3339),
+	message := journalUser(task)
+	if events, err := ReadJournal(task.SessionID); err == nil {
+		for _, event := range events {
+			if event.ID == task.MessageID {
+				task.AlreadyJournaled = true
+				break
+			}
+		}
 	}
 	if !task.AlreadyJournaled {
 		if task.Kind == "main" {
@@ -1349,6 +1360,8 @@ func (d *Daemon) processTask(task *chatTask) {
 			d.appendJournalMessage(task.SessionID, message)
 		}
 	}
+
+	d.broadcastEvent("feishu.accepted", map[string]any{"sessionId": sessionID, "messageId": task.MessageID, "revision": task.HistoryRevision, "source": message.Source})
 
 	d.waitTaskReaction(task)
 	if strings.TrimSpace(task.ReactionID) != "" {
@@ -1398,12 +1411,15 @@ func (d *Daemon) processTask(task *chatTask) {
 			acpSessionID = state.MainACPSessionID
 		}
 	}
-	optionValues := map[string]string(nil)
-	if task.Kind == "main" && state != nil && len(state.MainOptionValues) > 0 {
+	// A daemon turn must never load an ACP session that a panel Host may have advanced.
+	// Rebuild from the ordered journal to make provider changes and load fallbacks deterministic.
+	acpSessionID = ""
+	optionValues := task.OptionValues
+	if optionValues == nil && task.Kind == "main" && state != nil && len(state.MainOptionValues) > 0 {
 		if strings.TrimSpace(modelID) == "" || strings.TrimSpace(modelID) == strings.TrimSpace(state.MainModelID) {
 			optionValues = cloneStringMap(state.MainOptionValues)
 		}
-	} else if task.Kind == "group" && bindingSnapshot != nil && len(bindingSnapshot.OptionValues) > 0 {
+	} else if optionValues == nil && task.Kind == "group" && bindingSnapshot != nil && len(bindingSnapshot.OptionValues) > 0 {
 		if strings.TrimSpace(modelID) == "" || strings.TrimSpace(modelID) == strings.TrimSpace(bindingSnapshot.ModelID) {
 			optionValues = cloneStringMap(bindingSnapshot.OptionValues)
 		}
@@ -1415,19 +1431,19 @@ func (d *Daemon) processTask(task *chatTask) {
 	injectedMainContext := false
 	injectedGroupContext := false
 	mainNoticeLastID := ""
-	if task.Kind == "main" && acpSessionID == "" && state != nil && state.MainNeedsContext {
+	if task.Kind == "main" && acpSessionID == "" && state != nil {
 		injectedMainContext = true
 		if events, readErr := ReadJournal(FeishuMainSessionID); readErr == nil {
 			mainNoticeLastID = latestMainNoticeID(events, task.MessageID)
 			if contextText := BuildJournalContext(events, task.MessageID); contextText != "" {
-				prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + userPrompt
+				prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + feishuGroupPromptContext(task, bindingSnapshot) + userPrompt
 			}
 		}
 	}
-	if task.Kind == "group" && acpSessionID == "" && bindingSnapshot != nil && bindingSnapshot.NeedsContext {
+	if task.Kind == "group" && acpSessionID == "" && bindingSnapshot != nil {
 		if events, readErr := ReadJournal(task.SessionID); readErr == nil {
 			if contextText := BuildJournalContext(events, task.MessageID); contextText != "" {
-				prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + userPrompt
+				prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + feishuGroupPromptContext(task, bindingSnapshot) + userPrompt
 				injectedGroupContext = true
 			}
 		}
@@ -1471,6 +1487,7 @@ func (d *Daemon) processTask(task *chatTask) {
 				"assistantMessageId": feishuAssistantMessageID(task.MessageID),
 				"modelId":            modelID,
 				"update":             update,
+				"revision":           task.HistoryRevision,
 			})
 		},
 	})
@@ -1572,6 +1589,9 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 		Text:      display,
 		Source:    "feishu",
 		CreatedAt: time.Now().Format(time.RFC3339),
+	}
+	if task.PanelOrigin {
+		assistant.Source = "plugin"
 	}
 	d.appendJournalMessage(task.SessionID, assistant)
 	card := BuildReplyCard(display)

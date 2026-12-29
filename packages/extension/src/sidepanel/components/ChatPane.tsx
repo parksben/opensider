@@ -274,6 +274,18 @@ export function ChatPane({
   // bottom, nothing may pull them back — plus the three forced jumps (send, session
   // switch, the button).
   const stickToBottom = useThreadFollow(listRef, sessionId, messages.length > 0, replayKey);
+  const acceptedMessages = useRef(new Set<string>());
+  useEffect(() => {
+    const accepted = (event: Event) => {
+      const detail = (event as CustomEvent<{sessionId:string;messageId:string}>).detail;
+      if (detail.sessionId !== sessionId || acceptedMessages.current.has(detail.messageId)) return;
+      acceptedMessages.current.add(detail.messageId);
+      requestAnimationFrame(() => stickToBottom(false));
+    };
+    window.addEventListener("opensider:feishu-accepted",accepted);
+    return () => window.removeEventListener("opensider:feishu-accepted",accepted);
+  },[sessionId,stickToBottom]);
+
   const [handoff, setHandoff] = useState<{ prompt: string } | null>(null);
   const editingRef = useRef<string | undefined>(undefined);
   const editingQueueRef = useRef<string | undefined>(undefined);

@@ -26,6 +26,8 @@ import (
 var errDaemonAlreadyRunning = errors.New("connector daemon already running")
 
 type chatTask struct {
+	HistoryRevision  int64
+	OptionValues     map[string]string
 	Kind             string // main | group
 	ChatID           string
 	ReplyChatID      string
@@ -425,6 +427,16 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		return IPCMessage{OK: true}
 	}
 	switch req.Event {
+	case "feishu.panelPrompt":
+		var payload PanelConversationRequest
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		data, err := d.submitPanelConversation(payload)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(data)}
 	case "feishu.executionConfig":
 		var payload struct {
 			SessionID string `json:"sessionId"`
@@ -672,8 +684,12 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		}
 		_ = decodeData(req.Payload, &payload)
 		key := FeishuMainSessionID
-		if sessionID := strings.TrimSpace(payload.SessionID); sessionID != "" {
-			key = sessionID
+		if sessionID := strings.TrimSpace(payload.SessionID); sessionID != "" && sessionID != FeishuMainSessionID {
+			if state, err := LoadFeishuState(); err == nil {
+				if b := BindingBySession(state, sessionID); b != nil {
+					key = b.ChatID
+				}
+			}
 		}
 		active := d.cancelActiveTask(key, false)
 		return IPCMessage{OK: true, Data: encodeData(map[string]any{"cancelled": active != nil})}
@@ -1111,6 +1127,9 @@ func (d *Daemon) enqueueTaskLocked(task *chatTask) {
 		q.running = true
 	}
 	q.mu.Unlock()
+	if !start {
+		d.broadcastEvent("feishu.queued", map[string]any{"sessionId": task.SessionID, "messageId": task.MessageID, "text": task.UserText, "source": "feishu"})
+	}
 	if start {
 		go d.drainQueue(task.ChatID, q)
 	}
@@ -1180,6 +1199,7 @@ func (d *Daemon) drainQueue(chatID string, q *chatQueue) {
 		task := q.items[0]
 		q.items = q.items[1:]
 		q.mu.Unlock()
+		task.HistoryRevision = d.conversationRevision(task.SessionID)
 		d.processTask(task)
 	}
 }

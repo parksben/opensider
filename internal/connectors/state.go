@@ -19,6 +19,8 @@ import (
 )
 
 type FeishuBinding struct {
+	HistorySeeded      bool              `json:"historySeeded,omitempty"`
+	HistoryRevision    int64             `json:"historyRevision,omitempty"`
 	ModeID             string            `json:"modeId,omitempty"`
 	Policy             string            `json:"policy,omitempty"`
 	ChatID             string            `json:"chatId"`
@@ -47,6 +49,7 @@ type FeishuBinding struct {
 }
 
 type FeishuState struct {
+	MainHistoryRevision    int64                     `json:"mainHistoryRevision,omitempty"`
 	MainModeID             string                    `json:"mainModeId,omitempty"`
 	MainPolicy             string                    `json:"mainPolicy,omitempty"`
 	OwnerOpenID            string                    `json:"ownerOpenId,omitempty"`

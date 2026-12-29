@@ -1,0 +1,292 @@
+package connectors
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"github.com/parksben/opensider/internal/paths"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// PanelConversationRequest submits UI messages to the same queue as Feishu messages.
+type PanelConversationRequest struct {
+	SessionID    string              `json:"sessionId"`
+	MessageID    string              `json:"messageId"`
+	Text         string              `json:"text"`
+	ProviderID   string              `json:"providerId"`
+	ModelID      string              `json:"modelId"`
+	Policy       string              `json:"policy"`
+	ModeID       string              `json:"modeId"`
+	OptionValues map[string]string   `json:"optionValues"`
+	History      []JournalEvent      `json:"history"`
+	Attachments  []JournalAttachment `json:"attachments"`
+	Reset        bool                `json:"reset"`
+	Revision     int64               `json:"revision"`
+}
+
+func replaceConversationJournal(sessionID string, events []JournalEvent) error {
+	journalMu.Lock()
+	defer journalMu.Unlock()
+	var buf bytes.Buffer
+	for _, event := range events {
+		raw, err := json.Marshal(event)
+		if err != nil {
+			return err
+		}
+		buf.Write(raw)
+		buf.WriteByte('\n')
+	}
+	if err := os.MkdirAll(filepath.Dir(journalPath(sessionID)), 0700); err != nil {
+		return err
+	}
+	return writeAtomic(journalPath(sessionID), buf.Bytes(), 0600)
+}
+
+func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[string]any, error) {
+	if strings.TrimSpace(req.SessionID) == "" || (!req.Reset && (strings.TrimSpace(req.MessageID) == "" || (strings.TrimSpace(req.Text) == "" && len(req.Attachments) == 0))) {
+		return nil, errors.New("invalid conversation message")
+	}
+	_, profile, err := d.feishuConnector()
+	if err != nil {
+		return nil, err
+	}
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
+	state, err := LoadFeishuState()
+	if err != nil {
+		return nil, err
+	}
+	key := FeishuMainSessionID
+	chatID := state.MainChatID
+	revision := state.MainHistoryRevision
+	binding := BindingBySession(state, req.SessionID)
+	kind := "main"
+	if req.SessionID != FeishuMainSessionID {
+		if binding == nil {
+			return nil, errors.New("session has no Feishu binding")
+		}
+		key = binding.ChatID
+		chatID = binding.ChatID
+		revision = binding.HistoryRevision
+		kind = "group"
+	}
+	q := d.queueFor(key)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if req.Reset && q.running {
+		return nil, errors.New("conversation is still running")
+	}
+	if req.Revision != revision {
+		return nil, errors.New("conversation history changed; reload before sending")
+	}
+	if req.ProviderID != "" {
+		if kind == "main" {
+			state.MainProviderID = req.ProviderID
+			state.MainModelID = req.ModelID
+			state.MainOptionValues = req.OptionValues
+			state.MainModeID = req.ModeID
+			state.MainPolicy = req.Policy
+		} else {
+			binding.ProviderID = req.ProviderID
+			binding.ModelID = req.ModelID
+			binding.OptionValues = req.OptionValues
+			binding.ModeID = req.ModeID
+			binding.Policy = req.Policy
+		}
+		if err := SaveFeishuState(state); err != nil {
+			return nil, err
+		}
+	}
+	events, err := ReadJournal(req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, event := range events {
+		if event.ID == req.MessageID && !req.Reset {
+			return map[string]any{"revision": revision, "duplicate": true}, nil
+		}
+	}
+	for _, task := range q.items {
+		if task.MessageID == req.MessageID {
+			return map[string]any{"revision": revision, "duplicate": true}, nil
+		}
+	}
+	changed := false
+	if req.Reset {
+		events = nil
+		revision++
+		changed = true
+	}
+	known := map[string]bool{}
+	for _, event := range events {
+		known[event.ID] = true
+	}
+	history := req.History
+	if !req.Reset && binding != nil && binding.HistorySeeded {
+		history = nil
+	}
+	if !req.Reset && kind == "main" {
+		history = nil
+	}
+	for _, event := range history {
+		if event.Type != "message" || event.ID == "" || known[event.ID] {
+			continue
+		}
+		event.Source = "plugin"
+		events = append(events, event)
+		known[event.ID] = true
+		changed = true
+	}
+	if binding != nil && !binding.HistorySeeded && !changed {
+		binding.HistorySeeded = true
+		if err := SaveFeishuState(state); err != nil {
+			return nil, err
+		}
+	}
+	if changed {
+		if !req.Reset {
+			sort.SliceStable(events, func(i, j int) bool { return events[i].CreatedAt < events[j].CreatedAt })
+		}
+		if err := replaceConversationJournal(req.SessionID, events); err != nil {
+			return nil, err
+		}
+		if kind == "main" {
+			state.MainACPSessionID = ""
+			state.MainACPSessionProvider = ""
+			state.MainNeedsContext = true
+			state.MainHistoryRevision = revision
+		} else {
+			binding.ACPSessionID = ""
+			binding.ACPSessionProvider = ""
+			binding.NeedsContext = true
+			binding.HistoryRevision = revision
+			binding.HistorySeeded = true
+		}
+		if err := SaveFeishuState(state); err != nil {
+			return nil, err
+		}
+	}
+	if req.Reset && req.MessageID == "" {
+		d.cancelSessionInteractions(req.SessionID)
+		d.broadcastEvent("feishu.historyReset", map[string]any{"sessionId": req.SessionID, "revision": revision, "messages": events})
+		return map[string]any{"revision": revision}, nil
+	}
+	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, Policy: req.Policy, ModeID: req.ModeID, Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: map[string]bool{state.OwnerOpenID: true}}
+	queued := q.running
+	q.items = append(q.items, task)
+	if !q.running {
+		q.running = true
+		go d.drainQueue(key, q)
+	}
+	if req.Reset {
+		d.cancelSessionInteractions(req.SessionID)
+		d.broadcastEvent("feishu.historyReset", map[string]any{"sessionId": req.SessionID, "revision": revision, "messages": events})
+	}
+	return map[string]any{"revision": revision, "queued": queued}, nil
+}
+
+func (d *Daemon) cancelSessionInteractions(sessionID string) {
+	d.pendingMu.Lock()
+	var items []*pendingInteraction
+	for _, p := range d.pending {
+		if p.SessionID == sessionID {
+			items = append(items, p)
+		}
+	}
+	d.pendingMu.Unlock()
+	for _, p := range items {
+		d.resolveInteraction(p, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, "已取消", "")
+	}
+}
+
+func (d *Daemon) conversationRevision(sessionID string) int64 {
+	state, err := LoadFeishuState()
+	if err != nil {
+		return 0
+	}
+	if sessionID == FeishuMainSessionID {
+		return state.MainHistoryRevision
+	}
+	if b := BindingBySession(state, sessionID); b != nil {
+		return b.HistoryRevision
+	}
+	return 0
+}
+
+func journalUser(task *chatTask) JournalMessage {
+	source := "feishu"
+	if task.PanelOrigin {
+		source = "plugin"
+	}
+	return JournalMessage{ID: task.MessageID, Role: "user", Text: task.UserText, Attachments: task.Attachments, Sender: task.SenderName, Source: source, CreatedAt: time.Now().Format(time.RFC3339)}
+}
+
+func (d *Daemon) seedLegacyPanelHistory(sessionID string) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
+	state, err := LoadFeishuState()
+	if err != nil {
+		return
+	}
+	binding := BindingBySession(state, sessionID)
+	if binding == nil || binding.HistorySeeded || binding.Origin == "external" {
+		return
+	}
+	// Session files are written by the Host; do not permit a session id to escape the directory.
+	if strings.ContainsAny(sessionID, "/\\") {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(paths.UIStatePath()), "sessions", sessionID+".json"))
+	if err != nil {
+		return
+	}
+	var body struct {
+		Messages []struct {
+			ID        string `json:"id"`
+			Role      string `json:"role"`
+			CreatedAt string `json:"createdAt"`
+			Content   []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			Attachments []JournalAttachment `json:"attachments"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(raw, &body) != nil {
+		return
+	}
+	events, err := ReadJournal(sessionID)
+	if err != nil {
+		return
+	}
+	known := map[string]bool{}
+	for _, e := range events {
+		known[e.ID] = true
+	}
+	for _, m := range body.Messages {
+		if m.ID == "" || known[m.ID] {
+			continue
+		}
+		var text strings.Builder
+		for _, p := range m.Content {
+			if p.Type == "text" {
+				text.WriteString(p.Text)
+			}
+		}
+		events = append(events, JournalEvent{Type: "message", ID: m.ID, Role: m.Role, Text: text.String(), CreatedAt: m.CreatedAt, Source: "plugin", Attachments: m.Attachments})
+		known[m.ID] = true
+	}
+	sort.SliceStable(events, func(i, j int) bool { return events[i].CreatedAt < events[j].CreatedAt })
+	if replaceConversationJournal(sessionID, events) != nil {
+		return
+	}
+	binding.HistorySeeded = true
+	binding.NeedsContext = true
+	binding.ACPSessionID = ""
+	binding.ACPSessionProvider = ""
+	_ = SaveFeishuState(state)
+}

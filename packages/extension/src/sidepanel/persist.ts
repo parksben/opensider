@@ -29,6 +29,8 @@ export type StoredMessage = {
 };
 
 export type Session = {
+  retiredAcpIds?: string[];
+  historyRevision?: number;
   id: string;
   recoveryPending?: boolean;
   /** Virtual top session backed by the Feishu connector daemon; not bound to a local ACP runtime. */

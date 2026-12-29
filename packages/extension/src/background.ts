@@ -834,6 +834,7 @@ type TurnReplayBuffer = {
 };
 
 type FeishuReplayBuffer = {
+  revision?: number;
   sessionId: string;
   running: boolean;
   startedAt: number;
@@ -919,6 +920,12 @@ function recordFeishuDaemonEvent(event: string, payload: unknown): void {
   const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
   const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
   if (!sessionId) return;
+  if (event === "feishu.historyReset") {
+    const previous=feishuReplays.get(sessionId);
+    if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
+    feishuReplays.delete(sessionId);
+    return;
+  }
   if (event === "feishu.busy") {
     if (data.busy === true) {
       const previous = feishuReplays.get(sessionId);
@@ -927,6 +934,7 @@ function recordFeishuDaemonEvent(event: string, payload: unknown): void {
         sessionId,
         running: true,
         startedAt: Date.now(),
+        revision: typeof data.revision === "number" ? data.revision : 0,
         updates: [],
         messages: [],
         bytes: 0,
@@ -1142,6 +1150,7 @@ function replayTurnSnapshots(port: chrome.runtime.Port): void {
   for (const [sessionId, buffer] of feishuReplays) {
     port.postMessage({
       type: "connectors.feishuReplay",
+      revision: buffer.revision,
       sessionId,
       running: buffer.running,
       startedAt: buffer.startedAt,

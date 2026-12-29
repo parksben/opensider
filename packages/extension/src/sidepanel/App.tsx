@@ -1,3 +1,4 @@
+import { acceptsReplayBranch, shouldScrollFeishuAcceptance } from "./replay-boundary";
 import { mergeInteractions, type FeishuInteraction } from "./feishu-interaction";
 import type {
   AgentInfo,
@@ -771,7 +772,7 @@ export function App() {
     const list = sessionsRef.current;
     const id = selectedIdRef.current || list[0]?.id;
     const session = list.find((item) => item.id === id);
-    if (!session || session.feishuMain || session.archivedAt) return;
+    if (!session || daemonSession(session) || session.archivedAt) return;
     bindSessionIfNeeded(session.id);
   };
 
@@ -985,7 +986,10 @@ export function App() {
    * ACP 会话 id → 本地会话 id。找不到就返回 undefined——调用方必须「找不到就
    * 丢弃」，绝不允许退回当前选中会话（那是旧任务内容串进新会话的通道）。
    */
-  const localIdForAcp = (acpId?: string) => findSessionIdByAcpId(sessionsRef.current, acpId);
+  const localIdForAcp = (acpId?: string) => {
+    if (acpId && sessionsRef.current.some((s) => !acceptsReplayBranch(s.retiredAcpIds,acpId))) return undefined;
+    return findSessionIdByAcpId(sessionsRef.current, acpId);
+  };
 
   /**
    * 没有会话标注的事件该落到哪：恰好一个会话在跑就是它；一个都没在跑时用选中会话；
@@ -1086,7 +1090,7 @@ export function App() {
     if (!replayReadyRef.current || statusRef.current !== "ready") return;
     if (bindRegistry.current.hasPendingBinds()) return;
     const session = sessionsRef.current.find((item) => item.id === sessionId);
-    if (!session || session.feishuMain || session.archivedAt || runningIdsRef.current.has(sessionId)) return;
+    if (!session || daemonSession(session) || session.archivedAt || runningIdsRef.current.has(sessionId)) return;
     const provider = session.providerId || selectedProviderRef.current;
     if (provider && provider !== connectedProviderRef.current) {
       ensureProviderConnected(provider);
@@ -1774,6 +1778,7 @@ export function App() {
       messages: sorted,
       todos: previous?.todos ?? [],
       artifacts: previous?.artifacts ?? [],
+      historyRevision: connectorsDataRef.current?.feishu.state?.mainHistoryRevision ?? previous?.historyRevision ?? 0,
     };
   };
 
@@ -1815,6 +1820,8 @@ export function App() {
   const adoptBinding = (binding: FeishuBinding) => {
     if (!binding.sessionId || binding.sessionId === "feishu-main") return;
     if (binding.origin === "external") return;
+    const existingRevision=sessionsRef.current.find((s)=>s.id===binding.sessionId)?.historyRevision ?? 0;
+    if ((binding.historyRevision ?? 0)<existingRevision) return;
     const providerId = binding.providerId || binding.acpSessionProvider || "";
     if (binding.optionValues || binding.providerId || binding.modelId) {
       applySessionConfigPatch(binding.sessionId, {
@@ -1824,6 +1831,7 @@ export function App() {
         revision: binding.configRevision,
       });
     }
+    patchSession(binding.sessionId, (s) => ({...s, historyRevision:binding.historyRevision ?? s.historyRevision ?? 0}));
     if (!binding.acpSessionId || runningIdsRef.current.has(binding.sessionId)) return;
     const session = sessionsRef.current.find((item) => item.id === binding.sessionId);
     const targetProvider = providerId || session?.providerId || selectedProviderRef.current;
@@ -1871,6 +1879,8 @@ export function App() {
           index = list.length - 1;
         }
         const session = list[index];
+        const bindingRevision=next.feishu.bindings.find((b)=>b.sessionId===sessionId)?.historyRevision ?? 0;
+        if (bindingRevision<(session.historyRevision ?? 0)) continue;
         const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
         let updated: Session = {
           ...session,
@@ -1888,7 +1898,7 @@ export function App() {
       }
       if (next.feishu.enabled) {
         const previousMain = list.find((item) => item.id === "feishu-main");
-        let main = buildFeishuMainSession(next.journals?.["feishu-main"] ?? [], previousMain);
+        let main = (next.feishu.state?.mainHistoryRevision ?? 0)<(previousMain?.historyRevision ?? 0) && previousMain ? previousMain : buildFeishuMainSession(next.journals?.["feishu-main"] ?? [], previousMain);
         const mainState = next.feishu.state;
         if (mainState?.mainProviderId) {
           main = withSessionProvider(main, mainState.mainProviderId);
@@ -1991,6 +2001,37 @@ export function App() {
       if (provider && typeof data.modeId === "string") {
         setAgentModeByProvider((current) => current[provider] === data.modeId ? current : {...current,[provider]: data.modeId as string});
         if (sessionId === selectedIdRef.current) setAgentModeId(data.modeId);
+      }
+      return;
+    }
+    if (event === "feishu.queued") {
+      const sessionId=typeof data.sessionId === "string"?data.sessionId:"";
+      const messageId=typeof data.messageId === "string"?data.messageId:"";
+      if (sessionId && messageId) updateSessionMessages(sessionId,(messages)=>messages.some((m)=>m.id===messageId)?messages:[...messages,{...createUserMessage(typeof data.text === "string"?data.text:"",[]),id:messageId,pending:true}]);
+      return;
+    }
+    if (event === "feishu.historyReset") {
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      const revision = typeof data.revision === "number" ? data.revision : 0;
+      const messages = Array.isArray(data.messages) ? data.messages as ConnectorJournalEvent[] : [];
+      const source = sessionsRef.current.find((s) => s.id === sessionId);
+      if (source && revision > (source.historyRevision ?? 0)) {
+        resetReplayState(source);
+        const updated={...source,historyRevision:revision,messages:messages.map((e)=>journalMessageToChat(e)).filter((m):m is ChatMessage=>Boolean(m)),acpSessionId:undefined,acpByProvider:undefined,todos:[],artifacts:[]};
+        sessionsRef.current=sessionsRef.current.map((s)=>s.id===sessionId?updated:s);setSessions(sessionsRef.current);
+      }
+      return;
+    }
+    if (["feishu.update", "feishu.message", "feishu.accepted", "feishu.busy"].includes(event)) {
+      const sessionId=typeof data.sessionId === "string" ? data.sessionId : "";
+      const revision=typeof data.revision === "number" ? data.revision : 0;
+      const own=sessionsRef.current.find((s)=>s.id===sessionId)?.historyRevision ?? 0;
+      if (revision<own) return;
+    }
+    if (event === "feishu.accepted") {
+      if (typeof data.sessionId === "string" && typeof data.messageId === "string") updateSessionMessages(data.sessionId,(messages)=>messages.map((m)=>m.id===data.messageId?{...m,pending:false}:m));
+      if (shouldScrollFeishuAcceptance(selectedIdRef.current,data.sessionId,data.source)) {
+        window.dispatchEvent(new CustomEvent("opensider:feishu-accepted",{detail:{sessionId:data.sessionId,messageId:data.messageId}}));
       }
       return;
     }
@@ -2257,6 +2298,7 @@ export function App() {
     }
     if (msg.type === "connectors.feishuReplay") {
       const sessionId = msg.sessionId;
+      if ((msg.revision ?? 0) < (sessionsRef.current.find((s)=>s.id===sessionId)?.historyRevision ?? 0)) return;
       const groups = new Map<string, { assistantId?: string; modelId?: string; updates: Array<Record<string, unknown>> }>();
       let usage: ReturnType<typeof usageFromUpdate>;
       for (const item of msg.updates) {
@@ -3068,6 +3110,7 @@ export function App() {
       return;
     }
     if (msg.type === "turn.replay") {
+      if (sessionsRef.current.some((s) => !acceptsReplayBranch(s.retiredAcpIds,msg.sessionId))) return;
       const snapshot = msg.snapshot;
       const fallbackLocal = snapshot?.localSessionId;
       const localId =
@@ -3811,6 +3854,22 @@ export function App() {
     }
   };
 
+  const daemonSession = (session: Session | undefined) => Boolean(session?.feishuMain || connectorsDataRef.current?.feishu.bindings.some((b) => b.sessionId === session?.id));
+  const daemonHistory = (messages: ChatMessage[]) => messages.filter((m) => !m.pending && !m.awaitingSteer).map((m) => ({type: "message", id: m.id, role: m.role, text: textOf(m.content), attachments: m.attachments?.map((a) => ({path: a.path, name: a.name})), createdAt: m.createdAt.toISOString()}));
+  const sendDaemonTurn = async (session: Session, user: ChatMessage, reset = false, prior = session.messages) => {
+    const provider = session.providerId || selectedProviderRef.current;
+    const model = modelForSession(session, provider, selectedModelByProviderRef.current);
+    const result = await connectorCommand("feishu.panelPrompt", {
+      sessionId: session.id, messageId: user.id, text: textOf(user.content),
+      attachments: user.attachments?.map((a) => ({path:a.path,name:a.name})),
+      history: daemonHistory(prior), reset, revision: session.historyRevision ?? 0,
+      providerId: provider, modelId: model, policy: agentModeRef.current,
+      modeId: agentModeByProviderRef.current[provider] || "",
+      optionValues: sessionOptionValues(session, provider, model),
+    }) as {revision?: number};
+    if (result?.revision != null) patchSession(session.id, (s) => ({...s, historyRevision: result.revision}));
+  };
+
   const sendToSession = (
     localId: string,
     text: string,
@@ -3852,6 +3911,13 @@ export function App() {
       );
     } else {
       updateSessionMessages(localId, (current) => [...current, user]);
+    }
+    if (session && daemonSession(session)) {
+      void sendDaemonTurn(session, user).catch((error: unknown) => {
+        setError(error instanceof Error ? error.message : String(error));
+        updateSessionMessages(localId, (messages) => messages.filter((m) => m.id !== user.id));
+      });
+      return;
     }
     if (session?.feishuMain) {
       const dropOptimistic = () => {
@@ -4542,7 +4608,7 @@ export function App() {
   const onCancel = () => {
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
     if (!session) return;
-    if (session.feishuMain) {
+    if (daemonSession(session)) {
       finishTurn(session.id);
       void connectorCommand("feishu.mainCancel", { sessionId: session.id }).catch((err: unknown) => {
         setError(err instanceof Error ? err.message : String(err));
@@ -4999,7 +5065,24 @@ export function App() {
     }
   };
 
+  const resetReplayState = (source: Session) => {
+    const retired = [...new Set([...(source.retiredAcpIds ?? []), ...Object.values(source.acpByProvider ?? {}), ...(source.acpSessionId ? [source.acpSessionId] : [])])];
+    streamBatchRef.current.delete(source.id);
+    turnBindingsRef.current.delete(source.id);
+    bindRegistry.current.dropLocal(source.id);
+    pendingRegen.current.delete(source.id);
+    pendingForkContextRef.current.delete(source.id);
+    clearHitl(source.id);
+    clearSteerAwaitingRef.current(source.id);
+    if (queuesRef.current[source.id]) setSessionQueue(source.id, []);
+    setContextUsageBySession((current) => {const next={...current};delete next[source.id];return next;});
+    setFeishuInteractions((current) => Object.fromEntries(Object.entries(current).filter(([,item]) => item.sessionId !== source.id)));
+    return retired;
+  };
+
   const startReplayTurn = (source: Session, userIndex: number, user: ChatMessage) => {
+    const retiredAcpIds = resetReplayState(source);
+    user = {...user, id:crypto.randomUUID(), createdAt:new Date()};
     const kept = [...source.messages.slice(0, userIndex), user];
     const prior = source.messages.slice(0, userIndex);
     const clearsAutomaticTitle = userIndex === 0 && !source.titleManual;
@@ -5011,9 +5094,16 @@ export function App() {
       context: prior.length > 0 ? buildForkContext(prior) : undefined,
       messageId: user.id,
     });
+    const updated: Session = {
+      ...source, acpSessionId:undefined, acpByProvider:undefined, retiredAcpIds, messages:kept, todos:[], artifacts:[], pendingForkContext:undefined,
+    };
+    sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?updated:s);
     patchSession(source.id, (session) => ({
       ...session,
       acpSessionId: undefined,
+      acpByProvider: undefined,
+      retiredAcpIds,
+      artifacts: [],
       pendingForkContext: undefined,
       messages: kept,
       todos: [],
@@ -5033,49 +5123,20 @@ export function App() {
     requestSession("new", source.id);
   };
 
-  const replayFeishuMainTurn = async (
-    source: Session,
-    userIndex: number,
-    replacement: ChatMessage,
-  ) => {
-    const target = source.messages[userIndex];
-    if (!target) return;
+  const replayFeishuMainTurn = async (source: Session, userIndex: number, replacement: ChatMessage) => {
     const prior = source.messages.slice(0, userIndex);
-    const removedIds = source.messages.slice(userIndex).map((message) => message.id);
-    for (const id of removedIds) {
-      feishuMainRemovedIdsRef.current.add(id);
-      feishuMainPendingIdsRef.current.delete(id);
-    }
-    const clearsAutomaticTitle = userIndex === 0 && !source.titleManual;
-    if (clearsAutomaticTitle) cancelTitleJob(source.id);
-    setReplaySeq((value) => value + 1);
-    finishTurn(source.id);
-    clearHitl(source.id);
-    settleCardsForSession(source.id);
-    if (queuesRef.current[source.id]) setSessionQueue(source.id, []);
-    if (editingQueueRef.current?.sessionId === source.id) editingQueueRef.current = null;
-    clearSteerAwaitingRef.current(source.id);
-    pendingRegen.current.delete(source.id);
-    patchSession(source.id, (session) => ({
-      ...session,
-      messages: prior,
-      todos: [],
-      pendingForkContext: undefined,
-      title: clearsAutomaticTitle ? "" : session.title,
-      updatedAt: new Date().toISOString(),
-    }));
+    const user = {...replacement, id: crypto.randomUUID(), createdAt: new Date()};
+    const retiredAcpIds=resetReplayState(source);
+    const updated = {...source, messages:[...prior,user], acpSessionId:undefined, acpByProvider:undefined, retiredAcpIds, todos:[], artifacts:[], historyRevision:(source.historyRevision ?? 0)+1, updatedAt:new Date().toISOString()};
+    sessionsRef.current=sessionsRef.current.map((s) => s.id===source.id ? updated : s);
+    setSessions(sessionsRef.current);
+    setReplaySeq((value) => value+1);
     try {
-      await connectorCommand("feishu.mainRewind", { sessionId: source.id, fromMessageId: target.id });
-    } catch (err) {
-      for (const id of removedIds) feishuMainRemovedIdsRef.current.delete(id);
-      setError(err instanceof Error ? err.message : String(err));
-      void connectorCommand("state").catch(() => undefined);
-      return;
+      await sendDaemonTurn(source, user, true, prior);
+    } catch (error) {
+      sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?source:s);setSessions(sessionsRef.current);
+      setError(error instanceof Error ? error.message : String(error));
     }
-    const text = textOf(replacement.content);
-    const attachments = replacement.attachments ?? [];
-    if (!text.trim() && attachments.length === 0) return;
-    sendToSession(source.id, text, attachments);
   };
 
   const regenerateFromMessage = (messageId: string) => {
@@ -5092,7 +5153,7 @@ export function App() {
       }
     }
     if (userIndex < 0) return;
-    if (source.feishuMain) {
+    if (daemonSession(source)) {
       void replayFeishuMainTurn(source, userIndex, source.messages[userIndex]);
       return;
     }
@@ -5111,7 +5172,7 @@ export function App() {
       content: [{ type: "text", text }],
       attachments: attachments.length > 0 ? attachments : undefined,
     };
-    if (source.feishuMain) {
+    if (daemonSession(source)) {
       void replayFeishuMainTurn(source, userIndex, replacement);
       return;
     }
@@ -5124,34 +5185,14 @@ export function App() {
     const target = checkpointRestoreTarget(source.messages, messageId);
     if (!target) return false;
     const { prior } = target;
-    if (source.feishuMain) {
-      const removedIds = source.messages.slice(source.messages.findIndex((message) => message.id === messageId)).map((message) => message.id);
-      for (const id of removedIds) {
-        feishuMainRemovedIdsRef.current.add(id);
-        feishuMainPendingIdsRef.current.delete(id);
-      }
-      finishTurn(source.id);
-      clearHitl(source.id);
-      settleCardsForSession(source.id);
-      if (queuesRef.current[source.id]) setSessionQueue(source.id, []);
-      if (editingQueueRef.current?.sessionId === source.id) editingQueueRef.current = null;
-      clearSteerAwaitingRef.current(source.id);
-      pendingRegen.current.delete(source.id);
-      setReplaySeq((value) => value + 1);
-      patchSession(source.id, (session) => ({
-        ...session,
-        messages: prior,
-        todos: [],
-        pendingForkContext: undefined,
-        updatedAt: new Date().toISOString(),
-      }));
-      void connectorCommand("feishu.mainRewind", { sessionId: source.id, fromMessageId: messageId }).catch((err: unknown) => {
-        for (const id of removedIds) feishuMainRemovedIdsRef.current.delete(id);
-        setError(err instanceof Error ? err.message : String(err));
-        void connectorCommand("state").catch(() => undefined);
-      });
+    if (daemonSession(source)) {
+      const retiredAcpIds=resetReplayState(source);
+      const updated={...source,messages:prior,acpSessionId:undefined,acpByProvider:undefined,retiredAcpIds,historyRevision:(source.historyRevision ?? 0)+1,todos:[],artifacts:[]};
+      sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?updated:s);setSessions(sessionsRef.current);
+      void connectorCommand("feishu.panelPrompt",{sessionId:source.id,reset:true,revision:source.historyRevision ?? 0,history:daemonHistory(prior)}).catch((error)=>{sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?source:s);setSessions(sessionsRef.current);setError(String(error));});
       return true;
     }
+    const retiredAcpIds=resetReplayState(source);
     const wasRunning = runningIdsRef.current.has(source.id);
     if (wasRunning) {
       const acpId = boundAcpId(source, selectedProviderRef.current) ?? source.acpSessionId;
@@ -5170,6 +5211,7 @@ export function App() {
     patchSession(source.id, (session) => ({
       ...session,
       acpSessionId: undefined,
+      retiredAcpIds,
       acpByProvider: undefined,
       pendingForkContext: prior.length > 0 ? buildForkContext(prior) : undefined,
       messages: prior,
