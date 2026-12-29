@@ -35,8 +35,14 @@ export type Session = {
   feishuMain?: boolean;
   acpSessionId?: string;
   acpByProvider?: Record<string, string>;
+  /** 这条会话自己的 Agent（会话级隔离；缺省走旧版全局选择迁移）。 */
+  providerId?: string;
   /** 这条会话在每个 Agent 下选的模型（会话 × Agent 粒度，见「模型选择」）。 */
   modelByProvider?: Record<string, string>;
+  /** 这条会话自己的配置项值（provider → model → configId → value）。 */
+  agentOptionByModel?: AgentOptionMemory;
+  /** 最近一次从 Host / Feishu daemon 收到的配置版本，用于避免旧 UI 覆盖新配置。 */
+  configRevision?: number;
   title: string;
   titleManual?: boolean;
   createdAt: string;
@@ -81,7 +87,13 @@ export function isWorkspaceWritePermission(params: Record<string, unknown>): boo
 }
 
 export function boundAcpId(session: Session, providerId?: string): string | undefined {
-  if (providerId && session.acpByProvider?.[providerId]) return session.acpByProvider[providerId];
+  const pid = providerId || session.providerId;
+  if (pid) {
+    if (session.acpByProvider && Object.prototype.hasOwnProperty.call(session.acpByProvider, pid)) {
+      return session.acpByProvider[pid];
+    }
+    if (session.acpByProvider && Object.keys(session.acpByProvider).length > 0) return undefined;
+  }
   return session.acpSessionId;
 }
 
@@ -385,15 +397,35 @@ export type LoadedState = {
   queues: Record<string, QueuedMessage[]>;
 };
 
-function migrateSessionBindings(session: Session, providerId: string): Session {
-  if (session.acpByProvider?.[providerId]) {
-    return { ...session, acpSessionId: session.acpByProvider[providerId] };
+function migrateSessionBindings(session: Session, fallbackProviderId: string): Session {
+  const providerId = session.providerId || fallbackProviderId;
+  let next: Session = providerId ? { ...session, providerId } : session;
+  if (!providerId) return next;
+  if (next.acpByProvider?.[providerId]) {
+    return { ...next, acpSessionId: next.acpByProvider[providerId] };
   }
-  if (!session.acpSessionId) return session;
+  if (!next.acpSessionId) return next;
   return {
-    ...session,
-    acpByProvider: { ...session.acpByProvider, [providerId]: session.acpSessionId },
+    ...next,
+    acpByProvider: { ...next.acpByProvider, [providerId]: next.acpSessionId },
   };
+}
+
+function mergeOptionMemoryDefaults(own: AgentOptionMemory, defaults: AgentOptionMemory): AgentOptionMemory {
+  const out: AgentOptionMemory = {};
+  for (const [providerId, models] of Object.entries(defaults)) {
+    out[providerId] = {};
+    for (const [modelId, values] of Object.entries(models)) {
+      out[providerId][modelId] = { ...values };
+    }
+  }
+  for (const [providerId, models] of Object.entries(own)) {
+    if (!out[providerId]) out[providerId] = {};
+    for (const [modelId, values] of Object.entries(models)) {
+      out[providerId][modelId] = { ...(out[providerId][modelId] ?? {}), ...values };
+    }
+  }
+  return out;
 }
 
 function emptyLoaded(savedAt?: string): LoadedState {
@@ -457,12 +489,6 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
   const hasHistory = hasSessionHistory(data.sessions);
   const onboardingCompleted = data.onboardingCompleted === true || hasHistory;
   const selectedProviderId = data.selectedProviderId || (onboardingCompleted ? "cursor" : "");
-  const sessions = data.sessions
-    .map(hydrateSession)
-    .map((session) => (selectedProviderId ? migrateSessionBindings(session, selectedProviderId) : session));
-  const selectedId = sessions.some((session) => session.id === data.selectedId)
-    ? data.selectedId
-    : (sessions[0]?.id ?? "");
   const selectedModelByProvider = data.selectedModelByProvider ?? {};
   const agentModeByProvider = data.agentModeByProvider ?? {};
   const agentOptionByModel = normalizeOptionMemory({
@@ -470,6 +496,17 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     legacyByProvider: data.agentOptionByProvider,
     selectedModelByProvider,
   });
+  const sessions = data.sessions
+    .map(hydrateSession)
+    .map((session) => (selectedProviderId ? migrateSessionBindings(session, selectedProviderId) : session))
+    .map((session) => {
+      const own = normalizeOptionMemory({ byModel: session.agentOptionByModel });
+      const merged = mergeOptionMemoryDefaults(own, agentOptionByModel);
+      return Object.keys(merged).length > 0 ? { ...session, agentOptionByModel: merged } : session;
+    });
+  const selectedId = sessions.some((session) => session.id === data.selectedId)
+    ? data.selectedId
+    : (sessions[0]?.id ?? "");
   const selectedModelId =
     (selectedProviderId && selectedModelByProvider[selectedProviderId]) || data.selectedModelId || "";
   return {

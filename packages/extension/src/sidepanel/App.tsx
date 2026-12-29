@@ -85,6 +85,15 @@ import { optionApplyKey, optionMemoryFor, planOptionMemory, rememberOption, type
 import { enabledAgents, isLastEnabledAgent, pickAgentCandidate } from "./agent-selection";
 import { adoptableCurrentId, modelForSession, withSessionModel } from "./model-memory";
 import {
+  cloneOptionMemory,
+  sessionOptionValues,
+  sessionProviderId,
+  withSessionModelFor,
+  withSessionOption,
+  withSessionOptionValues,
+  withSessionProvider,
+} from "./session-config";
+import {
   canAutoPopupRelease,
   displayVersion,
   isNewer,
@@ -105,7 +114,6 @@ import type { QueuedMessage } from "./queued-message";
 import {
   acceptHostMirror,
   buildForkContext,
-  applyProviderBinding,
   autoPermissionOptionId,
   autoQuestionAnswers,
   bindAcpSession,
@@ -171,6 +179,7 @@ const SESSION_SCOPED_TYPES: ReadonlySet<string> = new Set([
   "browser.result",
   "artifacts",
   "sessions.command",
+  "session.config",
 ]);
 /** 暂存上限，防止畸形流量把内存撑爆。 */
 const MAX_DEFERRED_MESSAGES = 3000;
@@ -196,6 +205,17 @@ function selectableFallback(sessions: Session[]): { sessions: Session[]; selecte
   const created = emptySession();
   return { sessions: [...sessions, created], selectedId: created.id };
 }
+
+type ProviderSnapshot = {
+  models?: AgentModel[];
+  modelsCurrentId?: string;
+  agentModes?: AgentModeOption[];
+  agentModeCurrentId?: string;
+  agentOptions?: AgentOption[];
+  agentOptionModelId?: string;
+};
+
+type TurnBinding = { acpId: string; providerId: string; modelId: string };
 
 export function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -377,6 +397,7 @@ export function App() {
     messageId?: string;
   }>());
   const localeRef = useRef(locale);
+  const modelsRef = useRef<AgentModel[]>([]);
   const selectedModelRef = useRef(selectedModelId);
   const selectedModelByProviderRef = useRef(selectedModelByProvider);
   const agentModeRef = useRef(agentMode);
@@ -389,10 +410,12 @@ export function App() {
   const onboardingRef = useRef(onboardingCompleted);
   const pendingConnectRef = useRef("");
   const connectedProviderRef = useRef("");
+  const connectedProvidersRef = useRef<Set<string>>(new Set());
+  const providerCacheRef = useRef<Record<string, ProviderSnapshot>>({});
+  const turnBindingsRef = useRef(new Map<string, TurnBinding>());
+  const pendingForkContextRef = useRef(new Map<string, string>());
   const rollbackRef = useRef<{ providerId: string; wasReady: boolean } | null>(null);
   const skipIdleConnectRef = useRef(false);
-  /** 切换 Agent 前的高危确认：跑着的任务会被 Host 停掉旧 runtime 而中断，先问一句。 */
-  const [agentSwitch, setAgentSwitch] = useState<{ providerId: string; running: number; restoreAgentId?: string }>();
   // Host 是否已经扫完 Agent 列表（agents / idle 任一条到过）。自动连接的判断要等它。
   const hostScannedRef = useRef(false);
   const agentsRef = useRef<AgentInfo[]>([]);
@@ -468,6 +491,7 @@ export function App() {
   takeoverRef.current = takeover;
   formRequestRef.current = formRequest;
   localeRef.current = locale;
+  modelsRef.current = models;
   selectedModelRef.current = selectedModelId;
   selectedModelByProviderRef.current = selectedModelByProvider;
   agentModeRef.current = agentMode;
@@ -506,10 +530,12 @@ export function App() {
     setSessions(current => mergeRecoveredSessions(nextSessions, current));
     setSelectedId(nextSelectedId);
     // 选中态跟着「这条会话 × 这个 Agent」的记忆走，而不是拿全局那份 last-picked。
+    const loadedSelected = nextSessions.find((session) => session.id === nextSelectedId) ?? nextSessions[0];
+    const loadedProvider = loadedSelected?.providerId || state.selectedProviderId;
     setSelectedModelId(
       modelForSession(
-        nextSessions.find((session) => session.id === nextSelectedId) ?? nextSessions[0],
-        state.selectedProviderId,
+        loadedSelected,
+        loadedProvider,
         state.selectedModelByProvider,
         state.selectedModelId,
       ),
@@ -518,7 +544,7 @@ export function App() {
     setAgentMode(state.agentMode);
     setAgentModeByProvider(state.agentModeByProvider);
     setAgentOptionByModel(state.agentOptionByModel);
-    setSelectedProviderId(state.selectedProviderId);
+    setSelectedProviderId(loadedProvider);
     setOnboardingCompleted(state.onboardingCompleted);
     setActiveTab(state.activeTab);
     setDrawerPinned(panelDetached || state.drawerPinned);
@@ -643,9 +669,32 @@ export function App() {
   const requestSession = (kind: "new" | "use" | "fork", localId: string, acpId?: string) => {
     const requestId = crypto.randomUUID();
     bindRegistry.current.add(requestId, localId, kind);
-    if (kind === "use") sendRef.current({ type: "session.use", sessionId: acpId ?? "", requestId });
-    else if (kind === "fork") sendRef.current({ type: "session.fork", sessionId: acpId ?? "", requestId });
-    else sendRef.current({ type: "session.new", requestId });
+    const session = sessionsRef.current.find((item) => item.id === localId);
+    const providerId = session?.providerId || selectedProviderRef.current;
+    if (kind === "use") {
+      sendRef.current({
+        type: "session.use",
+        sessionId: acpId ?? "",
+        requestId,
+        localSessionId: localId,
+        providerId: providerId || undefined,
+      });
+    } else if (kind === "fork") {
+      sendRef.current({
+        type: "session.fork",
+        sessionId: acpId ?? "",
+        requestId,
+        localSessionId: localId,
+        providerId: providerId || undefined,
+      });
+    } else {
+      sendRef.current({
+        type: "session.new",
+        requestId,
+        localSessionId: localId,
+        providerId: providerId || undefined,
+      });
+    }
   };
 
   /**
@@ -671,6 +720,15 @@ export function App() {
   ) => {
     const requestId = crypto.randomUUID();
     bindRegistry.current.add(requestId, localId, "prompt", meta);
+    const session = sessionsRef.current.find((item) => item.id === localId);
+    const providerId = session?.providerId || selectedProviderRef.current;
+    const modelId =
+      modelForSession(session, providerId, selectedModelByProviderRef.current) ||
+      (providerId === selectedProviderRef.current ? selectedModelRef.current : "");
+    const optionValues = sessionOptionValues(session, providerId, modelId);
+    if (!steer && sessionId) {
+      turnBindingsRef.current.set(localId, { acpId: sessionId, providerId, modelId });
+    }
     // Anchor the turn to the tab the user is on: the Agent's first write takes that tab
     // over, and a later tab switch by the user will not drag the work somewhere else.
     // Bridge messages (see `sendNudge`) skip this: they are not a new user message.
@@ -688,7 +746,10 @@ export function App() {
       requestId,
       interrupt,
       localSessionId: localId,
-      modelId: selectedModelRef.current,
+      providerId: providerId || undefined,
+      modelId,
+      optionValues,
+      modeId: agentModeByProviderRef.current[providerId] || undefined,
       ...(meta?.messageId ? { messageId: meta.messageId } : {}),
       ...(meta?.userText !== undefined ? { userText: meta.userText } : {}),
       ...(meta?.userAttachments?.length ? { userAttachments: meta.userAttachments } : {}),
@@ -709,30 +770,16 @@ export function App() {
     const id = selectedIdRef.current || list[0]?.id;
     const session = list.find((item) => item.id === id);
     if (!session || session.feishuMain || session.archivedAt) return;
-    if (runningIdsRef.current.has(session.id)) return;
-    const providerId = selectedProviderRef.current;
-    const acpId = boundAcpId(session, providerId);
-    if (acpId) {
-      requestSession("use", session.id, acpId);
-      return;
-    }
-    if (session.messages.length > 0 && !session.pendingForkContext) {
-      patchSession(session.id, (item) => ({
-        ...item,
-        pendingForkContext: item.pendingForkContext ?? buildForkContext(item.messages),
-      }));
-    }
-    requestSession("new", session.id);
+    bindSessionIfNeeded(session.id);
   };
 
   const requestConnect = (providerId: string, via: "user" | "auto" = "user") => {
     if (!providerId || !enabledAgents(agentsRef.current).some((agent) => agent.id === providerId)) return;
-    // 用户自己发的（点 Agent、点连接）：取消标记到此为止，以后照常自动连。
     if (via === "user") skipIdleConnectRef.current = false;
-    if (connectedProviderRef.current === providerId && statusRef.current === "ready") return;
+    const currentSession = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    const selectedMatches = selectedProviderRef.current === providerId;
+    if (connectedProviderRef.current === providerId && statusRef.current === "ready" && selectedMatches) return;
     if (pendingConnectRef.current === providerId && statusRef.current === "connecting") return;
-    // 同一次请求只发一次（见 connectInFlightRef）：同一家的重复请求直接当作已在飞行中。
-    // 换成另一家则照常发，Host 会作废正在进行的那个。
     if (connectInFlightRef.current && pendingConnectRef.current === providerId) return;
     skipIdleConnectRef.current = false;
     awaitingCancelRef.current = false;
@@ -743,31 +790,33 @@ export function App() {
       };
     }
     pendingConnectRef.current = providerId;
-    setSelectedProviderId(providerId);
-    setSessions((list) => applyProviderBinding(list, providerId));
-    // 换 Agent：选中模型从「当前会话 × 新 Agent」的记忆里推（推不出来才是空 / 等新家
-    // 广告回来定），绝不能把上一家选过的那个带过来。
-    const currentSession = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    setSelectedModelId(
-      modelForSession(currentSession, providerId, selectedModelByProviderRef.current),
+    if (!selectedMatches) {
+      selectedProviderRef.current = providerId;
+      setSelectedProviderId(providerId);
+      loadProviderCache(providerId);
+    } else if (!providerCacheRef.current[providerId]) {
+      loadProviderCache(providerId);
+    }
+    const targetModel = modelForSession(
+      currentSession,
+      providerId,
+      selectedModelByProviderRef.current,
+      selectedMatches ? selectedModelRef.current : "",
     );
-    // 模式集合是上一家的，先清空；记住的选择留在 storage 里等新家广告回来再认。
-    setAgentModes([]);
-    setAgentModeId("");
-    appliedAgentModeRef.current = "";
-    appliedModelRef.current = "";
-    // 配置项集合也是上一家的，先清空；记住的值留在 storage 里等新家广告回来再认。
-    setAgentOptions([]);
-    appliedAgentOptionRef.current.clear();
-    setModels([]);
+    if ((!selectedMatches || targetModel) && targetModel !== selectedModelRef.current) {
+      selectedModelRef.current = targetModel;
+      setSelectedModelId(targetModel);
+    }
     setProgress(undefined);
     connectInFlightRef.current = true;
+    const sessionOptionMemory =
+      currentSession?.agentOptionByModel?.[providerId] ?? agentOptionByModelRef.current[providerId];
     sendRef.current({
       type: "agent.connect",
       providerId,
       policy: agentModeRef.current,
       modeId: agentModeByProviderRef.current[providerId] || undefined,
-      optionValuesByModel: agentOptionByModelRef.current[providerId] || undefined,
+      optionValuesByModel: sessionOptionMemory || undefined,
     });
   };
 
@@ -794,46 +843,82 @@ export function App() {
   };
 
   /**
-   * header 上点 Agent：有正在跑的任务就先弹窗确认，别默默把它们打断。
-   *
-   * 只拦这一条用户主动切 Agent 的路径。自动连接（重载 / 重装后恢复上次那家）不弹窗——
-   * 那是恢复、不是切换；点子已经连着的那家也不弹（requestConnect 本来就会自己 return）。
+   * Header Agent picker: session-scoped and non-blocking. The selected session switches
+   * its desired Agent immediately; its current running turn keeps using the old runtime,
+   * and other sessions/runtimes are never interrupted.
    */
   const pickAgent = (providerId: string) => {
     if (!providerId || !enabledAgents(agentsRef.current).some((agent) => agent.id === providerId)) return;
-    if (providerId === connectedProviderRef.current && statusRef.current === "ready") {
-      // 已经连着这家：`requestConnect` 会直接返回，所以这里必须自己把「显示」纠正回来。
-      // 显示和真正连着的不一致时（典型是旧镜像回灌过状态），用户点它就是在说「我要这家」——
-      // 什么也不做会变成「点了没反应」（用户报过）。
-      if (selectedProviderRef.current !== providerId) {
-        const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-        const before = session?.acpSessionId;
-        const after = session ? boundAcpId(session, providerId) : undefined;
+    const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    if (!session) {
+      requestConnect(providerId);
+      return;
+    }
+    const previousProvider = session.providerId || selectedProviderRef.current;
+    if (previousProvider === providerId) {
+      if (providerId !== selectedProviderRef.current) {
         selectedProviderRef.current = providerId;
         setSelectedProviderId(providerId);
-        setSessions((list) => applyProviderBinding(list, providerId));
-        setSelectedModelId(modelForSession(session, providerId, selectedModelByProviderRef.current));
-        // 会话上那份绑定也可能被回灌成了上一家的，只有真的换了才重新绑一次——否则就是
-        // 白白让 Host 再 `session/load` 回放一遍当前会话。
-        if (after !== before) tryBindCurrent();
+        loadProviderCache(providerId);
+      }
+      if (connectedProviderRef.current !== providerId || statusRef.current !== "ready") {
+        requestConnect(providerId, "user");
+      } else if (!runningIdsRef.current.has(session.id)) {
+        bindSessionIfNeeded(session.id);
       }
       return;
     }
-    const running = runningIdsRef.current.size;
-    if (running > 0) {
-      setAgentSwitch({ providerId, running });
+    const updatedBase = withSessionProvider(session, providerId);
+    const targetModel = modelForSession(updatedBase, providerId, selectedModelByProviderRef.current);
+    const updated = targetModel ? withSessionModelFor(updatedBase, providerId, targetModel) : updatedBase;
+    patchSession(session.id, () => updated);
+    sessionsRef.current = sessionsRef.current.map((item) => (item.id === session.id ? updated : item));
+    selectedProviderRef.current = providerId;
+    setSelectedProviderId(providerId);
+    loadProviderCache(providerId);
+    if (targetModel !== selectedModelRef.current) {
+      selectedModelRef.current = targetModel;
+      setSelectedModelId(targetModel);
+    }
+    sendRef.current({
+      type: "session.config",
+      localSessionId: session.id,
+      providerId,
+      modelId: targetModel || undefined,
+      optionValues: sessionOptionValues(updated, providerId, targetModel),
+      modeId: agentModeByProviderRef.current[providerId] || undefined,
+    });
+    if (session.feishuMain) {
+      // The connector config sync effect pushes the new provider/model/options to the daemon.
       return;
     }
-    requestConnect(providerId);
+    const wasActive = connectedProviderRef.current === providerId && statusRef.current === "ready";
+    if (!wasActive) requestConnect(providerId, "auto");
+    if (!runningIdsRef.current.has(session.id) && wasActive) bondAfterSwitch(updated);
   };
 
-  /** 确认切换：先把这几轮按中断结算（旧 runtime 确实被 Host 停掉了），再发起连接。 */
-  const confirmAgentSwitch = () => {
-    const target = agentSwitch;
-    setAgentSwitch(undefined);
-    if (!target) return;
-    finishAllTurns();
-    requestConnect(target.providerId);
+  const bondAfterSwitch = (session: Session) => {
+    if (!replayReadyRef.current || statusRef.current !== "ready") return;
+    if (bindRegistry.current.hasPendingBinds()) return;
+    const provider = session.providerId || selectedProviderRef.current;
+    if (provider && provider !== connectedProviderRef.current) {
+      ensureProviderConnected(provider);
+      return;
+    }
+    const acpId = boundAcpId(session, provider);
+    if (acpId) {
+      requestSession("use", session.id, acpId);
+      return;
+    }
+    if (session.messages.length > 0 && !session.pendingForkContext) {
+      const context = session.pendingForkContext ?? buildForkContext(session.messages);
+      pendingForkContextRef.current.set(session.id, context);
+      patchSession(session.id, (item) => ({
+        ...item,
+        pendingForkContext: item.pendingForkContext ?? context,
+      }));
+    }
+    requestSession("new", session.id);
   };
 
   const setAgentEnabled = useCallback((id: string, enabled: boolean) => {
@@ -857,12 +942,6 @@ export function App() {
     await setAgentEnabled(id, enabled);
   };
 
-  const cancelAgentSwitch = () => {
-    const target = agentSwitch;
-    setAgentSwitch(undefined);
-    if (target?.restoreAgentId) void setAgentEnabled(target.restoreAgentId, true);
-  };
-
   const cancelConnect = () => {
     if (statusRef.current !== "connecting") return;
     connectInFlightRef.current = false;
@@ -875,8 +954,9 @@ export function App() {
       skipIdleConnectRef.current = false;
       selectedProviderRef.current = snap.providerId;
       setSelectedProviderId(snap.providerId);
-      setSessions((list) => applyProviderBinding(list, snap.providerId));
-      setSelectedModelId(selectedModelByProviderRef.current[snap.providerId] || "");
+      const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+      setSelectedModelId(modelForSession(session, snap.providerId, selectedModelByProviderRef.current));
+      loadProviderCache(snap.providerId);
       connectedProviderRef.current = snap.providerId;
       statusRef.current = "ready";
       setStatus("ready");
@@ -885,7 +965,6 @@ export function App() {
       const restoreId = snap?.providerId ?? "";
       selectedProviderRef.current = restoreId;
       setSelectedProviderId(restoreId);
-      if (restoreId) setSessions((list) => applyProviderBinding(list, restoreId));
       connectedProviderRef.current = "";
       statusRef.current = "idle";
       setStatus("idle");
@@ -953,6 +1032,140 @@ export function App() {
   const patchSession = (id: string, updater: (session: Session) => Session) => {
     setSessions((current) => current.map((session) => (session.id === id ? updater(session) : session)));
   };
+
+  const cacheProviderSnapshot = (providerId: string, patch: Partial<ProviderSnapshot>) => {
+    if (!providerId) return;
+    const next = { ...(providerCacheRef.current[providerId] ?? {}), ...patch };
+    providerCacheRef.current = { ...providerCacheRef.current, [providerId]: next };
+    if (providerId !== selectedProviderRef.current) return;
+    if (patch.models !== undefined) setModels(patch.models);
+    if (patch.agentModes !== undefined) setAgentModes(patch.agentModes);
+    if (patch.agentOptions !== undefined) setAgentOptions(patch.agentOptions);
+  };
+
+  const loadProviderCache = (providerId: string) => {
+    const snapshot = providerCacheRef.current[providerId];
+    if (snapshot?.models !== undefined) setModels(snapshot.models);
+    else setModels([]);
+    if (snapshot?.agentModes !== undefined) setAgentModes(snapshot.agentModes);
+    else setAgentModes([]);
+    setAgentModeId(snapshot?.agentModeCurrentId ?? agentModeByProviderRef.current[providerId] ?? "");
+    if (snapshot?.agentOptions !== undefined) setAgentOptions(snapshot.agentOptions);
+    else setAgentOptions([]);
+    appliedModelRef.current = "";
+    appliedAgentModeRef.current = "";
+    appliedAgentOptionRef.current.clear();
+  };
+
+  const modelNameFor = (providerId: string, modelId: string) => {
+    const list = providerCacheRef.current[providerId]?.models ?? modelsRef.current;
+    return (
+      list.find((item) => item.id === modelId)?.name ||
+      (!modelId || modelId === "auto" ? "Auto" : modelId)
+    );
+  };
+
+  const ensureProviderConnected = (providerId: string) => {
+    if (!providerId) return;
+    if (statusRef.current === "missing" || statusRef.current === "error") return;
+    if (connectedProviderRef.current === providerId && statusRef.current === "ready") return;
+    if (pendingConnectRef.current === providerId && statusRef.current === "connecting") return;
+    requestConnect(providerId, "auto");
+  };
+
+  const bindSessionIfNeeded = (sessionId: string) => {
+    if (!replayReadyRef.current || statusRef.current !== "ready") return;
+    if (bindRegistry.current.hasPendingBinds()) return;
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    if (!session || session.feishuMain || session.archivedAt || runningIdsRef.current.has(sessionId)) return;
+    const provider = session.providerId || selectedProviderRef.current;
+    if (provider && provider !== connectedProviderRef.current) {
+      ensureProviderConnected(provider);
+      return;
+    }
+    const acpId = boundAcpId(session, provider);
+    if (acpId) {
+      requestSession("use", session.id, acpId);
+      return;
+    }
+    if (session.messages.length > 0 && !session.pendingForkContext) {
+      const context = session.pendingForkContext ?? buildForkContext(session.messages);
+      pendingForkContextRef.current.set(session.id, context);
+      patchSession(session.id, (item) => ({
+        ...item,
+        pendingForkContext: item.pendingForkContext ?? context,
+      }));
+    }
+    requestSession("new", session.id);
+  };
+
+  type SessionConfigPatch = {
+    providerId?: string;
+    modelId?: string;
+    optionValues?: Record<string, string> | null;
+    modeId?: string;
+    revision?: number;
+  };
+
+  const applySessionConfigPatch = (sessionId: string, patch: SessionConfigPatch) => {
+    const existing = sessionsRef.current.find((session) => session.id === sessionId);
+    if (!existing) return;
+    let next = existing;
+    const provider = patch.providerId || existing.providerId || selectedProviderRef.current;
+    if (patch.providerId && patch.providerId !== existing.providerId) {
+      next = withSessionProvider(next, patch.providerId);
+    }
+    let model = patch.modelId || (provider ? next.modelByProvider?.[provider] : "") || "";
+    if (patch.modelId && provider) {
+      next = withSessionModelFor(next, provider, patch.modelId);
+      model = patch.modelId;
+    }
+    if (
+      patch.optionValues !== undefined &&
+      patch.optionValues !== null &&
+      provider &&
+      model
+    ) {
+      next = withSessionOptionValues(next, provider, model, patch.optionValues);
+    }
+    if (typeof patch.revision === "number") {
+      next = { ...next, configRevision: patch.revision };
+    }
+    if (patch.modeId && provider) {
+      const modes = { ...agentModeByProviderRef.current, [provider]: patch.modeId };
+      agentModeByProviderRef.current = modes;
+      setAgentModeByProvider(modes);
+    }
+    if (next !== existing) {
+      sessionsRef.current = sessionsRef.current.map((session) => (session.id === sessionId ? next : session));
+      setSessions((current) => current.map((session) => (session.id === sessionId ? next : session)));
+    }
+    if (sessionId !== selectedIdRef.current) return;
+    const providerChanged = Boolean(patch.providerId && provider && provider !== selectedProviderRef.current);
+    if (providerChanged) {
+      selectedProviderRef.current = provider;
+      setSelectedProviderId(provider);
+      loadProviderCache(provider);
+    }
+    const selectedModel = modelForSession(next, provider, selectedModelByProviderRef.current) || model;
+    if (selectedModel) {
+      if (selectedModel !== selectedModelRef.current) {
+        selectedModelRef.current = selectedModel;
+        setSelectedModelId(selectedModel);
+      }
+    } else if (providerChanged) {
+      selectedModelRef.current = "";
+      setSelectedModelId("");
+    }
+    if (patch.modeId) setAgentModeId(patch.modeId);
+    if (providerChanged || patch.optionValues !== undefined) appliedAgentOptionRef.current.clear();
+    if (providerChanged && provider) {
+      if (runningIdsRef.current.has(sessionId)) ensureProviderConnected(provider);
+      else bindSessionIfNeeded(sessionId);
+    }
+  };
+
+  const currentTurnBinding = (sessionId: string) => turnBindingsRef.current.get(sessionId);
 
   const finishPermissionsRequest = () => {
     window.clearTimeout(permissionsWatchdogRef.current);
@@ -1251,6 +1464,7 @@ export function App() {
   const finishTurn = (id?: string) => {
     const target = id ?? selectedIdRef.current;
     if (!target) return;
+    const binding = turnBindingsRef.current.get(target);
     const started = turnStartedAt.current.get(target);
     turnStartedAt.current.delete(target);
     interruptReplacement.current.delete(target);
@@ -1258,8 +1472,38 @@ export function App() {
     const next = new Set(runningIdsRef.current);
     next.delete(target);
     syncRunning(next);
-    if (started == null) return;
-    stampTurnEnd(target, started);
+    if (started != null) stampTurnEnd(target, started);
+    turnBindingsRef.current.delete(target);
+    if (binding) {
+      const session = sessionsRef.current.find((item) => item.id === target);
+      const desiredProvider = session?.providerId || selectedProviderRef.current;
+      if (session && desiredProvider && binding.providerId && desiredProvider !== binding.providerId) {
+        setSessions((current) =>
+          current.map((item) => {
+            if (item.id !== target) return item;
+            const context =
+              !item.feishuMain && item.messages.length > 0
+                ? buildForkContext(item.messages)
+                : item.pendingForkContext;
+            if (context) pendingForkContextRef.current.set(target, context);
+            return {
+              ...item,
+              acpSessionId: item.acpByProvider?.[desiredProvider],
+              pendingForkContext: context,
+            };
+          }),
+        );
+        if (target === selectedIdRef.current && !session.feishuMain) {
+          window.setTimeout(() => {
+            if (connectedProviderRef.current === desiredProvider && statusRef.current === "ready") {
+              bindSessionIfNeeded(target);
+            } else {
+              ensureProviderConnected(desiredProvider);
+            }
+          }, 0);
+        }
+      }
+    }
   };
 
   // 被「立即发送」顶掉的那一轮：只结算它的时长 / 内容，running 留给接上来的新一轮
@@ -1379,12 +1623,14 @@ export function App() {
     const batch = streamBatchRef.current;
     streamBatchRef.current = new Map();
     if (batch.size === 0) return;
-    const modelId = selectedModelRef.current;
-    const modelName =
-      models.find((item) => item.id === modelId)?.name ||
-      (!modelId || modelId === "auto" ? "Auto" : modelId);
-    const defaultModel = { modelId, modelName };
     batch.forEach((items, localId) => {
+      const binding = turnBindingsRef.current.get(localId);
+      const session = sessionsRef.current.find((item) => item.id === localId);
+      const providerId = binding?.providerId || session?.providerId || selectedProviderRef.current;
+      const modelId =
+        binding?.modelId ||
+        modelForSession(session, providerId, selectedModelByProviderRef.current, selectedModelRef.current);
+      const defaultModel = { modelId, modelName: modelNameFor(providerId, modelId) };
       updateSessionMessages(localId, (current) => {
         let next = current;
         for (const item of items) {
@@ -1505,6 +1751,7 @@ export function App() {
       ...base,
       id: "feishu-main",
       feishuMain: true,
+      providerId: base.providerId || selectedProviderRef.current || undefined,
       title: "",
       pinnedAt: "9999-12-31T23:59:59.999Z",
       acpSessionId: undefined,
@@ -1553,14 +1800,25 @@ export function App() {
   };
 
   const adoptBinding = (binding: FeishuBinding) => {
-    if (!binding.sessionId || binding.sessionId === "feishu-main" || !binding.acpSessionId) return;
-    if (runningIdsRef.current.has(binding.sessionId)) return;
+    if (!binding.sessionId || binding.sessionId === "feishu-main") return;
+    if (binding.origin === "external") return;
+    const providerId = binding.providerId || binding.acpSessionProvider || "";
+    if (binding.optionValues || binding.providerId || binding.modelId) {
+      applySessionConfigPatch(binding.sessionId, {
+        providerId: providerId || undefined,
+        modelId: binding.modelId || undefined,
+        optionValues: binding.optionValues,
+        revision: binding.configRevision,
+      });
+    }
+    if (!binding.acpSessionId || runningIdsRef.current.has(binding.sessionId)) return;
+    const session = sessionsRef.current.find((item) => item.id === binding.sessionId);
+    const targetProvider = providerId || session?.providerId || selectedProviderRef.current;
+    const updated = session ? bindAcpSession({ ...session, providerId: targetProvider }, targetProvider, binding.acpSessionId) : undefined;
+    if (!updated) return;
+    sessionsRef.current = sessionsRef.current.map((item) => (item.id === binding.sessionId ? updated : item));
     setSessions((current) =>
-      current.map((session) =>
-        session.id === binding.sessionId
-          ? bindAcpSession(session, binding.providerId || selectedProviderRef.current, binding.acpSessionId!)
-          : session,
-      ),
+      current.map((session) => (session.id === binding.sessionId ? updated : session)),
     );
   };
 
@@ -1617,7 +1875,22 @@ export function App() {
       }
       if (next.feishu.enabled) {
         const previousMain = list.find((item) => item.id === "feishu-main");
-        const main = buildFeishuMainSession(next.journals?.["feishu-main"] ?? [], previousMain);
+        let main = buildFeishuMainSession(next.journals?.["feishu-main"] ?? [], previousMain);
+        const mainState = next.feishu.state;
+        if (mainState?.mainProviderId) {
+          main = withSessionProvider(main, mainState.mainProviderId);
+          if (mainState.mainModelId) {
+            main = withSessionModelFor(main, mainState.mainProviderId, mainState.mainModelId);
+          }
+          if (mainState.mainOptionValues && mainState.mainModelId) {
+            main = withSessionOptionValues(
+              main,
+              mainState.mainProviderId,
+              mainState.mainModelId,
+              mainState.mainOptionValues,
+            );
+          }
+        }
         list = [main, ...list.filter((item) => item.id !== "feishu-main")];
       } else if (list.some((item) => item.id === "feishu-main")) {
         list = list.filter((item) => item.id !== "feishu-main");
@@ -1630,6 +1903,17 @@ export function App() {
       }
       return list;
     });
+    if (next.feishu.enabled && next.feishu.state?.mainProviderId) {
+      const state = next.feishu.state;
+      queueMicrotask(() =>
+        applySessionConfigPatch("feishu-main", {
+          providerId: state.mainProviderId,
+          modelId: state.mainModelId,
+          optionValues: state.mainOptionValues,
+          revision: state.mainConfigRevision,
+        }),
+      );
+    }
   };
 
   const appendFeishuJournalMessage = (sessionId: string, event: ConnectorJournalEvent) => {
@@ -1720,10 +2004,12 @@ export function App() {
       if (parsed.assistantId) {
         feishuStreamingAssistantIdsRef.current.set(parsed.assistantId, parsed.sessionId);
       }
-      const modelId = parsed.modelId || selectedModelRef.current;
-      const modelName =
-        models.find((item) => item.id === modelId)?.name ||
-        (!modelId || modelId === "auto" ? "Auto" : modelId);
+      const feishuSession = sessionsRef.current.find((item) => item.id === parsed.sessionId);
+      const feishuProvider = feishuSession?.providerId || selectedProviderRef.current;
+      const modelId =
+        parsed.modelId ||
+        modelForSession(feishuSession, feishuProvider, selectedModelByProviderRef.current, selectedModelRef.current);
+      const modelName = modelNameFor(feishuProvider, modelId);
       queueStreamUpdate(parsed.sessionId, parsed.update, {
         modelId,
         modelName,
@@ -1745,6 +2031,42 @@ export function App() {
         clearSteerAwaitingRef.current(sessionId);
         if (!takeFromQueue(sessionId)) flushSteerHoldRef.current(sessionId);
       }
+      return;
+    }
+    if (event === "feishu.sessionConfig") {
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      if (!sessionId) return;
+      const revision = typeof data.revision === "number" ? data.revision : undefined;
+      applySessionConfigPatch(sessionId, {
+        providerId: typeof data.providerId === "string" ? data.providerId : undefined,
+        modelId: typeof data.modelId === "string" ? data.modelId : undefined,
+        optionValues:
+          data.optionValues && typeof data.optionValues === "object"
+            ? (data.optionValues as Record<string, string>)
+            : undefined,
+        revision,
+      });
+      setConnectorsData((current) => {
+        if (!current?.feishu.state) return current;
+        if (sessionId === "feishu-main") {
+          return {
+            ...current,
+            feishu: {
+              ...current.feishu,
+              state: {
+                ...current.feishu.state,
+                mainProviderId: typeof data.providerId === "string" ? data.providerId : current.feishu.state.mainProviderId,
+                mainModelId: typeof data.modelId === "string" ? data.modelId : current.feishu.state.mainModelId,
+                mainOptionValues:
+                  data.optionValues && typeof data.optionValues === "object"
+                    ? (data.optionValues as Record<string, string>)
+                    : current.feishu.state.mainOptionValues,
+              },
+            },
+          };
+        }
+        return current;
+      });
       return;
     }
     if (event === "feishu.mainRewound") {
@@ -1843,6 +2165,16 @@ export function App() {
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
     if (msg.type === "sessions.command") {
       sessionCommandHandlerRef.current(msg);
+      return;
+    }
+    if (msg.type === "session.config") {
+      applySessionConfigPatch(msg.sessionId, {
+        providerId: msg.providerId,
+        modelId: msg.modelId,
+        optionValues: msg.optionValues,
+        modeId: msg.modeId,
+        revision: msg.revision,
+      });
       return;
     }
     if (msg.type === "permissions.report") {
@@ -2043,15 +2375,19 @@ export function App() {
       const currentEnabled = Boolean(current) && selectable.some((agent) => agent.id === current);
       const fallback = pickAgentCandidate(selectable, [current]);
       if (!currentEnabled && fallback) {
+        const selectedSession = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+        if (selectedSession && (!selectedSession.providerId || selectedSession.providerId === current)) {
+          const updated = withSessionProvider(selectedSession, fallback);
+          patchSession(selectedSession.id, () => updated);
+          sessionsRef.current = sessionsRef.current.map((item) =>
+            item.id === selectedSession.id ? updated : item,
+          );
+        }
+        selectedProviderRef.current = fallback;
+        setSelectedProviderId(fallback);
+        loadProviderCache(fallback);
         if (current && statusRef.current === "ready" && connectedProviderRef.current === current) {
-          if (runningIdsRef.current.size > 0) {
-            setAgentSwitch({ providerId: fallback, running: runningIdsRef.current.size, restoreAgentId: current });
-          } else {
-            requestConnect(fallback);
-          }
-        } else {
-          selectedProviderRef.current = fallback;
-          setSelectedProviderId(fallback);
+          requestConnect(fallback, "auto");
         }
       }
       // 扫完了（不管扫没扫到 CLI）：从现在起可以按状态快照自动连。
@@ -2072,7 +2408,10 @@ export function App() {
         if (recovered) setSessions(current => mergeRecoveredSessions(current, recovered.sessions));
       }
       if (msg.workspace) setStatePath(uiStatePath(msg.workspace));
-      if (msg.providerId) connectedProviderRef.current = msg.providerId;
+      if (msg.providerId) {
+        connectedProviderRef.current = msg.providerId;
+        connectedProvidersRef.current.add(msg.providerId);
+      }
       // 面板一挂上就把 skill 列表要一份（Host 侧有 5 分钟缓存，不会真去扫）。
       sendRef.current({ type: "skills.refresh" });
       void connectorCommand("state").catch(() => undefined);
@@ -2147,7 +2486,6 @@ export function App() {
       if (msg.state === "error" || msg.state === "missing") {
         pendingConnectRef.current = "";
         connectedProviderRef.current = "";
-        finishAllTurns();
       }
       if (msg.state !== "ready") appliedModelRef.current = "";
       // 连接请求有结果了（成功 / 报错 / SW 重连换了 Host）：解除在飞标记。**不**在
@@ -2155,17 +2493,18 @@ export function App() {
       // 上解除，见 connectInFlightRef 的注释。
       if (msg.state !== "connecting" && msg.state !== "idle") connectInFlightRef.current = false;
       if (msg.state === "ready") {
-        // 谁真的连着，以 Host 报的为准：`hello.providerId` 是当前 runtime 的 Agent，
-        // `pendingConnectRef` 是我们刚要求连的那家。UI 上的选中态只是意图，它可能被一份
-        // 更旧的状态镜像改写过（见 persist.acceptHostMirror）——别拿它当真。
-        const live = pendingConnectRef.current || connectedProviderRef.current || selectedProviderRef.current;
-        if (live && live !== selectedProviderRef.current) {
-          selectedProviderRef.current = live;
-          setSelectedProviderId(live);
-          setSessions((list) => applyProviderBinding(list, live));
-        }
+        const live =
+          (msg as { providerId?: string }).providerId ||
+          pendingConnectRef.current ||
+          connectedProviderRef.current ||
+          selectedProviderRef.current;
+        if (live) connectedProvidersRef.current.add(live);
         connectedProviderRef.current = live;
         pendingConnectRef.current = "";
+        if (!selectedProviderRef.current && live) {
+          selectedProviderRef.current = live;
+          setSelectedProviderId(live);
+        }
         if (!onboardingRef.current) setOnboardingCompleted(true);
         setProgress(undefined);
         tryBindCurrent();
@@ -2189,13 +2528,17 @@ export function App() {
       const lostHistory =
         (ticket.kind === "fork" && msg.forked === false) ||
         ((ticket.kind === "use" || ticket.kind === "prompt") && msg.created === true);
-      patchSession(ticket.localId, (session) => ({
-        ...bindAcpSession(session, selectedProviderRef.current, msg.sessionId),
-        pendingForkContext: lostHistory
-          ? (session.pendingForkContext ??
-            (session.messages.length > 0 ? buildForkContext(session.messages) : undefined))
-          : session.pendingForkContext,
-      }));
+      patchSession(ticket.localId, (session) => {
+        const providerId = session.providerId || selectedProviderRef.current;
+        return {
+          ...bindAcpSession(session, providerId, msg.sessionId),
+          providerId,
+          pendingForkContext: lostHistory
+            ? (session.pendingForkContext ??
+              (session.messages.length > 0 ? buildForkContext(session.messages) : undefined))
+            : session.pendingForkContext,
+        };
+      });
       // Host 说这条会话正在跑（session.use 命中在跑的进程）：补上在跑状态，输入走队列。
       if (msg.running === true && !runningIdsRef.current.has(ticket.localId)) {
         const next = new Set(runningIdsRef.current);
@@ -2434,17 +2777,24 @@ export function App() {
     }
     if (msg.type === "agentModes") {
       const options = msg.options ?? [];
-      setAgentModes(options);
-      const providerId = selectedProviderRef.current;
+      const providerId = msg.providerId || selectedProviderRef.current;
       const remembered = agentModeByProviderRef.current[providerId] ?? "";
       const advertised = remembered !== "" && options.some((option) => option.id === remembered);
-      setAgentModeId(advertised ? remembered : msg.currentId || options[0]?.id || "");
-      // 记住的选择还没落到会话上（刚连上、刚开会话、或 Agent 自己换了模式）：补一次。
-      // appliedAgentModeRef 保证同一个值只重试一次，不会与服务端来回拉锯。
+      const currentMode = advertised ? remembered : msg.currentId || options[0]?.id || "";
+      cacheProviderSnapshot(providerId, { agentModes: options, agentModeCurrentId: currentMode });
+      if (providerId !== selectedProviderRef.current) return;
+      setAgentModes(options);
+      setAgentModeId(currentMode);
       if (advertised && remembered !== msg.currentId && appliedAgentModeRef.current !== remembered) {
         appliedAgentModeRef.current = remembered;
         const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-        sendRef.current({ type: "agent.setMode", modeId: remembered, sessionId: session?.acpSessionId });
+        sendRef.current({
+          type: "agent.setMode",
+          modeId: remembered,
+          sessionId: session ? boundAcpId(session, providerId) : undefined,
+          providerId,
+          localSessionId: session?.id,
+        });
       }
       return;
     }
@@ -2455,67 +2805,73 @@ export function App() {
     }
     if (msg.type === "agentOptions") {
       const options = msg.options ?? [];
-      const providerId = selectedProviderRef.current;
+      const providerId = msg.providerId || selectedProviderRef.current;
       const modelId = (typeof msg.modelId === "string" && msg.modelId) || currentOptionModelId();
-      const remembered = optionMemoryFor(agentOptionByModelRef.current, providerId, modelId);
+      const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+      const remembered = sessionOptionValues(session, providerId, modelId);
       const applied = appliedAgentOptionRef.current;
-      // 记住的值还没落到会话上（刚连上、刚开会话、切模型或引擎把档位重置了）：补一次。
-      // key 带 modelId：某个模型的一次未确认尝试不会拦住别的模型；引擎报回同一个值时会
-      // 撤掉 key，以后再次被重置还能补。
       const plan = planOptionMemory(options, remembered, applied, (configId, value) =>
         optionApplyKey(modelId, configId, value),
       );
+      cacheProviderSnapshot(providerId, { agentOptions: plan.options, agentOptionModelId: modelId });
+      if (providerId !== selectedProviderRef.current) return;
       setAgentOptions(plan.options);
-      const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
       for (const entry of plan.apply) {
         sendRef.current({
           type: "agent.setOption",
           configId: entry.configId,
           value: entry.value,
-          sessionId: session?.acpSessionId,
+          sessionId: session ? boundAcpId(session, providerId) : undefined,
           modelId: modelId || undefined,
+          providerId,
+          localSessionId: session?.id,
         });
       }
       return;
     }
     if (msg.type === "models") {
       const incoming = msg.models.filter((model, index, all) => all.findIndex((item) => item.id === model.id) === index);
+      const providerId = msg.providerId || selectedProviderRef.current;
+      cacheProviderSnapshot(providerId, { models: incoming, modelsCurrentId: msg.currentId });
+      if (providerId !== selectedProviderRef.current) return;
       if (incoming.length === 0 && statusRef.current !== "ready") {
         return;
       }
       setModels(incoming);
-      // 选中态按「这条会话 × 这个 Agent」的记忆推：Host 每次开/切会话都补发一条
-      // `models`，所以切回某条会话时这里会把引擎纠回那条会话的模型（desired ≠ currentId
-      // 才发 `model.set`）。
       const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
       const desired = modelForSession(
         session,
-        selectedProviderRef.current,
+        providerId,
         selectedModelByProviderRef.current,
         selectedModelRef.current,
       );
       const autoId = incoming.find((model) => model.id === "auto")?.id;
       const known = incoming.some((model) => model.id === desired);
       if (desired && desired !== "auto" && known) {
-        if (selectedModelRef.current !== desired) setSelectedModelId(desired);
+        if (selectedModelRef.current !== desired) {
+          selectedModelRef.current = desired;
+          setSelectedModelId(desired);
+        }
         if (desired !== msg.currentId && desired !== appliedModelRef.current) {
           appliedModelRef.current = desired;
-          // 必须带当前会话的 ACP id：Host 找不到「持有该会话的进程」时只会记 pendingModelID
-          // 并回一条 models（引擎不会真切）。切会话后的这句纠偏要落到那条会话上。
           sendRef.current({
             type: "model.set",
             modelId: desired,
-            sessionId: (session && boundAcpId(session, selectedProviderRef.current)) ?? "",
+            sessionId: session ? boundAcpId(session, providerId) ?? "" : "",
+            providerId,
+            localSessionId: session?.id,
           });
         }
       } else {
-        // `currentId` 不在这次广告的列表里就不能当选中态：换 Agent / 切会话后它可能还是
-        // 上一个状态残留的 id（把上一个 Agent 的选中态带过来正是用户报的隔离缺失）。
         const current = adoptableCurrentId(
           msg.currentId,
           incoming.map((model) => model.id),
         );
-        setSelectedModelId(autoId || current || incoming[0]?.id || "");
+        const fallbackModel = autoId || current || incoming[0]?.id || "";
+        if (fallbackModel) {
+          selectedModelRef.current = fallbackModel;
+          setSelectedModelId(fallbackModel);
+        }
       }
       return;
     }
@@ -2650,10 +3006,13 @@ export function App() {
         const live = last?.role === "assistant" && last.durationMs == null;
         if (!live) return;
       }
-      const modelId = selectedModelRef.current;
-      const modelName =
-        models.find((item) => item.id === modelId)?.name ||
-        (!modelId || modelId === "auto" ? "Auto" : modelId);
+      const binding = turnBindingsRef.current.get(localId);
+      const updateSession = sessionsRef.current.find((item) => item.id === localId);
+      const updateProvider = binding?.providerId || updateSession?.providerId || selectedProviderRef.current;
+      const modelId =
+        binding?.modelId ||
+        modelForSession(updateSession, updateProvider, selectedModelByProviderRef.current, selectedModelRef.current);
+      const modelName = modelNameFor(updateProvider, modelId);
       // 上下文用量只更新那个环，不能落进消息列表（否则会多出一条空的 assistant 气泡）。
       const usage = usageFromUpdate(msg.update);
       if (usage) {
@@ -2911,17 +3270,30 @@ export function App() {
   }, [hydrated]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !selected?.feishuMain) return;
+    const providerId = selected.providerId || selectedProviderId;
+    const modelId =
+      modelForSession(selected, providerId, selectedModelByProvider) ||
+      (providerId === selectedProviderId ? selectedModelId : "");
     sendRef.current({
       type: "connectors.command",
       command: "clientConfig",
       payload: {
-        providerId: selectedProviderId,
-        modelId: selectedModelId,
-        optionValues: optionMemoryFor(agentOptionByModel, selectedProviderId, selectedModelId),
+        providerId,
+        modelId,
+        optionValues: sessionOptionValues(selected, providerId, modelId),
       },
     });
-  }, [hydrated, selectedProviderId, selectedModelId, agentOptionByModel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    hydrated,
+    selected?.id,
+    selected?.feishuMain,
+    selected?.providerId,
+    selectedProviderId,
+    selectedModelId,
+    selected?.agentOptionByModel,
+  ]);
 
   useEffect(() => {
     if (activeTab !== "connectors" && activeTab !== "feishuGroups") return;
@@ -3274,18 +3646,80 @@ export function App() {
     }
   }, [hydrated, status, sessions, titleRevision]);
 
-  // 切会话（含删除后自动切换、新建、Fork、镜像灌回）：模型选择跟着这条会话走——粒度是
-  // 「会话 × Agent」，切回 A 会话时回到 A 当时选的模型，不再沿用最后一次选中的那个。
-  // 同一拍里把「已发过 model.set」的守卫清掉：引擎的当前模型是全局的，同一个模型在另一
-  // 条会话里仍要重新下发一次（见 models 分支）。
+  // 切会话（含删除后自动切换、新建、Fork、镜像灌回）：Agent / 模型 / 配置项都跟着
+  // 这条会话自己的配置走。切到另一家 Agent 时立即切 UI 并连接/激活该 provider，但不会
+  // 中断其他会话正在跑的 runtime。
   useEffect(() => {
     appliedModelRef.current = "";
     const session = sessionsRef.current.find((item) => item.id === selectedId);
     if (!session) return;
-    setSelectedModelId(
-      modelForSession(session, selectedProviderRef.current, selectedModelByProviderRef.current),
-    );
+    const provider = session.providerId || selectedProviderRef.current;
+    const providerChanged = Boolean(provider && provider !== selectedProviderRef.current);
+    if (providerChanged) {
+      selectedProviderRef.current = provider;
+      setSelectedProviderId(provider);
+      loadProviderCache(provider);
+    }
+    const model = modelForSession(session, provider, selectedModelByProviderRef.current);
+    if (model) {
+      selectedModelRef.current = model;
+      setSelectedModelId(model);
+    } else if (providerChanged) {
+      selectedModelRef.current = "";
+      setSelectedModelId("");
+    }
+    if (provider && !session.feishuMain) ensureProviderConnected(provider);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
+
+  // Host / Feishu daemon 通过 session.config 改了会话的 Agent（典型是自然语言切换）：
+  // 选中会话立即同步 UI；运行中的当前轮保持原 runtime，等轮次结束后再换绑。
+  useEffect(() => {
+    if (!hydrated || !selected) return;
+    const provider = selected.providerId || selectedProviderRef.current;
+    if (!provider || provider === selectedProviderRef.current) return;
+    selectedProviderRef.current = provider;
+    setSelectedProviderId(provider);
+    loadProviderCache(provider);
+    const model = modelForSession(selected, provider, selectedModelByProviderRef.current);
+    if (model) {
+      selectedModelRef.current = model;
+      setSelectedModelId(model);
+    } else {
+      selectedModelRef.current = "";
+      setSelectedModelId("");
+    }
+    if (selected.feishuMain) return;
+    if (runningIdsRef.current.has(selected.id)) ensureProviderConnected(provider);
+    else bindSessionIfNeeded(selected.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, selectedId, selected?.providerId]);
+
+  // Selected session desired config → Host (and from Host → Feishu daemon for bound groups).
+  // Feishu main config is synced through the dedicated clientConfig effect below.
+  useEffect(() => {
+    if (!hydrated || !selected || selected.feishuMain) return;
+    const provider = selected.providerId || selectedProviderRef.current;
+    if (!provider) return;
+    const model = selectedModelId || modelForSession(selected, provider, selectedModelByProviderRef.current);
+    sendRef.current({
+      type: "session.config",
+      localSessionId: selected.id,
+      providerId: provider,
+      modelId: model || undefined,
+      optionValues: sessionOptionValues(selected, provider, model),
+      modeId: agentModeByProvider[provider] || undefined,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    hydrated,
+    selected?.id,
+    selected?.providerId,
+    selected?.agentOptionByModel,
+    selectedModelId,
+    selectedProviderId,
+    agentModeByProvider,
+  ]);
 
   // 自动连接：判定会因为「快照里的四种料」变化而重判——hydration 完成、引导状态与记得的
   // Agent 被 Host 镜像灌进来、Host 报出 agents / 状态变化，都在这些 state 上。
@@ -3352,13 +3786,20 @@ export function App() {
     // waiting on must stay answerable; clearing it here would strand the Agent.
     if (!options.steer) settleCardsForSession(localId);
     const session = sessionsRef.current.find((item) => item.id === localId);
+    const sessionProvider = session?.providerId || selectedProviderRef.current;
+    const boundAcp = session ? boundAcpId(session, sessionProvider) : undefined;
+    const activeAcpId = turnBindingsRef.current.get(localId)?.acpId || boundAcp;
+    const priorContext =
+      session?.pendingForkContext ??
+      pendingForkContextRef.current.get(localId) ??
+      (session && !boundAcp && session.messages.length > 0 ? buildForkContext(session.messages) : undefined);
     // Held steer messages are already on screen: adopt them (drop the "waiting" mark)
     // instead of appending the same text a second time.
     const heldIds = options.userIds ?? [];
     const held = heldIds.length > 0 ? session?.messages.filter((item) => heldIds.includes(item.id)) : undefined;
     // 会话还没绑定（刚切 Agent / 刚开面板）时没有「当前这一轮」可注入：引导只能排到
     // 第一条消息后面等，不能覆盖它的 pendingRegen（那条消息才是最该先发的）。
-    if (options.steer && !session?.acpSessionId) {
+    if (options.steer && !activeAcpId) {
       const waiting = { ...createUserMessage(text, attachments), pending: true };
       updateSessionMessages(localId, (current) => [...current, waiting]);
       return;
@@ -3400,11 +3841,16 @@ export function App() {
       }
       if (!runningIdsRef.current.has(localId)) beginTurn(localId);
       setError(undefined);
+      const mainProvider = session.providerId || selectedProviderRef.current;
+      const mainModel =
+        modelForSession(session, mainProvider, selectedModelByProviderRef.current) ||
+        (mainProvider === selectedProviderRef.current ? selectedModelRef.current : "");
       void connectorCommand("feishu.mainPrompt", {
         text: promptText,
         messageId: user.id,
-        providerId: selectedProviderRef.current,
-        modelId: selectedModelRef.current,
+        providerId: mainProvider,
+        modelId: mainModel,
+        optionValues: sessionOptionValues(session, mainProvider, mainModel),
         cwd: "",
       }).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -3419,7 +3865,8 @@ export function App() {
       setStatus("error");
       return;
     }
-    const context = session?.pendingForkContext;
+    const context = priorContext;
+    if (context) pendingForkContextRef.current.delete(localId);
     if (context && session) {
       patchSession(session.id, (item) => ({ ...item, pendingForkContext: undefined }));
     }
@@ -3430,15 +3877,18 @@ export function App() {
     const running = runningIdsRef.current.has(localId);
     if (!running || (!options.steer && !options.interrupt)) beginTurn(localId);
     setError(undefined);
-    if (!session?.acpSessionId) {
+    if (!boundAcp) {
       pendingRegen.current.set(localId, { text, attachments, context, messageId: user.id });
+      if (context && session) {
+        patchSession(session.id, (item) => ({ ...item, pendingForkContext: context }));
+      }
       if (!bindRegistry.current.hasLocal(localId)) requestSession("new", localId);
       return;
     }
     if (options.interrupt) interruptReplacement.current.set(localId, "pending");
     const requestId = sendPrompt(
       localId,
-      session.acpSessionId,
+      boundAcp,
       context ? `${wrapForkContext(context)}\n\n${body}` : body,
       options.interrupt,
       options.steer,
@@ -3468,8 +3918,13 @@ export function App() {
     const list = queuesRef.current[sessionId] ?? [];
     const running = runningIdsRef.current.has(sessionId);
     const session = sessionsRef.current.find((entry) => entry.id === sessionId);
+    const binding = turnBindingsRef.current.get(sessionId);
+    const sessionProvider = session?.providerId || selectedProviderRef.current;
+    const activeAcpId = binding?.acpId || (session ? boundAcpId(session, sessionProvider) : undefined);
+    const providerChangedDuringTurn = Boolean(binding && binding.providerId !== sessionProvider);
     const steer =
       running &&
+      !providerChangedDuringTurn &&
       steerAvailable &&
       !session?.feishuMain &&
       item.attachments.length === 0 &&
@@ -3480,7 +3935,7 @@ export function App() {
     );
     sendToSession(sessionId, item.text, item.attachments, {
       steer,
-      interrupt: running && !steer && Boolean(session?.acpSessionId),
+      interrupt: running && !steer && Boolean(activeAcpId),
       immediate: true,
     });
   };
@@ -3497,11 +3952,15 @@ export function App() {
       return;
     }
     const session = sessionsRef.current.find((item) => item.id === localId);
-    if (!session?.acpSessionId) return;
+    const sessionProvider = session?.providerId || selectedProviderRef.current;
+    const acpId =
+      turnBindingsRef.current.get(localId)?.acpId ||
+      (session ? boundAcpId(session, sessionProvider) : undefined);
+    if (!acpId) return;
     const interrupt = runningIdsRef.current.has(localId);
     beginTurn(localId);
     setError(undefined);
-    sendPrompt(localId, session.acpSessionId, text, interrupt, false, false);
+    sendPrompt(localId, acpId, text, interrupt, false, false);
   };
 
   const continueAfterBorrow = (request: BorrowRequest, allow: boolean) => {
@@ -3954,12 +4413,21 @@ export function App() {
   const onAgentModeId = (modeId: string) => {
     setAgentModeId(modeId);
     appliedAgentModeRef.current = modeId;
-    const providerId = selectedProviderRef.current;
-    if (providerId) {
-      setAgentModeByProvider((current) => ({ ...current, [providerId]: modeId }));
-    }
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    sendRef.current({ type: "agent.setMode", modeId, sessionId: session?.acpSessionId });
+    const providerId = session?.providerId || selectedProviderRef.current;
+    if (providerId) {
+      const modes = { ...agentModeByProviderRef.current, [providerId]: modeId };
+      agentModeByProviderRef.current = modes;
+      setAgentModeByProvider(modes);
+      cacheProviderSnapshot(providerId, { agentModeCurrentId: modeId });
+    }
+    sendRef.current({
+      type: "agent.setMode",
+      modeId,
+      sessionId: session ? boundAcpId(session, providerId) : undefined,
+      providerId,
+      localSessionId: session?.id,
+    });
   };
 
   /**
@@ -3968,41 +4436,61 @@ export function App() {
    */
   const onAgentOption = (configId: string, value: string) => {
     if (!configId || !value) return;
-    const providerId = selectedProviderRef.current;
+    const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    const providerId = session?.providerId || selectedProviderRef.current;
     const modelId = currentOptionModelId();
     appliedAgentOptionRef.current.add(optionApplyKey(modelId, configId, value));
-    setAgentOptions((options) =>
-      options.map((option) => (option.id === configId ? { ...option, current: value } : option)),
+    const nextOptions = agentOptions.map((option) =>
+      option.id === configId ? { ...option, current: value } : option,
     );
+    cacheProviderSnapshot(providerId, { agentOptions: nextOptions, agentOptionModelId: modelId });
+    setAgentOptions(nextOptions);
     if (providerId) {
       setAgentOptionByModel((current) => rememberOption(current, providerId, modelId, configId, value));
     }
-    const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    if (session && providerId) {
+      const updated = withSessionOption(session, providerId, modelId, configId, value);
+      sessionsRef.current = sessionsRef.current.map((item) => (item.id === session.id ? updated : item));
+      patchSession(session.id, () => updated);
+    }
     sendRef.current({
       type: "agent.setOption",
       configId,
       value,
-      sessionId: session?.acpSessionId,
+      sessionId: session ? boundAcpId(session, providerId) : undefined,
       modelId: modelId || undefined,
+      providerId,
+      localSessionId: session?.id,
     });
   };
 
   const onModel = (modelId: string) => {
+    selectedModelRef.current = modelId;
     setSelectedModelId(modelId);
     appliedModelRef.current = modelId;
     // 切模型后旧模型的未确认值不应影响新模型的重试判断。
     appliedAgentOptionRef.current.clear();
-    const providerId = selectedProviderRef.current;
-    if (providerId) {
-      setSelectedModelByProvider((current) => ({ ...current, [providerId]: modelId }));
-    }
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    // 记到会话上：切走再切回来时选中态还是这次选的（会话 × Agent 粒度）。
+    const providerId = session?.providerId || selectedProviderRef.current;
+    if (providerId) {
+      const byProvider = { ...selectedModelByProviderRef.current, [providerId]: modelId };
+      selectedModelByProviderRef.current = byProvider;
+      setSelectedModelByProvider(byProvider);
+      cacheProviderSnapshot(providerId, { modelsCurrentId: modelId });
+    }
     if (session && providerId) {
-      patchSession(session.id, (item) => withSessionModel(item, providerId, modelId));
+      const updated = withSessionModelFor(session, providerId, modelId);
+      sessionsRef.current = sessionsRef.current.map((item) => (item.id === session.id ? updated : item));
+      patchSession(session.id, () => updated);
     }
     if (statusRef.current === "ready" && modelId !== "auto") {
-      sendRef.current({ type: "model.set", modelId, sessionId: session?.acpSessionId });
+      sendRef.current({
+        type: "model.set",
+        modelId,
+        sessionId: session ? boundAcpId(session, providerId) : "",
+        providerId,
+        localSessionId: session?.id,
+      });
     }
   };
 
@@ -4016,8 +4504,10 @@ export function App() {
       });
       return;
     }
-    if (session.acpSessionId) {
-      sendRef.current({ type: "cancel", sessionId: session.acpSessionId });
+    const activeAcpId =
+      turnBindingsRef.current.get(session.id)?.acpId || boundAcpId(session, session.providerId || selectedProviderRef.current);
+    if (activeAcpId) {
+      sendRef.current({ type: "cancel", sessionId: activeAcpId });
     } else {
       // 还没发出去（在等绑定）：撤销待发消息与悬挂的 prompt 项，别等停止后又被发出去。
       pendingRegen.current.delete(session.id);
@@ -4031,20 +4521,24 @@ export function App() {
     setSelectedId(id);
     if (!drawerPinnedRef.current) closeSessionDrawer();
     const session = sessionsRef.current.find((item) => item.id === id);
-    if (!session || session.feishuMain) return;
-    if (runningIdsRef.current.has(id)) return;
-    const acpId = boundAcpId(session, selectedProviderRef.current);
-    if (acpId) {
-      requestSession("use", id, acpId);
-    } else if (statusRef.current === "ready") {
-      if (session.messages.length > 0 && !session.pendingForkContext) {
-        patchSession(id, (item) => ({
-          ...item,
-          pendingForkContext: item.pendingForkContext ?? buildForkContext(item.messages),
-        }));
+    if (!session) return;
+    const provider = session.providerId || selectedProviderRef.current;
+    if (provider && provider !== selectedProviderRef.current) {
+      selectedProviderRef.current = provider;
+      setSelectedProviderId(provider);
+      loadProviderCache(provider);
+      const model = modelForSession(session, provider, selectedModelByProviderRef.current);
+      if (model) {
+        selectedModelRef.current = model;
+        setSelectedModelId(model);
       }
-      requestSession("new", id);
     }
+    if (session.feishuMain) return;
+    if (runningIdsRef.current.has(id)) {
+      ensureProviderConnected(provider);
+      return;
+    }
+    bindSessionIfNeeded(id);
   };
 
   const renameSession = (id: string, title: string) => {
@@ -4127,6 +4621,8 @@ export function App() {
     if (releasedAcpId) sendRef.current({ type: "control.release", sessionId: releasedAcpId });
     if (queuesRef.current[id]) setSessionQueue(id, []);
     if (editingQueueRef.current?.sessionId === id) editingQueueRef.current = null;
+    turnBindingsRef.current.delete(id);
+    pendingForkContextRef.current.delete(id);
     bindRegistry.current.dropLocal(id);
     pendingRegen.current.delete(id);
     cancelTitleJob(id);
@@ -4153,7 +4649,10 @@ export function App() {
   };
 
   const newSession = () => {
-    const created = emptySession();
+    const created = emptySession({
+      providerId: selectedProviderRef.current,
+      agentOptionByModel: cloneOptionMemory(agentOptionByModelRef.current),
+    });
     setSessions((current) => [
       ...current.filter((session) => session.feishuMain),
       created,
@@ -4266,7 +4765,14 @@ export function App() {
       if (action === "create") {
         const title = argText("title");
         const shouldCreateFeishu = args.createFeishuGroup !== false;
-        const created = emptySession({ title, titleManual: Boolean(title) });
+        const createdProvider = selectedProviderRef.current;
+        const created = emptySession({
+          title,
+          titleManual: Boolean(title),
+          providerId: createdProvider,
+          agentOptionByModel: cloneOptionMemory(agentOptionByModelRef.current),
+        });
+        const createdModel = modelForSession(created, createdProvider, selectedModelByProviderRef.current);
         const current = sessionsRef.current;
         const next = [
           ...current.filter((session) => session.feishuMain),
@@ -4331,6 +4837,14 @@ export function App() {
             feishu = { ok: false, skipped: true, error: "Feishu connector is not enabled" };
           }
         }
+        sendRef.current({
+          type: "session.config",
+          localSessionId: created.id,
+          providerId: createdProvider || undefined,
+          modelId: createdModel || undefined,
+          optionValues: sessionOptionValues(created, createdProvider, createdModel),
+          modeId: agentModeByProviderRef.current[createdProvider] || undefined,
+        });
         reply(true, { session: metadata(created), feishu });
         return;
       }
@@ -4418,6 +4932,8 @@ export function App() {
     const created = emptySession({
       parentId: source.id,
       forkedFromMessageId: messageId,
+      providerId: source.providerId || selectedProviderRef.current,
+      agentOptionByModel: cloneOptionMemory(source.agentOptionByModel),
       messages: sliced,
       title: source.title,
       titleManual: source.titleManual,
@@ -4695,7 +5211,10 @@ export function App() {
   // 版本信息只算一次：设置页、更新模态窗与导航栏更新徽标都用它。
   // 三行同口径：不带 tag 的 v 前缀（version.ts 的 displayVersion）。
   // Tab control for the selected conversation: the SW keys holders by ACP session id.
-  const selectedAcpId = selected ? boundAcpId(selected, selectedProviderId) : undefined;
+  const selectedAcpId = selected
+    ? turnBindingsRef.current.get(selected.id)?.acpId ||
+      boundAcpId(selected, selected.providerId || selectedProviderId)
+    : undefined;
   const myControlTabs = selectedAcpId
     ? controlSessions.find((item) => item.sessionId === selectedAcpId)?.tabs ?? []
     : [];
@@ -4813,6 +5332,14 @@ export function App() {
           : binding
             ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`
             : "");
+      sendRef.current({
+        type: "session.config",
+        localSessionId: sessionId,
+        providerId: selectedProviderRef.current,
+        modelId: selectedModelRef.current || undefined,
+        optionValues: sessionOptionValues(session, selectedProviderRef.current, selectedModelRef.current),
+        modeId: agentModeByProviderRef.current[selectedProviderRef.current] || undefined,
+      });
       if (url) {
         openExternalUrl(url);
       } else {
@@ -5272,21 +5799,6 @@ export function App() {
       ) : null}
       {uninstallOpen ? (
         <UninstallDialog locale={locale} onClose={() => setUninstallOpen(false)} />
-      ) : null}
-      {/* 切换 Agent 前的高危确认：跑着的任务会被打断，先问一句（文案见 i18n）。 */}
-      {agentSwitch ? (
-        <ConfirmDialog
-          locale={locale}
-          title={t(locale, "switchAgentTitle")}
-          message={t(
-            locale,
-            agentSwitch.running > 1 ? "switchAgentRunningMany" : "switchAgentRunningOne",
-          ).replace("{n}", String(agentSwitch.running))}
-          cancelLabel={t(locale, "switchAgentCancel")}
-          confirmLabel={t(locale, "switchAgentConfirm")}
-          onCancel={cancelAgentSwitch}
-          onConfirm={confirmAgentSwitch}
-        />
       ) : null}
       <AutomationModal
         locale={locale}
