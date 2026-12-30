@@ -1684,3 +1684,8 @@ Publish the single conversation runtime (panel and Feishu conversations execute 
 ## Release 0.11.6
 
 Publish cross-end queue mirroring (Feishu entries shown in the panel queue list), the idle-based turn timeout, and the pinned option / per-conversation model fixes; build locally for six platforms and reinstall locally.
+
+## Composer capabilities follow the selected conversation
+
+- `session.config` from the panel now applies the selected conversation's model to the Host metadata ACP session (`Host.applyDesiredConfigToPrepared`): it updates `pendingModelID`/`catalog.CurrentID`, calls `applyVirtualModel` and republishes models/options. With the single daemon runtime the panel no longer sends `session.use`, so without this step OpenCode's prepared metadata session stayed on its default model and its model-specific `thought_level` option disappeared from the composer when opening or switching to an existing conversation.
+- `verify-agent-modes.mjs` covers a `session.config` model switch on the OpenCode shape, `verify-composer-opencode-options.mjs` reproduces the restored-conversation effort pill end to end, and `verify-agent-modes-ui.mjs` asserts the agent switcher, model picker, engine mode switch and permission mode switch are present and switchable.

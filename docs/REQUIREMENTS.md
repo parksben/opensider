@@ -886,3 +886,8 @@ Publish the single conversation runtime (panel and Feishu conversations execute 
 ## Release 0.11.6
 
 Publish cross-end queue mirroring (Feishu entries shown in the panel queue list), the idle-based turn timeout, and the pinned option / per-conversation model fixes; build locally for six platforms and reinstall locally.
+
+## Composer capabilities follow the selected conversation (2026-12-30)
+
+- Opening or switching to a conversation must keep every composer capability visible and usable for that conversation's agent and model: agent switcher, model picker, reasoning-effort option, engine mode switch and permission mode switch. Engines that advertise reasoning effort per model (OpenCode) must show the effort option as soon as the conversation's own model is restored, without the user re-picking the model.
+- Every change touching the composer, agent connection, model/option discovery or session switching must pass the composer capability regression checks (agent switcher, model picker, effort option, agent mode switch, permission mode switch) before release.

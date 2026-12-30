@@ -776,6 +776,12 @@ async function handle(msg) {
   }
   if (method === "session/new") {
     sessionId = `fake-${Date.now().toString(36)}`;
+    // A fresh session starts from the engine defaults, not from whatever an earlier
+    // session on the same process last selected (opencode resets its model there).
+    if (optionsShape === "opencode") {
+      opencodeModel = opencodeModelIDs[0];
+      opencodeEffort = "low";
+    }
     reply(id, sessionResult(sessionId));
     return;
   }

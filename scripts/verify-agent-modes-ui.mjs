@@ -169,6 +169,65 @@ try {
     `top=${topGap}px bottom=${first.viewportHeight - first.permBottom}px`,
   );
 
+  // 输入框里的能力入口不能消失：Agent 选择、模型选择、引擎模式与权限档都要在场且可切。
+  await panel.getByRole("button", { name: "Switch agent" }).click({ timeout: 10_000 });
+  const listedAgent = await waitFor(
+    async () => panel.getByText("GitHub Copilot", { exact: true }).last().isVisible().catch(() => false),
+    10_000,
+    true,
+  );
+  check("the agent switcher opens and lists the connected agent", listedAgent === true, String(listedAgent));
+  await panel.keyboard.press("Escape");
+
+  const modelTrigger = panel.locator('button[aria-label="Model"]').first();
+  check(
+    "the composer exposes the model picker",
+    (await modelTrigger.count()) > 0 && Boolean(await modelTrigger.getAttribute("title")),
+    `title=${await modelTrigger.getAttribute("title").catch(() => null)}`,
+  );
+
+  if ((process.env.FAKE_MODES ?? "both") === "both") {
+    const agentModePill = panel.locator('button[aria-label^="Agent —"]').first();
+    const modeShown = (await agentModePill.count()) > 0;
+    check("the composer exposes the engine mode switcher", modeShown, modeShown ? "" : "no Agent mode pill");
+    if (modeShown) {
+      await agentModePill.click({ timeout: 5_000 });
+      await panel.locator("div.absolute.bottom-full button").filter({ hasText: "Plan" }).first().click({ timeout: 5_000 });
+      const moved = await waitFor(() => panel.locator('button[aria-label^="Plan —"]').count(), 8_000, 1);
+      check("switching the agent mode updates the pill", moved === 1, `count=${moved}`);
+      await panel.locator('button[aria-label^="Plan —"]').first().click({ timeout: 5_000 });
+      await panel.locator("div.absolute.bottom-full button").filter({ hasText: "Agent" }).first().click({ timeout: 5_000 });
+      await waitFor(() => panel.locator('button[aria-label^="Agent —"]').count(), 8_000, 1);
+    }
+  }
+
+  const askPill = panel.locator('button[aria-label^="Ask every time —"]').first();
+  if ((await askPill.count()) > 0) {
+    await askPill.click({ timeout: 5_000 });
+    await panel
+      .locator("div.absolute.bottom-full button")
+      .filter({ hasText: "Allow workspace edits" })
+      .first()
+      .click({ timeout: 5_000 });
+    const moved = await waitFor(
+      () => panel.locator('button[aria-label^="Allow workspace edits —"]').count(),
+      8_000,
+      1,
+    );
+    check("switching the permission mode updates the pill", moved === 1, `count=${moved}`);
+    if (moved === 1) {
+      await panel.locator('button[aria-label^="Allow workspace edits —"]').first().click({ timeout: 5_000 });
+      await panel
+        .locator("div.absolute.bottom-full button")
+        .filter({ hasText: "Ask every time" })
+        .first()
+        .click({ timeout: 5_000 });
+      await waitFor(() => panel.locator('button[aria-label^="Ask every time —"]').count(), 8_000, 1);
+    }
+  } else {
+    check("switching the permission mode updates the pill", false, "no permission pill");
+  }
+
   if (switchTo) {
     await panel.getByRole("button", { name: "Switch agent" }).click({ timeout: 10_000 });
     await panel.getByText(switchLabel, { exact: true }).last().click({ timeout: 10_000 });

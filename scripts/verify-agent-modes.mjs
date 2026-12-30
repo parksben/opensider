@@ -438,6 +438,14 @@ try {
     );
     const reconnectSessionId = reconnectedSession?.sessionId ?? "";
 
+    // Pin the new bound session to the default model first, so the isolation check below
+    // starts from a known state instead of whatever the previous picks left pending.
+    send({ type: "model.set", modelId: "opencode/big-pickle", sessionId: reconnectSessionId });
+    await waitFor(
+      (msg) => msg.type === "agentOptions" && msg.modelId === "opencode/big-pickle",
+      30_000,
+    );
+
     // 虚拟会话（feishu-main）没有 ACP session id：空 sessionId 的 model.set 必须
     // 自己发现模型专属配置项，且不能改动已绑定的会话。
     const virtualMark = received.length;
@@ -527,6 +535,37 @@ try {
       "an empty-session option selection updates the virtual model",
       Boolean(virtualOption),
       virtualOption ? `current=${effortOf(virtualOption)}` : "missing",
+    );
+
+    // 单运行时下侧栏切会话只发 session.config（不再走宿主的 session.use 绑定）。选中一条
+    // 用 deepseek-flash 的历史会话时，Host 的元数据会话也要跟着切模型，否则 opencode 按
+    // 模型广告的 effort 会从输入框里消失，直到用户重新点一次模型。
+    send({ type: "model.set", modelId: "opencode/big-pickle", sessionId: "" });
+    await waitForAfter(
+      received.length,
+      (msg) => msg.type === "agentOptions" && msg.modelId === "opencode/big-pickle",
+      30_000,
+    );
+    const configMark = received.length;
+    send({
+      type: "session.config",
+      localSessionId: "panel-conversation",
+      providerId: agentId,
+      modelId: "deepseek/deepseek-flash",
+      optionValues: { effort: "high" },
+    });
+    const configApplied = await waitForAfter(
+      configMark,
+      (msg) =>
+        msg.type === "agentOptions" &&
+        msg.modelId === "deepseek/deepseek-flash" &&
+        effortOf(msg) !== undefined,
+      30_000,
+    );
+    check(
+      "session.config switches the metadata session so model-specific options stay available",
+      Boolean(configApplied),
+      configApplied ? `effort=${effortOf(configApplied)}` : "missing",
     );
   } else if (stubRun) {
     check("nothing advertised -> an empty option list", optionList.length === 0,
