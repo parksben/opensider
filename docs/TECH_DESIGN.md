@@ -1629,3 +1629,25 @@ Release 正文是**发版时手写的 2–3 行英文摘要**，讲清这一版�
 ## Release 0.11.3
 
 Publish verified conversation branch isolation, ordered UI/Feishu history and accepted-message scrolling using local multi-platform builds; install macOS arm64 locally.
+
+## Feishu/UI concurrency hotfix
+
+Root cause chain (code inspection plus the 2026-12-30 incident journal):
+
+- `groupPollLoop` calls `syncGroups` every 30s and `syncGroups` held `d.groupMu` across `ChatList` and `ChatMembersList` lark-cli calls (each up to 30s). `submitPanelConversation` (`feishu.panelPrompt`) takes the same `groupMu`, so a panel send could block for an entire poll.
+- Daemon IPC (`ipc.go handleConn`) handled requests serially per connection. The Host shares one connection for every connector command, so a blocked `feishu.panelPrompt` queued `feishu.mainCancel` behind it. The Host relay times out at 10s; the panel had already called `finishTurn` and later sends rolled back their optimistic message on the rejected promise. The Feishu turn then ran to its own 15-minute timeout and the panel stayed silent.
+- `feishu.mainCancel` only cancelled the active task, never dropped queued daemon tasks, never notified the panel, and silently returned `cancelled:false` when it could not resolve the chat key.
+- For daemon-bound sessions, panel "send now" bypassed interrupt handling and appended to the daemon queue only.
+- `drainQueue` had no panic recovery and `q.running` was cleared only by the loop exit, so a panic left the queue permanently running.
+
+Fixes (Phase 0, both plugins):
+
+- `handleConn` serves every request in its own goroutine, so long handlers (interactions, cancel waits) never stall other commands on the same connection.
+- `syncGroups` and `handleMemberEvent` fetch chat lists and members outside `groupMu` and apply member snapshots to freshly loaded state; the periodic poll no longer blocks conversation commands.
+- `feishu.mainCancel` resolves the chat key from `chatKey`, the session binding, or the active task's session; cancels the active task; drops queued tasks (default, opt out with `dropQueued:false`); waits for the active task up to `waitMs`; broadcasts `feishu.busy{cancelled}` and `feishu.queuedCleared`; and returns `{cancelled, reason, chatKey, activeMessageId, droppedQueued, droppedMessageIds, revision}`.
+- `feishu.panelPrompt` accepts `interrupt:true`: drops queued daemon tasks, cancels and waits for the active turn, then enqueues the new prompt. Panel "send now" uses it; Stop awaits the cancel ack before clearing its running state.
+- `drainQueue` guards a single draining loop, recovers per-task panics, and a 30s watchdog recovers `running && !draining` queues.
+- Host relay timeouts are raised for prompt and cancel commands; the panel surfaces `feishu.panelPrompt` and `feishu.mainCancel` failures and drops optimistic revision bumps in edit-resend and checkpoint restore.
+- Daemon logs cancel, interrupt, queue-drop and rejected-prompt outcomes so `daemon.log`/`host.log` carry the state transitions needed for future diagnosis.
+
+Phase 1 (unified single-runtime daemon) remains the structural fix; this hotfix removes the failure modes without changing ownership yet.

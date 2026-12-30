@@ -845,3 +845,11 @@ README 功能亮点列表正下方放一段 2 分钟以内的宣传视频，中�
 ## Release 0.11.3
 
 Publish verified conversation branch isolation, ordered UI/Feishu history and accepted-message scrolling using local multi-platform builds; install macOS arm64 locally.
+
+## Feishu/UI concurrency hotfix (2026-12-30)
+
+- A Feishu-bound session can run a Feishu-origin turn while the panel sends, queues or stops messages; panel actions must act on the same daemon queue that owns the running turn. Send now interrupts the active turn and drops daemon-queued tasks before submitting the new message; Stop cancels the active turn, clears queued daemon tasks and both ends observe idle. The panel never assumes the interruption succeeded before the daemon acknowledges it.
+- Panel sends must not fail silently: the daemon accepts prompts while another session or a queue operation is in flight, and a rejected send keeps the error visible instead of silently dropping the optimistic message.
+- Daemon queue state must self-heal: a task panic or an orphaned running flag must not wedge a session queue. Every exit path clears running and a watchdog recovers stuck queues.
+- The daemon journal revision is authoritative: the panel stops bumping its local revision optimistically on edit-resend and checkpoint restore, and adopts the revision returned by the daemon.
+- Both plugins (browser and VS Code) ship the fix as patch releases.
