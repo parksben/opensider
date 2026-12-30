@@ -520,6 +520,8 @@ export type FeishuState = {
   mainNeedsContext?: boolean;
   mainLastNoticeId?: string;
   bindings?: Record<string, FeishuBinding>;
+  /** Branch revisions of panel-only conversations owned by the daemon runtime. */
+  panelRevisions?: Record<string, number>;
 };
 
 export type ConnectorJournalAttachment = { name: string; path: string };

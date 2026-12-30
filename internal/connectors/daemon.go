@@ -53,6 +53,7 @@ type chatTask struct {
 	Allowed          map[string]bool
 	Origin           string
 	PanelOrigin      bool
+	Channel          bool
 	Policy           string
 	ModeID           string
 }
@@ -1229,7 +1230,7 @@ func (d *Daemon) sessionIDForKey(key string) string {
 			return b.SessionID
 		}
 	}
-	return ""
+	return key
 }
 
 // cancelActiveSession cancels the active task whose session matches, whatever key it was registered under.

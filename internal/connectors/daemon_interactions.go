@@ -57,21 +57,25 @@ func (d *Daemon) makeInteractionHook(profile, chatID, userID, sessionID string, 
 			ExpiresAt: expiresAt,
 			ch:        make(chan any, 1),
 		}
-		card := BuildInteractionCard(spec)
 		d.pendingMu.Lock()
 		d.pending[id] = pending
 		d.pendingMu.Unlock()
-		messageID, err := SendCard(profile, chatID, userID, card, "interaction-"+id)
-		if err != nil {
-			d.removePending(pending)
-			return nil, err
+		// Panel-only turns have no Feishu chat: the interaction is published to the panel
+		// snapshot and answered through feishu.interactionReply.
+		if strings.TrimSpace(profile) != "" && strings.TrimSpace(chatID) != "" {
+			card := BuildInteractionCard(spec)
+			messageID, err := SendCard(profile, chatID, userID, card, "interaction-"+id)
+			if err != nil {
+				d.removePending(pending)
+				return nil, err
+			}
+			d.pendingMu.Lock()
+			pending.MessageID = messageID
+			if messageID != "" {
+				d.pendingByMessage[messageID] = id
+			}
+			d.pendingMu.Unlock()
 		}
-		d.pendingMu.Lock()
-		pending.MessageID = messageID
-		if messageID != "" {
-			d.pendingByMessage[messageID] = id
-		}
-		d.pendingMu.Unlock()
 		d.publishInteraction(pending, false, "")
 		timer := time.NewTimer(time.Until(expiresAt))
 		defer timer.Stop()

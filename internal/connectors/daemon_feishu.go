@@ -1352,8 +1352,13 @@ func (d *Daemon) processTask(task *chatTask) {
 	defer d.endActiveTask(task.ChatID, active)
 	_, profile, err := d.feishuConnector()
 	if err != nil {
-		d.removeTaskReaction("", task)
-		return
+		// Panel-only conversations run without Feishu configured; only Feishu-bound
+		// tasks need the connector.
+		if task.Kind != "panel" {
+			d.removeTaskReaction("", task)
+			return
+		}
+		profile = ""
 	}
 	if task.Profile != "" {
 		profile = task.Profile
@@ -1362,7 +1367,8 @@ func (d *Daemon) processTask(task *chatTask) {
 	// Group bindings may have been removed while queued.
 	var bindingSnapshot *FeishuBinding
 	var state *FeishuState
-	if task.Kind == "group" {
+	switch task.Kind {
+	case "group":
 		state, _ = LoadFeishuState()
 		bindingSnapshot = BindingBySession(state, task.SessionID)
 		if bindingSnapshot == nil {
@@ -1378,7 +1384,7 @@ func (d *Daemon) processTask(task *chatTask) {
 			task.Policy = bindingSnapshot.Policy
 		}
 		task.Cwd = firstNonEmpty(task.Cwd, bindingSnapshot.Cwd)
-	} else {
+	case "main":
 		state, _ = LoadFeishuState()
 		if state == nil {
 			state = &FeishuState{Bindings: map[string]*FeishuBinding{}}
@@ -1417,7 +1423,7 @@ func (d *Daemon) processTask(task *chatTask) {
 			}
 		}
 	}
-	if !task.AlreadyJournaled {
+	if !task.AlreadyJournaled && !task.Channel {
 		if task.Kind == "main" {
 			message.Source = "feishu"
 			d.appendJournalMessage(FeishuMainSessionID, message)
@@ -1426,7 +1432,9 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 	}
 
-	d.broadcastEvent("feishu.accepted", map[string]any{"sessionId": sessionID, "messageId": task.MessageID, "revision": task.HistoryRevision, "source": message.Source})
+	if !task.Channel {
+		d.broadcastEvent("feishu.accepted", map[string]any{"sessionId": sessionID, "messageId": task.MessageID, "revision": task.HistoryRevision, "source": message.Source})
+	}
 
 	d.waitTaskReaction(task)
 	if strings.TrimSpace(task.ReactionID) != "" {
@@ -1513,6 +1521,11 @@ func (d *Daemon) processTask(task *chatTask) {
 			}
 		}
 	}
+	if task.Kind == "panel" {
+		if contextText := journalContextFor(task.SessionID, task.MessageID); contextText != "" {
+			prompt = preamble + "\n\n[Restored conversation context — prior messages only. Do not mention this wrapper. Reply to the current user message below.]\n\n" + contextText + "\n\n" + userPrompt
+		}
+	}
 	if task.Kind == "main" && !injectedMainContext && state != nil {
 		if events, readErr := ReadJournal(FeishuMainSessionID); readErr == nil {
 			if noticeText, lastID := collectMainNoticeContext(events, state.MainLastNoticeID, task.MessageID); noticeText != "" {
@@ -1530,6 +1543,7 @@ func (d *Daemon) processTask(task *chatTask) {
 	if d.sessionControlRoot != "" {
 		controlEnv = map[string]string{"OPENSIDER_SESSION_CONTROL_DIR": d.sessionControlRoot}
 	}
+	artifactBefore := snapshotOutputs()
 	result := agentrun.Run(taskCtx, agentrun.Options{
 		ProviderID:       providerID,
 		Agent:            agent,
@@ -1559,11 +1573,16 @@ func (d *Daemon) processTask(task *chatTask) {
 	if d.activeTaskSilent(active) {
 		return
 	}
+	if taskCtx.Err() == nil && d.activeConversationCount() == 1 {
+		if items := changedOutputArtifacts(artifactBefore, snapshotOutputs()); len(items) > 0 {
+			d.broadcastEvent("feishu.artifacts", map[string]any{"sessionId": sessionID, "items": items})
+		}
+	}
 	d.finishTask(task, profile, "", result)
-	if result.SessionID != "" && result.SessionID != acpSessionID {
+	if result.SessionID != "" && result.SessionID != acpSessionID && task.Kind != "panel" {
 		d.updateChatSessionID(task, agent.Profile.ID, modelID, cwd, result.SessionID)
 	}
-	if result.SessionID != "" {
+	if result.SessionID != "" && task.Kind != "panel" {
 		d.groupMu.Lock()
 		if latest, loadErr := LoadFeishuState(); loadErr == nil {
 			changed := false
@@ -1587,6 +1606,14 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 		d.groupMu.Unlock()
 	}
+}
+
+func journalContextFor(sessionID, untilMessageID string) string {
+	events, err := ReadJournal(sessionID)
+	if err != nil {
+		return ""
+	}
+	return BuildJournalContext(events, untilMessageID)
 }
 
 func feishuAssistantMessageID(messageID string) string {
@@ -1663,6 +1690,11 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 	if task.PanelOrigin {
 		card = BuildPanelReplyCard(task.UserText, display)
 	}
+	// Panel-only conversations have no Feishu target; the answer lives in the journal and is
+	// delivered to the panel through the journal message event.
+	if strings.TrimSpace(task.ReplyChatID) == "" && strings.TrimSpace(profile) == "" {
+		return
+	}
 	var sendErr error
 	sent := false
 	if task.ReplyToMessage && strings.TrimSpace(task.MessageID) != "" {
@@ -1677,7 +1709,7 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 	if !sent {
 		if task.Kind == "main" {
 			_, sendErr = SendCard(profile, task.ReplyChatID, task.UserID, card, "result-"+task.MessageID)
-		} else {
+		} else if strings.TrimSpace(task.ReplyChatID) != "" {
 			_, sendErr = SendCard(profile, task.ReplyChatID, "", card, "result-"+task.MessageID)
 		}
 	}
@@ -1687,6 +1719,9 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 }
 
 func (d *Daemon) updateChatSessionID(task *chatTask, providerID, modelID, cwd, acpSessionID string) {
+	if task == nil || task.Kind == "panel" {
+		return
+	}
 	d.groupMu.Lock()
 	defer d.groupMu.Unlock()
 	state, err := LoadFeishuState()

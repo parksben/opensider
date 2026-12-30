@@ -66,6 +66,9 @@ type FeishuState struct {
 	MainLastNoticeID       string                    `json:"mainLastNoticeId,omitempty"`
 	MainCwd                string                    `json:"mainCwd,omitempty"`
 	Bindings               map[string]*FeishuBinding `json:"bindings"`
+	// PanelRevisions tracks branch revisions of panel-only conversations. They share the
+	// daemon conversation runtime with bound sessions but never reach Feishu.
+	PanelRevisions map[string]int64 `json:"panelRevisions,omitempty"`
 }
 
 type JournalAttachment struct {
@@ -108,7 +111,7 @@ var journalMu sync.Mutex
 func feishuStatePath() string { return filepath.Join(paths.ConnectorFeishuDir(), "state.json") }
 
 func LoadFeishuState() (*FeishuState, error) {
-	state := &FeishuState{Bindings: map[string]*FeishuBinding{}}
+	state := &FeishuState{Bindings: map[string]*FeishuBinding{}, PanelRevisions: map[string]int64{}}
 	raw, err := os.ReadFile(feishuStatePath())
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
@@ -124,6 +127,9 @@ func LoadFeishuState() (*FeishuState, error) {
 	}
 	if state.Bindings == nil {
 		state.Bindings = map[string]*FeishuBinding{}
+	}
+	if state.PanelRevisions == nil {
+		state.PanelRevisions = map[string]int64{}
 	}
 	for _, binding := range state.Bindings {
 		if binding != nil && !binding.CanDissolve && (binding.Origin == "session" || binding.Origin == "bridge") {
@@ -204,6 +210,23 @@ func DetachBindingFromSession(state *FeishuState, binding *FeishuBinding) *Feish
 }
 
 var journalIDPattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// JournalSessionIDs lists every conversation journal stored on disk. Panel-only and
+// Feishu-bound conversations share the same journal directory.
+func JournalSessionIDs() []string {
+	entries, err := os.ReadDir(paths.ConnectorJournalDir())
+	if err != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			continue
+		}
+		ids = append(ids, strings.TrimSuffix(entry.Name(), ".jsonl"))
+	}
+	return ids
+}
 
 func journalPath(sessionID string) string {
 	safe := journalIDPattern.ReplaceAllString(strings.TrimSpace(sessionID), "_")

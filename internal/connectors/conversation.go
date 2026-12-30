@@ -29,6 +29,9 @@ type PanelConversationRequest struct {
 	Reset        bool                `json:"reset"`
 	Revision     int64               `json:"revision"`
 	Interrupt    bool                `json:"interrupt"`
+	// Channel marks a control message from the panel (e.g. "user handled the takeover"):
+	// it runs a turn but is not journaled as a visible user message.
+	Channel bool `json:"channel"`
 }
 
 func replaceConversationJournal(sessionID string, events []JournalEvent) error {
@@ -53,9 +56,9 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	if strings.TrimSpace(req.SessionID) == "" || (!req.Reset && (strings.TrimSpace(req.MessageID) == "" || (strings.TrimSpace(req.Text) == "" && len(req.Attachments) == 0))) {
 		return nil, errors.New("invalid conversation message")
 	}
-	_, profile, err := d.feishuConnector()
-	if err != nil {
-		return nil, err
+	_, profile, profileErr := d.feishuConnector()
+	if profileErr != nil && req.SessionID == FeishuMainSessionID {
+		return nil, profileErr
 	}
 	if req.Interrupt && !req.Reset {
 		d.interruptConversation(req.SessionID)
@@ -73,12 +76,18 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	kind := "main"
 	if req.SessionID != FeishuMainSessionID {
 		if binding == nil {
-			return nil, errors.New("session has no Feishu binding")
+			// Panel-only conversations run through the same daemon runtime as bound
+			// sessions; they simply never relay to Feishu.
+			kind = "panel"
+			key = req.SessionID
+			chatID = ""
+			revision = state.PanelRevisions[req.SessionID]
+		} else {
+			key = binding.ChatID
+			chatID = binding.ChatID
+			revision = binding.HistoryRevision
+			kind = "group"
 		}
-		key = binding.ChatID
-		chatID = binding.ChatID
-		revision = binding.HistoryRevision
-		kind = "group"
 	}
 	q := d.queueFor(key)
 	q.mu.Lock()
@@ -89,7 +98,7 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	if req.Revision != revision {
 		return nil, errors.New("conversation history changed; reload before sending")
 	}
-	if req.ProviderID != "" {
+	if req.ProviderID != "" && kind != "panel" {
 		if kind == "main" {
 			state.MainProviderID = req.ProviderID
 			state.MainModelID = req.ModelID
@@ -132,10 +141,15 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 		known[event.ID] = true
 	}
 	history := req.History
-	if !req.Reset && binding != nil && binding.HistorySeeded {
+	if req.Channel || (!req.Reset && binding != nil && binding.HistorySeeded) {
 		history = nil
 	}
 	if !req.Reset && kind == "main" {
+		history = nil
+	}
+	// Once a panel conversation has a journal, the journal is authoritative; only the first
+	// turn seeds history from the panel, and resets pass an explicit replacement prefix.
+	if !req.Reset && kind == "panel" && len(events) > 0 {
 		history = nil
 	}
 	for _, event := range history {
@@ -157,20 +171,37 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 		if !req.Reset {
 			sort.SliceStable(events, func(i, j int) bool { return events[i].CreatedAt < events[j].CreatedAt })
 		}
+		// A reset that replaces a message (edit-resend / regenerate) keeps the replacement
+		// user message in the new branch immediately so the panel and journal agree.
+		if req.Reset && strings.TrimSpace(req.MessageID) != "" && !known[req.MessageID] {
+			events = append(events, JournalEvent{
+				Type:        "message",
+				ID:          req.MessageID,
+				Role:        "user",
+				Text:        req.Text,
+				Attachments: req.Attachments,
+				Source:      "plugin",
+				CreatedAt:   time.Now().Format(time.RFC3339),
+			})
+			known[req.MessageID] = true
+		}
 		if err := replaceConversationJournal(req.SessionID, events); err != nil {
 			return nil, err
 		}
-		if kind == "main" {
+		switch kind {
+		case "main":
 			state.MainACPSessionID = ""
 			state.MainACPSessionProvider = ""
 			state.MainNeedsContext = true
 			state.MainHistoryRevision = revision
-		} else {
+		case "group":
 			binding.ACPSessionID = ""
 			binding.ACPSessionProvider = ""
 			binding.NeedsContext = true
 			binding.HistoryRevision = revision
 			binding.HistorySeeded = true
+		default:
+			state.PanelRevisions[req.SessionID] = revision
 		}
 		if err := SaveFeishuState(state); err != nil {
 			return nil, err
@@ -181,7 +212,11 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 		d.broadcastEvent("feishu.historyReset", map[string]any{"sessionId": req.SessionID, "revision": revision, "messages": events})
 		return map[string]any{"revision": revision}, nil
 	}
-	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, Policy: req.Policy, ModeID: req.ModeID, Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: map[string]bool{state.OwnerOpenID: true}}
+	var allowed map[string]bool
+	if state.OwnerOpenID != "" {
+		allowed = map[string]bool{state.OwnerOpenID: true}
+	}
+	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Channel: req.Channel, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, Policy: req.Policy, ModeID: req.ModeID, Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: allowed}
 	queued := q.running
 	q.items = append(q.items, task)
 	if !q.running {
@@ -221,7 +256,7 @@ func (d *Daemon) conversationRevision(sessionID string) int64 {
 	if b := BindingBySession(state, sessionID); b != nil {
 		return b.HistoryRevision
 	}
-	return 0
+	return state.PanelRevisions[sessionID]
 }
 
 func journalUser(task *chatTask) JournalMessage {

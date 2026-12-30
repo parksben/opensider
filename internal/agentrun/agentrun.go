@@ -164,6 +164,22 @@ func autoAllowOptionID(params map[string]any) string {
 	return best
 }
 
+var (
+	workspaceWritePattern   = regexp.MustCompile(`(edit|write|delete|move|create|patch|apply)`)
+	workspaceBlockedPattern = regexp.MustCompile(`(execute|shell|bash|terminal|command|fetch|http|network|web_search|mcp)`)
+)
+
+// workspaceWritePermission mirrors the panel's workspace mode: only file edits inside the
+// workspace are auto-approved; command execution and network tools still ask.
+func workspaceWritePermission(params map[string]any) bool {
+	toolCall, _ := params["toolCall"].(map[string]any)
+	hay := strings.ToLower(str(toolCall["kind"]) + " " + str(toolCall["title"]))
+	if workspaceBlockedPattern.MatchString(hay) {
+		return false
+	}
+	return workspaceWritePattern.MatchString(hay)
+}
+
 func autoCursorResult(method string, params map[string]any) (any, bool) {
 	switch method {
 	case "cursor/ask_question":
@@ -255,7 +271,8 @@ func Run(parent context.Context, opts Options) Result {
 			}
 		},
 		OnPermission: func(id int, params map[string]any, sessionID string) {
-			if opts.Interactive == nil || opts.PermissionPolicy == "auto" || opts.PermissionPolicy == "unattended" {
+			if opts.Interactive == nil || opts.PermissionPolicy == "auto" || opts.PermissionPolicy == "unattended" ||
+				(opts.PermissionPolicy == "workspace" && workspaceWritePermission(params)) {
 				if optionID := autoAllowOptionID(params); optionID != "" {
 					respond(id, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optionID}})
 				} else {
@@ -277,6 +294,12 @@ func Run(parent context.Context, opts Options) Result {
 				return
 			}
 			if opts.Interactive != nil && (method == "cursor/ask_question" || method == "cursor/create_plan") {
+				if opts.PermissionPolicy == "unattended" {
+					if value, ok := autoCursorResult(method, params); ok {
+						respond(*id, value)
+						return
+					}
+				}
 				kind := "ask_question"
 				if method == "cursor/create_plan" {
 					kind = "plan"

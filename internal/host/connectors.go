@@ -38,6 +38,7 @@ func (h *Host) initConnectorRuntime() {
 }
 
 func (h *Host) connectorDaemonLoop(ctx context.Context) {
+	lastEnsure := time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -46,13 +47,19 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 		}
 		client, err := connectors.DialIPC()
 		if err != nil {
-			// If Feishu is enabled, make sure the background service/daemon is installed and running.
-			if c, getErr := h.ensureConnectorStore().Get(connectors.IDFeishu); getErr == nil &&
-				c.Enabled && h.ensureConnectorStore().IsConfigured(*c) {
+			// The daemon is the single conversation runtime, so it must be running even when
+			// Feishu is not configured. Install/start it best-effort with a short backoff.
+			if time.Since(lastEnsure) > 15*time.Second {
+				lastEnsure = time.Now()
 				if startErr := connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath()); startErr != nil {
 					log.Log("connectors: ensure daemon failed: " + startErr.Error())
+				} else if dialed, dialErr := connectors.DialIPC(); dialErr == nil {
+					client = dialed
+					err = nil
 				}
 			}
+		}
+		if err != nil {
 			select {
 			case <-ctx.Done():
 				return
@@ -205,11 +212,9 @@ func (h *Host) connectorDaemonCall(command string, payload any, timeout time.Dur
 	client := h.connectorDaemon
 	h.connectorMu.Unlock()
 	if client == nil {
-		// Try to start the daemon on demand when Feishu is configured.
-		if c, err := h.ensureConnectorStore().Get(connectors.IDFeishu); err == nil &&
-			c.Enabled && h.ensureConnectorStore().IsConfigured(*c) {
-			_ = connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath())
-		}
+		// Conversation execution lives in the daemon, so start it on demand regardless of
+		// whether Feishu is configured.
+		_ = connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath())
 		if dialed, err := connectors.DialIPC(); err == nil {
 			h.connectorMu.Lock()
 			h.connectorDaemon = dialed
@@ -273,6 +278,19 @@ func (h *Host) sendConnectorsState() {
 			if events, err := connectors.ReadJournal(binding.SessionID); err == nil && len(events) > 0 {
 				journals[binding.SessionID] = events
 			}
+		}
+	}
+	// Panel-only conversations journal into the same directory; include them so a reopened
+	// panel can rebuild history from the authoritative journal.
+	for _, sessionID := range connectors.JournalSessionIDs() {
+		if sessionID == connectors.FeishuMainSessionID {
+			continue
+		}
+		if _, ok := journals[sessionID]; ok {
+			continue
+		}
+		if events, err := connectors.ReadJournal(sessionID); err == nil && len(events) > 0 {
+			journals[sessionID] = events
 		}
 	}
 	h.connectorMu.Lock()
