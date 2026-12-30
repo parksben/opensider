@@ -1402,7 +1402,13 @@ func (d *Daemon) processTask(task *chatTask) {
 
 	sessionID := task.SessionID
 	d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": true, "revision": task.HistoryRevision})
-	defer d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": false, "revision": task.HistoryRevision})
+	defer func() {
+		payload := map[string]any{"sessionId": sessionID, "busy": false, "revision": task.HistoryRevision}
+		if d.activeTaskSuperseded(active) {
+			payload["superseded"] = true
+		}
+		d.broadcastEvent("feishu.busy", payload)
+	}()
 
 	// Download attachments and append the user message to the journal.
 	attachments := task.Attachments

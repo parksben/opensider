@@ -66,13 +66,14 @@ type chatQueue struct {
 }
 
 type activeChatTask struct {
-	cancel    context.CancelFunc
-	done      chan struct{}
-	silent    bool
-	key       string
-	sessionID string
-	messageID string
-	startedAt time.Time
+	cancel     context.CancelFunc
+	done       chan struct{}
+	silent     bool
+	superseded bool
+	key        string
+	sessionID  string
+	messageID  string
+	startedAt  time.Time
 }
 
 type Daemon struct {
@@ -1000,13 +1001,31 @@ func sanitizeFileName(name string) string {
 	return b.String()
 }
 
+// daemonBinaryPath picks the executable that can actually be relaunched as the daemon.
+// The installed runtime path wins; when it is missing (portable or sandboxed runs) the
+// currently running executable is used instead of failing to start.
+func daemonBinaryPath(preferred string) string {
+	if trimmed := strings.TrimSpace(preferred); trimmed != "" {
+		if _, err := os.Stat(trimmed); err == nil {
+			return trimmed
+		}
+	}
+	if fallback := strings.TrimSpace(paths.RuntimeBinaryPath()); fallback != "" {
+		if _, err := os.Stat(fallback); err == nil {
+			return fallback
+		}
+	}
+	if executable, err := os.Executable(); err == nil && strings.TrimSpace(executable) != "" {
+		return executable
+	}
+	return strings.TrimSpace(preferred)
+}
+
 func startDetachedDaemon(binary string) error {
 	if _, err := DialIPC(); err == nil {
 		return nil
 	}
-	if strings.TrimSpace(binary) == "" {
-		binary = paths.RuntimeBinaryPath()
-	}
+	binary = daemonBinaryPath(binary)
 	if err := os.MkdirAll(paths.ConnectorsDir(), 0o700); err != nil {
 		return err
 	}
@@ -1037,9 +1056,7 @@ func startDetachedDaemon(binary string) error {
 
 // EnsureServiceAndDaemon installs the OS background service (best-effort) and ensures it is running.
 func EnsureServiceAndDaemon(binary string) error {
-	if strings.TrimSpace(binary) == "" {
-		binary = paths.RuntimeBinaryPath()
-	}
+	binary = daemonBinaryPath(binary)
 	if err := InstallDaemonService(binary); err != nil {
 		log.Log("connectors: install service failed: " + err.Error())
 	}
@@ -1173,6 +1190,24 @@ func (d *Daemon) cancelActiveTask(key string, silent bool) *activeChatTask {
 		task.cancel()
 	}
 	return task
+}
+
+func (d *Daemon) markActiveTaskSuperseded(task *activeChatTask) {
+	if task == nil {
+		return
+	}
+	d.activeMu.Lock()
+	task.superseded = true
+	d.activeMu.Unlock()
+}
+
+func (d *Daemon) activeTaskSuperseded(task *activeChatTask) bool {
+	if task == nil {
+		return false
+	}
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	return task.superseded
 }
 
 func (d *Daemon) activeTaskSilent(task *activeChatTask) bool {
@@ -1338,6 +1373,9 @@ func (d *Daemon) interruptConversation(sessionID string) {
 		if active == nil {
 			return
 		}
+		// Mark the cancelled turn so the panel keeps the running state and queue for the
+		// replacement turn instead of treating its busy:false as the end of the turn.
+		d.markActiveTaskSuperseded(active)
 		waitActiveTask(active, 5*time.Second)
 	}
 }

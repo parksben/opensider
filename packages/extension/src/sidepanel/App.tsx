@@ -2086,6 +2086,13 @@ export function App() {
         for (const [assistantId, target] of feishuStreamingAssistantIdsRef.current) {
           if (target === sessionId) feishuStreamingAssistantIdsRef.current.delete(assistantId);
         }
+        if (data.superseded === true) {
+          // 被「立即发送」顶掉的那一轮收尾：只结算它的时长，running 和队列留给接上来的新一轮。
+          settleSupersededTurn(sessionId);
+          if (runningIdsRef.current.has(sessionId)) turnStartedAt.current.set(sessionId, Date.now());
+          else beginTurn(sessionId);
+          return;
+        }
         finishTurn(sessionId);
         clearSteerAwaitingRef.current(sessionId);
         if (!takeFromQueue(sessionId)) flushSteerHoldRef.current(sessionId);
@@ -3918,6 +3925,11 @@ export function App() {
       void sendDaemonTurn(session, user, false, session.messages, { interrupt }).catch((error: unknown) => {
         setError(error instanceof Error ? error.message : String(error));
         updateSessionMessages(localId, (messages) => messages.filter((m) => m.id !== user.id));
+        // 打断失败时旧轮已被取消，别让会话卡在 running 上：收尾并放行队列。
+        if (interrupt) {
+          finishTurn(localId);
+          if (!takeFromQueue(localId)) flushSteerHoldRef.current(localId);
+        }
       });
       return;
     }

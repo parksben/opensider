@@ -45,21 +45,16 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 			return
 		default:
 		}
-		client, err := connectors.DialIPC()
-		if err != nil {
+		client := h.connectorDaemonClient()
+		if client == nil {
 			// The daemon is the single conversation runtime, so it must be running even when
 			// Feishu is not configured. Install/start it best-effort with a short backoff.
 			if time.Since(lastEnsure) > 15*time.Second {
 				lastEnsure = time.Now()
 				if startErr := connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath()); startErr != nil {
 					log.Log("connectors: ensure daemon failed: " + startErr.Error())
-				} else if dialed, dialErr := connectors.DialIPC(); dialErr == nil {
-					client = dialed
-					err = nil
 				}
 			}
-		}
-		if err != nil {
 			select {
 			case <-ctx.Done():
 				return
@@ -68,7 +63,6 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 			}
 		}
 		h.connectorMu.Lock()
-		h.connectorDaemon = client
 		config := map[string]string{}
 		for k, v := range h.connectorClientConfig {
 			config[k] = v
@@ -81,10 +75,13 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 			}
 		}
 		h.connectorMu.Unlock()
+		client = h.connectorDaemonClient()
+		if client == nil {
+			continue
+		}
 		if config["providerId"] == "" {
 			config["providerId"] = h.connectorProviderFallback()
 		}
-		go h.consumeConnectorDaemonEvents(client)
 		if len(config) > 0 || optionValues != nil {
 			payload := map[string]any{}
 			if v := config["providerId"]; v != "" {
@@ -116,7 +113,6 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 		h.sendConnectorsState()
 		select {
 		case <-ctx.Done():
-			client.Close()
 			return
 		case <-client.Closed:
 		}
@@ -131,6 +127,41 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// connectorDaemonClient returns the single shared daemon connection, dialing one when there
+// is none. Every broadcast must reach the panel exactly once, so the host must never keep
+// more than one IPC client forwarding daemon events.
+func (h *Host) connectorDaemonClient() *connectors.IPCClient {
+	h.connectorMu.Lock()
+	if client := h.connectorDaemon; client != nil {
+		select {
+		case <-client.Closed:
+			h.connectorDaemon = nil
+		default:
+			h.connectorMu.Unlock()
+			return client
+		}
+	}
+	h.connectorMu.Unlock()
+	dialed, err := connectors.DialIPC()
+	if err != nil {
+		return nil
+	}
+	h.connectorMu.Lock()
+	defer h.connectorMu.Unlock()
+	if existing := h.connectorDaemon; existing != nil {
+		select {
+		case <-existing.Closed:
+			h.connectorDaemon = nil
+		default:
+			dialed.Close()
+			return existing
+		}
+	}
+	h.connectorDaemon = dialed
+	go h.consumeConnectorDaemonEvents(dialed)
+	return dialed
 }
 
 func (h *Host) consumeConnectorDaemonEvents(client *connectors.IPCClient) {
@@ -208,20 +239,12 @@ func (h *Host) syncConnectorMainConfig(fields map[string]string) {
 }
 
 func (h *Host) connectorDaemonCall(command string, payload any, timeout time.Duration) (any, error) {
-	h.connectorMu.Lock()
-	client := h.connectorDaemon
-	h.connectorMu.Unlock()
+	client := h.connectorDaemonClient()
 	if client == nil {
 		// Conversation execution lives in the daemon, so start it on demand regardless of
 		// whether Feishu is configured.
 		_ = connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath())
-		if dialed, err := connectors.DialIPC(); err == nil {
-			h.connectorMu.Lock()
-			h.connectorDaemon = dialed
-			h.connectorMu.Unlock()
-			go h.consumeConnectorDaemonEvents(dialed)
-			client = dialed
-		}
+		client = h.connectorDaemonClient()
 	}
 	if client == nil {
 		return nil, errors.New("connector daemon is not running; enable Feishu first")
