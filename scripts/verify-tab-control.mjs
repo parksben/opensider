@@ -68,6 +68,7 @@ const profile = mkdtempSync(join(tmpdir(), "opensider-control-"));
 const context = await chromium.launchPersistentContext(profile, {
   headless: process.env.HEADLESS === "1",
   executablePath: cachedChromium(),
+  bypassCSP: true,
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
 });
 
@@ -407,18 +408,19 @@ try {
 
   // 6. Allowing on the real card grants it and nudges the Agent to carry on by itself.
   await statusReady();
+  await new Promise((resolve) => setTimeout(resolve, 200));
   await panel.getByRole("button", { name: "Allow", exact: true }).click({ timeout: 5_000 });
-  const allowed = await dispatch(
-    { id: `allowed-${Date.now()}`, method: "click", args: { selector: "#btn", tabId: tabH } },
-    "verify-s1",
-  );
-  check("after allowing, the same command works", allowed?.ok === true, allowed?.error);
   const allowNudge = (await promptsSent()).find((entry) => /allowed you to work in/.test(entry.text));
   check(
     "allowing auto-sends a continue prompt",
     Boolean(allowNudge),
     JSON.stringify(allowNudge ?? (await promptsSent()).slice(-3)),
   );
+  const allowed = await dispatch(
+    { id: `allowed-${Date.now()}`, method: "click", args: { selector: "#btn", tabId: tabH } },
+    "verify-s1",
+  );
+  check("after allowing, the same command works", allowed?.ok === true, allowed?.error);
   // The nudge is a bridge message: the panel must not show it as a user bubble.
   const cleanTranscript = await waitFor(async () => {
     await statusReady();
@@ -445,6 +447,7 @@ try {
   // right away: the answer interrupts instead of queueing (the allow nudge above is still
   // "running" in this harness, no host ever ends it).
   await statusReady();
+  await new Promise((resolve) => setTimeout(resolve, 200));
   await panel.getByRole("button", { name: "Deny", exact: true }).click({ timeout: 5_000 });
   let denyNudge;
   for (let attempt = 0; attempt < 20 && !denyNudge; attempt += 1) {

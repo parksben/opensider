@@ -34,6 +34,17 @@ func sessionControlEnv(base map[string]string) map[string]string {
 }
 
 func (h *Host) startSessionCommands() {
+	root := paths.SessionControlRoot()
+	_ = sessionctl.TouchHostHeartbeat(root)
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			if err := sessionctl.TouchHostHeartbeat(root); err != nil {
+				log.Log("touch session control heartbeat: " + err.Error())
+			}
+		}
+	}()
 	if err := sessionctl.Watch(context.Background(), func(cmd sessionctl.Command) {
 		go h.runSessionCommand(cmd)
 	}); err != nil {

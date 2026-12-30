@@ -491,6 +491,9 @@ export type FeishuBinding = {
   providerId?: string;
   modelId?: string;
   optionValues?: Record<string, string>;
+  modeId?: string;
+  policy?: AgentPolicy;
+  availableModes?: string[];
   configRevision?: number;
   acpSessionId?: string;
   acpSessionProvider?: string;
@@ -505,6 +508,18 @@ export type FeishuBinding = {
   updatedAt?: number;
 };
 
+export type ConnectorPanelSessionConfig = {
+  sessionId: string;
+  providerId?: string;
+  modelId?: string;
+  optionValues?: Record<string, string>;
+  modeId?: string;
+  policy?: AgentPolicy;
+  availableModes?: string[];
+  configRevision?: number;
+  updatedAt?: number;
+};
+
 export type FeishuState = {
   mainHistoryRevision?: number;
   ownerOpenId?: string;
@@ -514,6 +529,9 @@ export type FeishuState = {
   mainProviderId?: string;
   mainModelId?: string;
   mainOptionValues?: Record<string, string>;
+  mainModeId?: string;
+  mainPolicy?: AgentPolicy;
+  mainAvailableModes?: string[];
   mainConfigRevision?: number;
   mainAcpSessionId?: string;
   mainAcpSessionProvider?: string;
@@ -522,6 +540,7 @@ export type FeishuState = {
   bindings?: Record<string, FeishuBinding>;
   /** Branch revisions of panel-only conversations owned by the daemon runtime. */
   panelRevisions?: Record<string, number>;
+  panelConfigs?: Record<string, ConnectorPanelSessionConfig>;
 };
 
 export type ConnectorJournalAttachment = { name: string; path: string };
@@ -686,6 +705,8 @@ export type ExtToHost =
       modelId?: string;
       optionValues?: Record<string, string>;
       modeId?: string;
+      policy?: AgentPolicy;
+      availableModes?: string[];
     }
   /** 恢复一条已归档的会话：Host 从 sessions/<id>.json 读回正文并分片返回。 */
   | { type: "session.restore"; requestId: string; id: string }
@@ -712,6 +733,7 @@ export type ExtToHost =
   | { type: "page.pick"; requestId: string; hint?: string }
   | { type: "page.pick.cancel"; requestId?: string }
   | { type: "control.anchor"; sessionId?: string; tabId?: number }
+  | { type: "control.park"; sessionId?: string }
   | { type: "control.release"; sessionId?: string }
   | { type: "control.releaseTab"; tabId: number }
   /** 把某个被接管的标签切到前台并聚焦其窗口（展示语义，不改接管状态）。 */
@@ -1105,6 +1127,7 @@ export type HostToExt =
       modelId?: string;
       optionValues?: Record<string, string>;
       modeId?: string;
+      policy?: AgentPolicy;
       revision?: number;
       pending?: boolean;
     }

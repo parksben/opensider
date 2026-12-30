@@ -20,6 +20,7 @@ import (
 
 	"github.com/parksben/opensider/internal/log"
 	"github.com/parksben/opensider/internal/paths"
+	"github.com/parksben/opensider/internal/protocol"
 	"github.com/parksben/opensider/internal/sessionctl"
 )
 
@@ -56,6 +57,7 @@ type chatTask struct {
 	Channel          bool
 	Policy           string
 	ModeID           string
+	AvailableModes   []string
 }
 
 type chatQueue struct {
@@ -96,6 +98,9 @@ type Daemon struct {
 	queuesMu sync.Mutex
 	queues   map[string]*chatQueue
 
+	commandTrailMu sync.Mutex
+	commandTrail   map[string][]commandTrailEntry
+
 	mainMu   sync.Mutex
 	activeMu sync.Mutex
 	active   map[string]*activeChatTask
@@ -119,6 +124,7 @@ func NewDaemon() *Daemon {
 		ready:            map[string]bool{},
 		queues:           map[string]*chatQueue{},
 		active:           map[string]*activeChatTask{},
+		commandTrail:     map[string][]commandTrailEntry{},
 		pending:          map[string]*pendingInteraction{},
 		pendingByMessage: map[string]string{},
 		startedAt:        time.Now(),
@@ -448,30 +454,101 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		return IPCMessage{OK: true, Data: encodeData(data)}
 	case "feishu.executionConfig":
 		var payload struct {
-			SessionID string `json:"sessionId"`
-			ModeID    string `json:"modeId"`
-			Policy    string `json:"policy"`
+			SessionID      string   `json:"sessionId"`
+			ModeID         string   `json:"modeId"`
+			Policy         string   `json:"policy"`
+			AvailableModes []string `json:"availableModes"`
 		}
 		if err := decodeData(req.Payload, &payload); err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
+		sessionID := strings.TrimSpace(payload.SessionID)
+		modeID := strings.TrimSpace(payload.ModeID)
+		policy := strings.TrimSpace(payload.Policy)
+		if policy != "" {
+			normalized, valid := protocol.NormalizeAgentPolicy(policy)
+			if !valid {
+				return IPCMessage{Error: fmt.Sprintf("invalid permission %q", policy)}
+			}
+			policy = string(normalized)
+		}
+		modes := cloneStringSlice(payload.AvailableModes)
+		changed := false
 		d.groupMu.Lock()
 		state, err := LoadFeishuState()
 		if err == nil && state != nil {
-			if payload.SessionID == FeishuMainSessionID {
-				state.MainModeID = payload.ModeID
-				state.MainPolicy = payload.Policy
-			} else if binding := BindingBySession(state, payload.SessionID); binding != nil {
-				binding.ModeID = payload.ModeID
-				binding.Policy = payload.Policy
+			if sessionID == FeishuMainSessionID {
+				if modeID != "" && state.MainModeID != modeID {
+					state.MainModeID = modeID
+					changed = true
+				}
+				if policy != "" && state.MainPolicy != policy {
+					state.MainPolicy = policy
+					changed = true
+				}
+				if len(modes) > 0 && !sameStringSlice(state.MainAvailableModes, modes) {
+					state.MainAvailableModes = modes
+					changed = true
+				}
+			} else if binding := BindingBySession(state, sessionID); binding != nil {
+				if modeID != "" && binding.ModeID != modeID {
+					binding.ModeID = modeID
+					changed = true
+				}
+				if policy != "" && binding.Policy != policy {
+					binding.Policy = policy
+					changed = true
+				}
+				if len(modes) > 0 && !sameStringSlice(binding.AvailableModes, modes) {
+					binding.AvailableModes = modes
+					changed = true
+				}
+				if changed {
+					binding.UpdatedAt = time.Now().UnixMilli()
+				}
+			} else if sessionID != "" {
+				if state.PanelConfigs == nil {
+					state.PanelConfigs = map[string]*PanelSessionConfig{}
+				}
+				panel := state.PanelConfigs[sessionID]
+				if panel == nil && (modeID != "" || policy != "" || len(modes) > 0) {
+					panel = &PanelSessionConfig{SessionID: sessionID}
+					state.PanelConfigs[sessionID] = panel
+				}
+				if panel != nil {
+					if modeID != "" && panel.ModeID != modeID {
+						panel.ModeID = modeID
+						changed = true
+					}
+					if policy != "" && panel.Policy != policy {
+						panel.Policy = policy
+						changed = true
+					}
+					if len(modes) > 0 && !sameStringSlice(panel.AvailableModes, modes) {
+						panel.AvailableModes = modes
+						changed = true
+					}
+					if changed {
+						panel.UpdatedAt = time.Now().UnixMilli()
+					}
+				}
 			}
-			err = SaveFeishuState(state)
+			if changed {
+				err = SaveFeishuState(state)
+			}
 		}
 		d.groupMu.Unlock()
 		if err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
-		d.broadcastEvent("feishu.executionConfig", map[string]any{"sessionId": payload.SessionID, "modeId": payload.ModeID, "policy": payload.Policy})
+		if changed {
+			payloadOut := map[string]any{"sessionId": sessionID, "modeId": modeID, "policy": policy}
+			if len(modes) > 0 {
+				payloadOut["availableModes"] = modes
+			}
+			d.broadcastEvent("feishu.executionConfig", payloadOut)
+			d.applyQueuedSessionExecution(sessionID, modeID, policy)
+		}
 		return IPCMessage{OK: true}
 	case "feishu.hostInteraction":
 		var payload struct {
@@ -539,6 +616,16 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		d.restartFeishu()
 		d.broadcastStatus()
 		return IPCMessage{OK: true, Data: encodeData(d.statusPayload())}
+	case "feishu.resolveCommandSession":
+		var payload struct {
+			CommandID string `json:"commandId"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{
+			"sessionId": d.resolveCommandSession(payload.CommandID),
+		})}
 	case "feishu.sync":
 		var payload struct {
 			OwnerOpenID  string            `json:"ownerOpenId"`
@@ -801,16 +888,19 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		return IPCMessage{OK: true, Data: encodeData(result)}
 	case "feishu.sessionConfig":
 		var payload struct {
-			SessionID    string            `json:"sessionId"`
-			ProviderID   string            `json:"providerId"`
-			ModelID      string            `json:"modelId"`
-			OptionValues map[string]string `json:"optionValues"`
-			Revision     int64             `json:"revision"`
+			SessionID      string            `json:"sessionId"`
+			ProviderID     string            `json:"providerId"`
+			ModelID        string            `json:"modelId"`
+			OptionValues   map[string]string `json:"optionValues"`
+			ModeID         string            `json:"modeId"`
+			Policy         string            `json:"policy"`
+			AvailableModes []string          `json:"availableModes"`
+			Revision       int64             `json:"revision"`
 		}
 		if err := decodeData(req.Payload, &payload); err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
-		result, err := d.syncSessionConfigFromPanel(payload.SessionID, payload.ProviderID, payload.ModelID, payload.OptionValues, payload.Revision)
+		result, err := d.syncSessionConfigFromPanel(payload.SessionID, payload.ProviderID, payload.ModelID, payload.OptionValues, payload.ModeID, payload.Policy, payload.AvailableModes, payload.Revision)
 		if err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
@@ -885,6 +975,8 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 			state.MainOptionValues = nil
 			modelChanged = true
 		}
+		state.MainModeID = ""
+		state.MainAvailableModes = nil
 		changed = true
 	}
 	if trimmedModel != "" && state.MainModelID != trimmedModel {
@@ -912,11 +1004,14 @@ func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd str
 			return nil, err
 		}
 		d.broadcastEvent("feishu.sessionConfig", map[string]any{
-			"sessionId":    FeishuMainSessionID,
-			"providerId":   state.MainProviderID,
-			"modelId":      state.MainModelID,
-			"optionValues": state.MainOptionValues,
-			"revision":     state.MainConfigRevision,
+			"sessionId":      FeishuMainSessionID,
+			"providerId":     state.MainProviderID,
+			"modelId":        state.MainModelID,
+			"optionValues":   state.MainOptionValues,
+			"modeId":         state.MainModeID,
+			"policy":         state.MainPolicy,
+			"availableModes": state.MainAvailableModes,
+			"revision":       state.MainConfigRevision,
 		})
 	}
 	return state, nil

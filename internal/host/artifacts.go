@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -106,6 +107,9 @@ func (h *Host) commandSessionID(command protocol.BrowserCommand) string {
 	if sid, ok := h.runtimeMentioning([]string{"browser/commands"}, commandIDTrailTTL); ok {
 		return sid
 	}
+	if sid := h.daemonCommandSessionID(command.ID); sid != "" {
+		return sid
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	running := ""
@@ -131,6 +135,28 @@ func (h *Host) commandSessionID(command protocol.BrowserCommand) string {
 		return active
 	}
 	return ""
+}
+
+// daemonCommandSessionID asks the single conversation runtime which local session
+// recently mentioned this page command. Daemon turns run outside this process, so their
+// tool-call trail is not in h.runtimes; without this lookup page commands lose their
+// session attribution and the tab-control banner never appears.
+func (h *Host) daemonCommandSessionID(commandID string) string {
+	client := h.connectorDaemonClient()
+	if client == nil {
+		return ""
+	}
+	raw, err := client.CallTimeout(500*time.Millisecond, "feishu.resolveCommandSession", map[string]any{"commandId": commandID})
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	var data struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(data.SessionID)
 }
 
 type outputFingerprint struct {

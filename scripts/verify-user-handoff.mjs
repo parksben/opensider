@@ -45,7 +45,11 @@ const port = await new Promise((resolve) => server.listen(0, "127.0.0.1", () => 
 
 const sandbox = createSandbox({ root, prefix: "opensider-handoff-", dist });
 const { chromium } = loadPlaywright();
-const context = await launchSandbox(chromium, { dist, sandbox, env: { FAKE_ACP_TRACE: sandbox.tracePath } });
+const context = await launchSandbox(chromium, {
+  dist,
+  sandbox,
+  env: { FAKE_ACP_TRACE: sandbox.tracePath, FAKE_ACP_TRACE_FULL: "1" },
+});
 
 async function waitForFile(path, timeout = 20_000) {
   const deadline = Date.now() + timeout;

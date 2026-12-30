@@ -891,3 +891,20 @@ Publish cross-end queue mirroring (Feishu entries shown in the panel queue list)
 
 - Opening or switching to a conversation must keep every composer capability visible and usable for that conversation's agent and model: agent switcher, model picker, reasoning-effort option, engine mode switch and permission mode switch. Engines that advertise reasoning effort per model (OpenCode) must show the effort option as soon as the conversation's own model is restored, without the user re-picking the model.
 - Every change touching the composer, agent connection, model/option discovery or session switching must pass the composer capability regression checks (agent switcher, model picker, effort option, agent mode switch, permission mode switch) before release.
+
+## Agent-initiated switching for Agent / model / effort / engine mode / permission (2026-12-30 continued)
+
+- The Agent must be able to switch its current conversation's Agent, model, reasoning effort, engine mode and permission mode through the injected session configuration context and the `sessions switch` CLI (`--agent`, `--model`, `--effort`, `--mode`, `--permission`). `sessions config` and the injected context must show the current Agent/model/options/mode/permission, the permission values, and available engine mode ids when known; invalid permission values or unavailable mode ids are rejected with a clear error.
+- Switching from either the UI controls or the Agent's tool updates the panel UI immediately (agent/model/effort/mode/permission controls and per-session state), while the currently running turn keeps its bound Agent/model/effort/mode/permission and is not interrupted; the new configuration takes effect from the next turn, including turns already waiting in the session queue.
+- Feishu-bound sessions and panel-only sessions share the daemon-owned desired session configuration, so an Agent-initiated switch persists even when the panel is closed and is adopted by the panel when it reopens.
+
+## Daemon session attribution and tool discoverability (2026-12-30 continued)
+
+- Page takeover must keep working for conversations executed by the connector daemon: workspace browser commands written by a daemon turn are attributed to that conversation's local session id, the tab-control list keys on the same id, and the side panel shows the held pages for the selected conversation. Turn completion parks the hold and late commands do not re-take the tab.
+- Every capability exposed to Agents must have a discoverable CLI path and clear failure mode. `sessions help`/`--help` and `sessions config` expose the remaining flags (`--mode`, `--permission`) and available values. Session config/switch work without the panel open; session management commands (list/get/create/update/delete) fail fast with a clear error when the OpenSider Host or panel is not reachable instead of waiting for a long timeout.
+- Daemon-run turns must never be interrupted by switching an Agent/model/effort/mode/permission; the switch applies to the next turn, including queued tasks, and the composer controls update immediately.
+
+
+## Release 0.11.7
+
+Publish Agent-initiated switching for Agent, model, reasoning effort, engine mode and permission mode with immediate next-turn UI sync, restored page takeover lists for daemon conversations, and fast-failing session management commands with discoverable CLI help.

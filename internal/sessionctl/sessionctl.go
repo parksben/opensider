@@ -38,6 +38,32 @@ func ResultsDir() string  { return ResultsDirAt(paths.SessionControlRoot()) }
 func CommandsDirAt(root string) string { return filepath.Join(root, "session-commands") }
 func ResultsDirAt(root string) string  { return filepath.Join(root, "session-results") }
 
+// HostHeartbeatPathAt is touched regularly by the OpenSider Host process while it is
+// watching session commands. The connector daemon checks it before forwarding panel-only
+// commands so Agents fail fast instead of waiting on a dead Host.
+func HostHeartbeatPathAt(root string) string { return filepath.Join(root, "host.alive") }
+
+func TouchHostHeartbeat(root string) error {
+	if strings.TrimSpace(root) == "" {
+		root = paths.SessionControlRoot()
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(HostHeartbeatPathAt(root), []byte(time.Now().UTC().Format(time.RFC3339Nano)), 0o600)
+}
+
+func HostHeartbeatFresh(root string, maxAge time.Duration) bool {
+	if strings.TrimSpace(root) == "" {
+		root = paths.SessionControlRoot()
+	}
+	info, err := os.Stat(HostHeartbeatPathAt(root))
+	if err != nil || info.IsDir() {
+		return false
+	}
+	return time.Since(info.ModTime()) <= maxAge
+}
+
 func ensureDirs() error { return ensureDirsAt(paths.SessionControlRoot()) }
 
 func ensureDirsAt(root string) error {

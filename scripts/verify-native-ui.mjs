@@ -54,8 +54,16 @@ function cachedChromium() {
     .sort()
     .pop();
   if (!dir) return undefined;
-  const bin = join(cache, dir, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium");
-  return existsSync(bin) ? bin : undefined;
+  const layouts = [
+    ["chrome-mac-arm64", "Google Chrome for Testing.app", "Google Chrome for Testing"],
+    ["chrome-mac", "Chromium.app", "Chromium"],
+    ["chrome-mac-x64", "Google Chrome for Testing.app", "Google Chrome for Testing"],
+  ];
+  for (const [platform, bundle, binary] of layouts) {
+    const bin = join(cache, dir, platform, bundle, "Contents", "MacOS", binary);
+    if (existsSync(bin)) return bin;
+  }
+  return undefined;
 }
 
 const PAGE = (csp) => `<!doctype html>
@@ -99,6 +107,7 @@ const context = await chromium.launchPersistentContext(profile, {
   // Headed unless HEADLESS=1: this is the end-to-end check a user would run.
   headless: process.env.HEADLESS === "1",
   executablePath: cachedChromium(),
+  bypassCSP: true,
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
 });
 

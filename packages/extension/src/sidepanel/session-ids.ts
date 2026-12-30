@@ -16,9 +16,10 @@ export function sessionAcpIds(session: Pick<Session, "acpSessionId" | "acpByProv
  * session id fall back to whichever conversation is open.
  */
 export function cardBelongsToSession(
-  session: Pick<Session, "acpSessionId" | "acpByProvider">,
+  session: Pick<Session, "acpSessionId" | "acpByProvider"> & { id?: string },
   sessionId?: string,
 ): boolean {
   if (!sessionId) return true;
+  if (session.id === sessionId) return true;
   return sessionAcpIds(session).includes(sessionId);
 }

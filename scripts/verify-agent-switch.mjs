@@ -16,7 +16,7 @@
 // force a reconnect, then click the agent the pill wrongly stopped showing.
 //
 //   node scripts/verify-agent-switch.mjs          # expects packages/extension/dist
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,7 +33,9 @@ const sandbox = createSandbox({ root, prefix: "opensider-agentswitch-", dist });
 for (const bin of ["hermes-acp", "opencode"]) {
   const stub = join(sandbox.home, ".opensider", "runtime", "claude-acp", "node_modules", ".bin", bin);
   mkdirSync(dirname(stub), { recursive: true });
-  writeFileSync(stub, `#!/bin/sh\nexec node "${join(root, "scripts", "fake-acp-agent.mjs")}" "$@"\n`);
+  const fakeAgent = join(sandbox.dir, "fake-acp-agent.mjs");
+  copyFileSync(join(root, "scripts", "fake-acp-agent.mjs"), fakeAgent);
+  writeFileSync(stub, `#!/bin/sh\nexec node "${fakeAgent}" "$@"\n`);
   chmodSync(stub, 0o755);
 }
 

@@ -1,5 +1,7 @@
 package protocol
 
+import "strings"
+
 const (
 	HostName = "com.opensider.host"
 
@@ -52,6 +54,23 @@ const (
 	PolicyAuto       AgentPolicy = "auto"
 	PolicyUnattended AgentPolicy = "unattended"
 )
+
+// NormalizeAgentPolicy trims and lowercases a permission policy token and reports whether
+// it is one of the four supported values.
+func NormalizeAgentPolicy(raw string) (AgentPolicy, bool) {
+	value := AgentPolicy(strings.ToLower(strings.TrimSpace(raw)))
+	switch value {
+	case PolicyAsk, PolicyWorkspace, PolicyAuto, PolicyUnattended:
+		return value, true
+	default:
+		return "", false
+	}
+}
+
+// AgentPolicyValues returns the canonical permission policy ids in UI order.
+func AgentPolicyValues() []string {
+	return []string{string(PolicyAsk), string(PolicyWorkspace), string(PolicyAuto), string(PolicyUnattended)}
+}
 
 type AgentMark string
 

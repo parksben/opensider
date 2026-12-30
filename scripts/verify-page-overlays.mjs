@@ -138,3 +138,4 @@ try {
   await context.close();
   server.close();
 }
+process.exit(process.exitCode ?? 0);

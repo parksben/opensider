@@ -688,6 +688,25 @@ async function runPrompt(id, text) {
     model: opencodeModel,
     effort: optionsShape === "opencode" ? opencodeEffort : "",
   });
+  const browserCommandId = process.env.FAKE_ACP_BROWSER_COMMAND_ID ?? "";
+  if (browserCommandId) {
+    write({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: `browser-cmd-${turn}`,
+          title: "bash",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: `cat > browser/commands/${browserCommandId}.json <<EOF` },
+        },
+      },
+    });
+    trace({ event: "browser_command_tool", turn: label, commandId: browserCommandId });
+  }
   if (
     optionsShape === "opencode" &&
     opencodeResetOnPrompt &&

@@ -28,6 +28,7 @@ const context = await launchSandbox(chromium, {
     FAKE_ACP_CHUNKS: String(CHUNKS),
     FAKE_ACP_CHUNK_MS: String(CHUNK_MS),
     FAKE_ACP_TRACE: tracePath,
+    FAKE_ACP_TURN_FILE: join(sandbox.dir, "turn.txt"),
     FAKE_MODES: "none",
     FAKE_OPTIONS: "none",
   },

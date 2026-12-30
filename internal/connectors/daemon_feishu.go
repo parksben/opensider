@@ -1383,6 +1383,9 @@ func (d *Daemon) processTask(task *chatTask) {
 		if task.Policy == "" {
 			task.Policy = bindingSnapshot.Policy
 		}
+		if len(task.AvailableModes) == 0 {
+			task.AvailableModes = cloneStringSlice(bindingSnapshot.AvailableModes)
+		}
 		task.Cwd = firstNonEmpty(task.Cwd, bindingSnapshot.Cwd)
 	case "main":
 		state, _ = LoadFeishuState()
@@ -1396,6 +1399,9 @@ func (d *Daemon) processTask(task *chatTask) {
 		}
 		if task.Policy == "" {
 			task.Policy = state.MainPolicy
+		}
+		if len(task.AvailableModes) == 0 {
+			task.AvailableModes = cloneStringSlice(state.MainAvailableModes)
 		}
 		task.Cwd = firstNonEmpty(task.Cwd, state.MainCwd)
 	}
@@ -1503,7 +1509,7 @@ func (d *Daemon) processTask(task *chatTask) {
 			optionValues = cloneStringMap(bindingSnapshot.OptionValues)
 		}
 	}
-	if configSkill := SessionConfigSkill(paths.RuntimeBinaryPath(), sessionID, agent.Profile.ID, modelID, optionValues); configSkill != "" {
+	if configSkill := SessionConfigSkill(paths.RuntimeBinaryPath(), sessionID, agent.Profile.ID, modelID, task.ModeID, task.Policy, task.AvailableModes, optionValues); configSkill != "" {
 		preamble = strings.TrimSpace(preamble + "\n\n" + configSkill)
 		prompt = preamble + "\n\n" + feishuGroupPromptContext(task, bindingSnapshot) + userPrompt
 	}
@@ -1566,6 +1572,7 @@ func (d *Daemon) processTask(task *chatTask) {
 			if update == nil || d.activeTaskSilent(active) {
 				return
 			}
+			d.noteCommandToolCall(sessionID, update)
 			d.broadcastEvent("feishu.update", map[string]any{
 				"sessionId":          sessionID,
 				"messageId":          task.MessageID,

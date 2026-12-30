@@ -127,9 +127,66 @@ func TestSessionConfigSwitchAppliesNextTurnAndKeepsContextFields(t *testing.T) {
 		t.Fatalf("config did not report new provider: %#v", data)
 	}
 	preamble := h.sessionConfigPromptPreamble("s-1")
-	for _, want := range []string{"Current session id: `s-1`", "sessions config s-1", "sessions switch s-1", agentB} {
+	for _, want := range []string{"Current session id: `s-1`", "sessions config s-1", "sessions switch s-1", agentB, "Permission values", "--permission"} {
 		if !strings.Contains(preamble, want) {
 			t.Fatalf("preamble missing %q:\n%s", want, preamble)
 		}
+	}
+}
+
+func TestSessionConfigSwitchSupportsModePermissionAndAvailableModes(t *testing.T) {
+	setupHostConfigHome(t)
+	const agentID = "test-switch-agent-modes"
+	detect.RememberResolved(detect.ResolvedAgent{Profile: detect.AgentProfile{ID: agentID, Name: "Agent Modes"}, Command: os.Args[0]})
+	h := &Host{}
+	h.updateDesiredFromMsg(map[string]any{
+		"type":           "session.config",
+		"localSessionId": "s-modes",
+		"providerId":     agentID,
+		"modelId":        "model-a",
+		"availableModes": []any{"plan", "build"},
+	})
+	res := h.handleSessionConfigCommand(sessionctl.Command{
+		ID:     "cmd-modes",
+		Action: "switch",
+		Args:   map[string]any{"id": "s-modes", "mode": "build", "permission": "auto"},
+	})
+	if !res.OK {
+		t.Fatalf("mode/permission switch failed: %#v", res)
+	}
+	entry := h.sessionConfigEntry("s-modes")
+	if entry == nil || entry.ModeID != "build" || entry.Policy != "auto" {
+		t.Fatalf("mode/permission not persisted: %#v", entry)
+	}
+	data, _ := res.Data.(map[string]any)
+	if data["effective"] != "next_turn" {
+		t.Fatalf("switch must be next-turn effective: %#v", data)
+	}
+	cfg, _ := data["config"].(map[string]any)
+	if cfg["modeId"] != "build" || cfg["policy"] != "auto" {
+		t.Fatalf("switch response missing config fields: %#v", data)
+	}
+	res = h.handleSessionConfigCommand(sessionctl.Command{ID: "cmd-config-modes", Action: "config", Args: map[string]any{"id": "s-modes"}})
+	if !res.OK {
+		t.Fatalf("config failed: %#v", res)
+	}
+	data, _ = res.Data.(map[string]any)
+	cfg, _ = data["config"].(map[string]any)
+	if cfg["modeId"] != "build" || cfg["policy"] != "auto" || len(cfg["availableModes"].([]string)) != 2 {
+		t.Fatalf("config response missing modes/permission: %#v", data)
+	}
+	perms, _ := data["availablePermissions"].([]string)
+	if len(perms) != 4 {
+		t.Fatalf("config response missing availablePermissions: %#v", data)
+	}
+	preamble := h.sessionConfigPromptPreamble("s-modes")
+	for _, want := range []string{"Mode: `build`", "Permission: `auto`", "Available modes: `plan`, `build`"} {
+		if !strings.Contains(preamble, want) {
+			t.Fatalf("preamble missing %q:\n%s", want, preamble)
+		}
+	}
+	bad := h.handleSessionConfigCommand(sessionctl.Command{ID: "cmd-bad", Action: "switch", Args: map[string]any{"id": "s-modes", "permission": "always"}})
+	if bad.OK {
+		t.Fatalf("invalid permission must fail: %#v", bad)
 	}
 }

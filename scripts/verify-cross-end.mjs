@@ -5,7 +5,7 @@
 //
 // The Feishu side is simulated by scripts/fake-lark-cli.mjs: inbound messages are appended
 // to an events file, outbound cards land in an invocation log.
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,7 +43,9 @@ const larkEvents = join(sandbox.dir, "feishu-events.jsonl");
 // --- Feishu connector + bound group conversation (seeded before the host/daemon start) ---
 mkdirSync(fakeBin, { recursive: true });
 mkdirSync(join(feishuDir, "journal"), { recursive: true });
-writeFileSync(join(fakeBin, "lark-cli"), `#!/bin/sh\nexec node "${join(root, "scripts", "fake-lark-cli.mjs")}" "$@"\n`);
+const fakeLark = join(sandbox.dir, "fake-lark-cli.mjs");
+copyFileSync(join(root, "scripts", "fake-lark-cli.mjs"), fakeLark);
+writeFileSync(join(fakeBin, "lark-cli"), `#!/bin/sh\nexec node "${fakeLark}" "$@"\n`);
 chmodSync(join(fakeBin, "lark-cli"), 0o755);
 writeFileSync(larkEvents, "");
 const nowIso = new Date().toISOString();

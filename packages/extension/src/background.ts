@@ -365,6 +365,12 @@ function broadcast(msg: HostToExt): void {
         sidebars.delete(port);
       }
     }
+    sendNative({
+      type: "sessions.commandResult",
+      id: msg.id,
+      ok: false,
+      error: "OpenSider panel is not open; open the OpenSider panel to use session management commands. config/switch work without the panel.",
+    });
     return;
   }
   for (const port of sidebars) {
@@ -601,6 +607,13 @@ function sendNative(msg: ExtToHost): void {
   if (msg.type === "prompt" && typeof msg.text === "string") {
     promptLog.push({ text: msg.text, interrupt: msg.interrupt === true });
     if (promptLog.length > 10) promptLog.shift();
+  }
+  if (msg.type === "connectors.command" && msg.command === "feishu.panelPrompt") {
+    const payload = (msg.payload ?? {}) as Record<string, unknown>;
+    if (typeof payload.text === "string") {
+      promptLog.push({ text: payload.text, interrupt: payload.interrupt === true });
+      if (promptLog.length > 10) promptLog.shift();
+    }
   }
   // 后台任务的在跑集合（见 background tasks 小节）：prompt 发出即算在跑，turn.end 才结束。
   // 新消息也意味着这条会话原来的「等你接手 / 填表」已经翻篇（见 clearHandoffForSession）。
@@ -934,6 +947,7 @@ function recordFeishuDaemonEvent(event: string, payload: unknown): void {
   }
   if (event === "feishu.busy") {
     if (data.busy === true) {
+      endedTurns.delete(sessionId);
       const previous = feishuReplays.get(sessionId);
       if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
       feishuReplays.set(sessionId, {
@@ -960,6 +974,10 @@ function recordFeishuDaemonEvent(event: string, payload: unknown): void {
       syncKeepAlive();
       updateActionBadge();
       if (!hasLiveWork() && sidebars.size === 0) void releaseActivity();
+    }
+    if (data.superseded !== true) {
+      endedTurns.add(sessionId);
+      void parkControlFor(sessionId);
     }
     return;
   }
@@ -3011,7 +3029,13 @@ function pickedItems(selector?: string): AttachmentItem[] {
 /** The control messages the side panel can send (also reachable from the verify seams). */
 function handleControlMessage(msg: ExtToHost): boolean {
   if (msg.type === "control.anchor") {
+    if (msg.sessionId) endedTurns.delete(msg.sessionId);
     void recordAnchor(msg.sessionId, msg.tabId);
+    return true;
+  }
+  if (msg.type === "control.park") {
+    if (msg.sessionId) endedTurns.add(msg.sessionId);
+    void parkControlFor(msg.sessionId);
     return true;
   }
   if (msg.type === "control.release") {

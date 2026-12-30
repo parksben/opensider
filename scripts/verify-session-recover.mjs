@@ -12,7 +12,7 @@
 //   HEADED=1 node scripts/verify-session-recover.mjs
 //
 // Prints one line per check and exits non-zero if any of them fails.
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   check,
@@ -32,7 +32,9 @@ const sandbox = createSandbox({ root, prefix: "opensider-session-recover-", dist
 // The JS fake is the normal one, but Node can be instrumented on this machine (an endpoint
 // agent injects a --require probe that blocks startup). Point the stub at the Python twin.
 const stub = join(sandbox.home, ".opensider", "runtime", "claude-acp", "node_modules", ".bin", "copilot");
-writeFileSync(stub, `#!/bin/sh\nexec python3 "${join(root, "scripts", "fake-acp-agent.py")}" "$@"\n`);
+const fakeAgent = join(sandbox.dir, "fake-acp-agent.py");
+copyFileSync(join(root, "scripts", "fake-acp-agent.py"), fakeAgent);
+writeFileSync(stub, `#!/bin/sh\nexec python3 "${fakeAgent}" "$@"\n`);
 chmodSync(stub, 0o755);
 const { tracePath } = sandbox;
 const { chromium } = loadPlaywright();

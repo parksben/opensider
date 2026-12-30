@@ -87,9 +87,9 @@ func SessionSkill(binaryPath string) string {
 	fmt.Fprintf(&b, "- Rename: `%s sessions update <id> --title \"<title>\"`\n", wrapper)
 	fmt.Fprintf(&b, "- Delete: `%s sessions delete <id>`\n", wrapper)
 	fmt.Fprintf(&b, "- Inspect configuration: `%s sessions config <id>`\n", wrapper)
-	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch <id> [--agent <id>] [--model <id>] [--effort <value>]`\n", wrapper)
+	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch <id> [--agent <id>] [--model <id>] [--effort <value>] [--mode <mode-id>] [--permission <ask|workspace|auto|unattended>]`\n", wrapper)
 	b.WriteString("`create` creates a Feishu chat group and binds it automatically when Feishu is enabled (pass `--no-feishu-group` to skip). Use `sessions create` when the user asks to create a session, then report the new session title/ID and the Feishu group/link if returned. Changes appear in OpenSider immediately. ")
-	b.WriteString("When the user asks to switch Agent, model, or effort for this conversation, run `sessions switch` for the current session id (shown in the current session configuration block). After a successful switch request, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Never switch another session.")
+	b.WriteString("When the user asks to switch Agent, model, effort, agent mode, or permission mode for this conversation, run `sessions switch` for the current session id (shown in the current session configuration block). For `--mode` use the engine's own workflow mode id (for example `build`, `plan`, `agent`, `ask`); for `--permission` use one of `ask`, `workspace`, `auto`, `unattended`. After a successful switch request, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Never switch another session.")
 	return strings.TrimSpace(b.String())
 }
 
@@ -252,9 +252,10 @@ func WorkspaceAppendix() string {
 	return "\n\n" + skill + "\n"
 }
 
-// SessionConfigSkill describes the current Feishu task session and how to switch its
-// Agent/model/effort for the next turn through the daemon-owned session control root.
-func SessionConfigSkill(binaryPath, sessionID, providerID, modelID string, optionValues map[string]string) string {
+// SessionConfigSkill describes the current conversation's configuration and how to switch
+// its Agent / model / effort / engine mode / permission mode for the next turn through the
+// daemon-owned session control root.
+func SessionConfigSkill(binaryPath, sessionID, providerID, modelID, modeID, policy string, availableModes []string, optionValues map[string]string) string {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return ""
@@ -273,6 +274,15 @@ func SessionConfigSkill(binaryPath, sessionID, providerID, modelID string, optio
 	if m := strings.TrimSpace(modelID); m != "" {
 		fmt.Fprintf(&b, "- Model: `%s`\n", m)
 	}
+	if mode := strings.TrimSpace(modeID); mode != "" {
+		fmt.Fprintf(&b, "- Mode: `%s`\n", mode)
+	}
+	if p := strings.TrimSpace(policy); p != "" {
+		fmt.Fprintf(&b, "- Permission: `%s`\n", p)
+	}
+	if modes := cloneStringSlice(availableModes); len(modes) > 0 {
+		fmt.Fprintf(&b, "- Available modes: %s\n", strings.Join(modes, ", "))
+	}
 	if len(optionValues) > 0 {
 		keys := make([]string, 0, len(optionValues))
 		for k := range optionValues {
@@ -285,8 +295,9 @@ func SessionConfigSkill(binaryPath, sessionID, providerID, modelID string, optio
 		}
 		fmt.Fprintf(&b, "- Session options: %s\n", strings.Join(parts, ", "))
 	}
+	b.WriteString("- Permission values: `ask`, `workspace`, `auto`, `unattended`\n")
 	fmt.Fprintf(&b, "- Inspect current configuration: `%s sessions config %s`\n", wrapper, sid)
-	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch %s [--agent <id>] [--model <id>] [--effort <value>]`\n", wrapper, sid)
-	b.WriteString("When the user asks to switch Agent, model, or effort for this conversation, run the switch command for the current session id above. After a successful switch, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Do not switch other sessions.")
+	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch %s [--agent <id>] [--model <id>] [--effort <value>] [--mode <mode-id>] [--permission <ask|workspace|auto|unattended>]`\n", wrapper, sid)
+	b.WriteString("When the user asks to switch Agent, model, effort, agent mode, or permission mode for this conversation, run the switch command for the current session id above. For `--mode` use the engine's own workflow mode id (for example `build`, `plan`, `agent`, `ask`); for `--permission` use one of `ask`, `workspace`, `auto`, `unattended`. After a successful switch, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Never switch another session.")
 	return strings.TrimSpace(b.String())
 }

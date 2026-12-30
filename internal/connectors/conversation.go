@@ -16,19 +16,20 @@ import (
 
 // PanelConversationRequest submits UI messages to the same queue as Feishu messages.
 type PanelConversationRequest struct {
-	SessionID    string              `json:"sessionId"`
-	MessageID    string              `json:"messageId"`
-	Text         string              `json:"text"`
-	ProviderID   string              `json:"providerId"`
-	ModelID      string              `json:"modelId"`
-	Policy       string              `json:"policy"`
-	ModeID       string              `json:"modeId"`
-	OptionValues map[string]string   `json:"optionValues"`
-	History      []JournalEvent      `json:"history"`
-	Attachments  []JournalAttachment `json:"attachments"`
-	Reset        bool                `json:"reset"`
-	Revision     int64               `json:"revision"`
-	Interrupt    bool                `json:"interrupt"`
+	SessionID      string              `json:"sessionId"`
+	MessageID      string              `json:"messageId"`
+	Text           string              `json:"text"`
+	ProviderID     string              `json:"providerId"`
+	ModelID        string              `json:"modelId"`
+	Policy         string              `json:"policy"`
+	ModeID         string              `json:"modeId"`
+	OptionValues   map[string]string   `json:"optionValues"`
+	AvailableModes []string            `json:"availableModes"`
+	History        []JournalEvent      `json:"history"`
+	Attachments    []JournalAttachment `json:"attachments"`
+	Reset          bool                `json:"reset"`
+	Revision       int64               `json:"revision"`
+	Interrupt      bool                `json:"interrupt"`
 	// Channel marks a control message from the panel (e.g. "user handled the takeover"):
 	// it runs a turn but is not journaled as a visible user message.
 	Channel bool `json:"channel"`
@@ -113,6 +114,54 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	}
 	if req.Revision != revision {
 		return nil, errors.New("conversation history changed; reload before sending")
+	}
+	if kind == "panel" {
+		if state.PanelConfigs == nil {
+			state.PanelConfigs = map[string]*PanelSessionConfig{}
+		}
+		panel := state.PanelConfigs[req.SessionID]
+		if panel == nil {
+			panel = &PanelSessionConfig{SessionID: req.SessionID}
+			state.PanelConfigs[req.SessionID] = panel
+		}
+		changedPanel := false
+		if provider := strings.TrimSpace(req.ProviderID); provider != "" && panel.ProviderID != provider {
+			if panel.ProviderID != "" && panel.ProviderID != provider {
+				panel.ModelID = ""
+				panel.OptionValues = nil
+				panel.ModeID = ""
+				panel.AvailableModes = nil
+			}
+			panel.ProviderID = provider
+			changedPanel = true
+		}
+		if model := strings.TrimSpace(req.ModelID); model != "" && panel.ModelID != model {
+			panel.ModelID = model
+			changedPanel = true
+		}
+		if options := cleanSessionOptionValues(req.OptionValues); !sameStringMap(panel.OptionValues, options) {
+			panel.OptionValues = options
+			changedPanel = true
+		}
+		if mode := strings.TrimSpace(req.ModeID); mode != "" && panel.ModeID != mode {
+			panel.ModeID = mode
+			changedPanel = true
+		}
+		if policy := strings.TrimSpace(req.Policy); policy != "" && panel.Policy != policy {
+			panel.Policy = policy
+			changedPanel = true
+		}
+		if modes := cloneStringSlice(req.AvailableModes); len(modes) > 0 && !sameStringSlice(panel.AvailableModes, modes) {
+			panel.AvailableModes = modes
+			changedPanel = true
+		}
+		if changedPanel {
+			panel.ConfigRevision++
+			panel.UpdatedAt = time.Now().UnixMilli()
+			if err := SaveFeishuState(state); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if req.ProviderID != "" && kind != "panel" {
 		if kind == "main" {
@@ -250,6 +299,9 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 			if req.ModeID != "" {
 				promoted.ModeID = req.ModeID
 			}
+			if len(req.AvailableModes) > 0 {
+				promoted.AvailableModes = cloneStringSlice(req.AvailableModes)
+			}
 			if req.OptionValues != nil {
 				promoted.OptionValues = req.OptionValues
 			}
@@ -261,7 +313,7 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	if state.OwnerOpenID != "" {
 		allowed = map[string]bool{state.OwnerOpenID: true}
 	}
-	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Channel: req.Channel, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, Policy: req.Policy, ModeID: req.ModeID, Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: allowed}
+	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Channel: req.Channel, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, Policy: req.Policy, ModeID: req.ModeID, AvailableModes: cloneStringSlice(req.AvailableModes), Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: allowed}
 	queued := q.running
 	if req.Interrupt && !req.Reset {
 		q.items = append([]*chatTask{task}, q.items...)

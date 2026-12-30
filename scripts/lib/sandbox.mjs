@@ -8,7 +8,7 @@
 // untouched.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,7 +99,12 @@ export function createSandbox({ root, prefix, dist, hostVersion }) {
   execFileSync("go", buildArgs, { cwd: root, stdio: "inherit" });
 
   const stub = join(stubDir, "copilot");
-  writeFileSync(stub, `#!/bin/sh\nexec node "${join(root, "scripts", "fake-acp-agent.mjs")}" "$@"\n`);
+  // Copy the fake agent into the sandbox home: Chrome-launched native hosts cannot read
+  // files under a TCC-protected Desktop path without an OS prompt, which leaves Node's
+  // module loader blocked on open(). Running from the sandbox keeps verification isolated.
+  const fakeAgent = join(sandbox, "fake-acp-agent.mjs");
+  copyFileSync(join(root, "scripts", "fake-acp-agent.mjs"), fakeAgent);
+  writeFileSync(stub, `#!/bin/sh\nexec node "${fakeAgent}" "$@"\n`);
   chmodSync(stub, 0o755);
 
   // The host runs with the sandbox home so none of the user's OpenSider state is touched.

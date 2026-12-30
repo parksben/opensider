@@ -11,7 +11,7 @@ import (
 	"github.com/parksben/opensider/internal/paths"
 )
 
-const usage = `Usage: sessions <list|get|create|update|delete|config|switch> [options]
+const usage = `Usage: sessions <list|get|create|update|delete|config|switch|help> [options]
 Commands:
   sessions list
   sessions get <session-id>
@@ -19,7 +19,13 @@ Commands:
   sessions update <session-id> --title <title>
   sessions delete <session-id>
   sessions config <session-id>
-  sessions switch <session-id> [--agent <id>] [--model <id>] [--effort <value>]
+  sessions switch <session-id> [--agent <id>] [--model <id>] [--effort <value>] [--mode <mode-id>] [--permission <ask|workspace|auto|unattended>]
+  sessions help
+Notes:
+  - config and switch are handled by the connector daemon and do not require the OpenSider panel to be open.
+  - list/get/create/update/delete require the OpenSider panel to be open.
+  - Run sessions config <session-id> first to see the current config and availableAgents/availableModels/availableModes/availablePermissions.
+  - Changes take effect on the next turn; the current running turn is not affected.
   --json is accepted and JSON output is always used.`
 
 func RunCLI(args []string) int {
@@ -27,12 +33,22 @@ func RunCLI(args []string) int {
 		return printResult(Result{OK: false, Error: usage})
 	}
 	action := strings.TrimSpace(args[0])
+	if action == "help" || action == "--help" || action == "-h" {
+		return printResult(Result{OK: true, Data: map[string]any{"usage": usage}})
+	}
 	rest := args[1:]
+	for _, arg := range rest {
+		if arg == "--help" || arg == "-h" {
+			return printResult(Result{OK: true, Data: map[string]any{"usage": usage}})
+		}
+	}
 	id := ""
 	title := ""
 	agentID := ""
 	modelID := ""
 	effort := ""
+	modeID := ""
+	permission := ""
 	createFeishu := true
 	for i := 0; i < len(rest); i++ {
 		arg := rest[i]
@@ -73,8 +89,25 @@ func RunCLI(args []string) int {
 		case strings.HasPrefix(arg, "--effort="):
 			effort = strings.TrimPrefix(arg, "--effort=")
 			continue
+		case (arg == "--mode" || arg == "--permission" || arg == "--policy") && i+1 < len(rest):
+			i++
+			if arg == "--mode" {
+				modeID = rest[i]
+			} else {
+				permission = rest[i]
+			}
+			continue
+		case strings.HasPrefix(arg, "--mode="):
+			modeID = strings.TrimPrefix(arg, "--mode=")
+			continue
+		case strings.HasPrefix(arg, "--permission="):
+			permission = strings.TrimPrefix(arg, "--permission=")
+			continue
+		case strings.HasPrefix(arg, "--policy="):
+			permission = strings.TrimPrefix(arg, "--policy=")
+			continue
 		case strings.HasPrefix(arg, "--"):
-			return printResult(Result{OK: false, Error: fmt.Sprintf("unknown flag %q", arg)})
+			return printResult(Result{OK: false, Error: fmt.Sprintf("unknown flag %q\n%s", arg, usage)})
 		case id == "":
 			id = arg
 			continue
@@ -97,8 +130,9 @@ func RunCLI(args []string) int {
 		if strings.TrimSpace(id) == "" {
 			return printResult(Result{OK: false, Error: "session id is required"})
 		}
-		if strings.TrimSpace(agentID) == "" && strings.TrimSpace(modelID) == "" && strings.TrimSpace(effort) == "" {
-			return printResult(Result{OK: false, Error: "at least one of --agent, --model, or --effort is required"})
+		if strings.TrimSpace(agentID) == "" && strings.TrimSpace(modelID) == "" && strings.TrimSpace(effort) == "" &&
+			strings.TrimSpace(modeID) == "" && strings.TrimSpace(permission) == "" {
+			return printResult(Result{OK: false, Error: "at least one of --agent, --model, --effort, --mode, or --permission is required"})
 		}
 		argsMap["id"] = id
 		if strings.TrimSpace(agentID) != "" {
@@ -109,6 +143,12 @@ func RunCLI(args []string) int {
 		}
 		if strings.TrimSpace(effort) != "" {
 			argsMap["effort"] = strings.TrimSpace(effort)
+		}
+		if strings.TrimSpace(modeID) != "" {
+			argsMap["mode"] = strings.TrimSpace(modeID)
+		}
+		if strings.TrimSpace(permission) != "" {
+			argsMap["permission"] = strings.TrimSpace(permission)
 		}
 	case "update":
 		if strings.TrimSpace(id) == "" {

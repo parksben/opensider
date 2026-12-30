@@ -15,6 +15,7 @@ import (
 	"github.com/parksben/opensider/internal/log"
 	"github.com/parksben/opensider/internal/models"
 	"github.com/parksben/opensider/internal/paths"
+	"github.com/parksben/opensider/internal/protocol"
 	"github.com/parksben/opensider/internal/sessioncfg"
 	"github.com/parksben/opensider/internal/sessionctl"
 )
@@ -24,14 +25,16 @@ import (
 // update it through `sessions switch`; the running turn keeps its bound runtime, and
 // these values are applied before the next prompt.
 type sessionConfigEntry struct {
-	SessionID    string            `json:"sessionId"`
-	ProviderID   string            `json:"providerId,omitempty"`
-	ModelID      string            `json:"modelId,omitempty"`
-	OptionValues map[string]string `json:"optionValues,omitempty"`
-	ModeID       string            `json:"modeId,omitempty"`
-	ACPID        string            `json:"acpSessionId,omitempty"`
-	Revision     int64             `json:"revision,omitempty"`
-	UpdatedAt    int64             `json:"updatedAt,omitempty"`
+	SessionID      string            `json:"sessionId"`
+	ProviderID     string            `json:"providerId,omitempty"`
+	ModelID        string            `json:"modelId,omitempty"`
+	OptionValues   map[string]string `json:"optionValues,omitempty"`
+	ModeID         string            `json:"modeId,omitempty"`
+	Policy         string            `json:"policy,omitempty"`
+	AvailableModes []string          `json:"availableModes,omitempty"`
+	ACPID          string            `json:"acpSessionId,omitempty"`
+	Revision       int64             `json:"revision,omitempty"`
+	UpdatedAt      int64             `json:"updatedAt,omitempty"`
 }
 
 type sessionConfigStore struct {
@@ -121,6 +124,9 @@ func (h *Host) sessionConfigEntry(localSessionID string) *sessionConfigEntry {
 			cp.OptionValues[k] = v
 		}
 	}
+	if len(entry.AvailableModes) > 0 {
+		cp.AvailableModes = append([]string(nil), entry.AvailableModes...)
+	}
 	return &cp
 }
 
@@ -156,6 +162,9 @@ func (h *Host) mutateSessionConfig(localSessionID string, mutate func(*sessionCo
 			cp.OptionValues[k] = v
 		}
 	}
+	if len(entry.AvailableModes) > 0 {
+		cp.AvailableModes = append([]string(nil), entry.AvailableModes...)
+	}
 	return &cp, changed
 }
 
@@ -177,6 +186,18 @@ func cleanOptionValuesMap(raw map[string]string) map[string]string {
 	return out
 }
 
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func sameOptionsMap(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false
@@ -194,14 +215,16 @@ func (h *Host) sendSessionConfig(entry *sessionConfigEntry) {
 		return
 	}
 	h.send(map[string]any{
-		"type":         "session.config",
-		"sessionId":    entry.SessionID,
-		"providerId":   entry.ProviderID,
-		"modelId":      entry.ModelID,
-		"optionValues": entry.OptionValues,
-		"modeId":       entry.ModeID,
-		"revision":     entry.Revision,
-		"pending":      true,
+		"type":           "session.config",
+		"sessionId":      entry.SessionID,
+		"providerId":     entry.ProviderID,
+		"modelId":        entry.ModelID,
+		"optionValues":   entry.OptionValues,
+		"modeId":         entry.ModeID,
+		"policy":         entry.Policy,
+		"availableModes": entry.AvailableModes,
+		"revision":       entry.Revision,
+		"pending":        true,
 	})
 }
 
@@ -215,12 +238,20 @@ func (h *Host) updateDesiredFromMsg(msg map[string]any) *sessionConfigEntry {
 	configID := str(msg["configId"])
 	optionValue := str(msg["value"])
 	modeID := str(msg["modeId"])
+	policyRaw := strings.TrimSpace(str(msg["policy"]))
+	policy := ""
+	if policyRaw != "" {
+		if normalized, ok := protocol.NormalizeAgentPolicy(policyRaw); ok {
+			policy = string(normalized)
+		}
+	}
 	acpID := ""
 	switch str(msg["type"]) {
 	case "session.new", "session.use", "session.fork", "prompt":
 		acpID = str(msg["sessionId"])
 	}
 	rawOptions, hasOptions := msg["optionValues"]
+	availableModes := stringSliceFromAny(msg["availableModes"])
 	entry, changed := h.mutateSessionConfig(localID, func(entry *sessionConfigEntry) bool {
 		changed := false
 		providerChanged := providerID != "" && entry.ProviderID != providerID
@@ -229,8 +260,13 @@ func (h *Host) updateDesiredFromMsg(msg map[string]any) *sessionConfigEntry {
 			// Desired values from the previous Agent must never leak into the new one.
 			entry.ModelID = ""
 			entry.ModeID = ""
+			entry.AvailableModes = nil
 			entry.OptionValues = nil
 			entry.ACPID = ""
+			changed = true
+		}
+		if len(availableModes) > 0 && !sameStringSlice(entry.AvailableModes, availableModes) {
+			entry.AvailableModes = availableModes
 			changed = true
 		}
 		if modelID != "" {
@@ -245,6 +281,10 @@ func (h *Host) updateDesiredFromMsg(msg map[string]any) *sessionConfigEntry {
 		}
 		if modeID != "" && entry.ModeID != modeID {
 			entry.ModeID = modeID
+			changed = true
+		}
+		if policy != "" && entry.Policy != policy {
+			entry.Policy = policy
 			changed = true
 		}
 		if configID != "" && optionValue != "" {
@@ -314,11 +354,14 @@ func (h *Host) syncFeishuSessionConfig(entry *sessionConfigEntry) {
 		return
 	}
 	payload := map[string]any{
-		"sessionId":    entry.SessionID,
-		"providerId":   entry.ProviderID,
-		"modelId":      entry.ModelID,
-		"optionValues": entry.OptionValues,
-		"revision":     entry.Revision,
+		"sessionId":      entry.SessionID,
+		"providerId":     entry.ProviderID,
+		"modelId":        entry.ModelID,
+		"optionValues":   entry.OptionValues,
+		"modeId":         entry.ModeID,
+		"policy":         entry.Policy,
+		"availableModes": entry.AvailableModes,
+		"revision":       entry.Revision,
 	}
 	go func() {
 		if _, err := h.connectorDaemonCall("feishu.sessionConfig", payload, 8*time.Second); err != nil {
@@ -363,6 +406,9 @@ func (h *Host) applySessionDesiredToRuntime(runtime *acpRuntime, entry *sessionC
 		if err := runtime.client.SetSessionMode(entry.ModeID); err != nil {
 			log.Log("session desired mode " + entry.ModeID + " skipped: " + err.Error())
 		}
+	}
+	if normalized, ok := protocol.NormalizeAgentPolicy(entry.Policy); ok {
+		runtime.client.SetPolicy(normalized)
 	}
 	h.refreshAgentOptions(runtime)
 	h.refreshAgentModes(runtime)
@@ -454,13 +500,15 @@ func sessionConfigPayload(entry *sessionConfigEntry) map[string]any {
 		options[k] = v
 	}
 	return map[string]any{
-		"sessionId":    entry.SessionID,
-		"providerId":   entry.ProviderID,
-		"modelId":      entry.ModelID,
-		"optionValues": options,
-		"modeId":       entry.ModeID,
-		"acpSessionId": entry.ACPID,
-		"revision":     entry.Revision,
+		"sessionId":      entry.SessionID,
+		"providerId":     entry.ProviderID,
+		"modelId":        entry.ModelID,
+		"optionValues":   options,
+		"modeId":         entry.ModeID,
+		"policy":         entry.Policy,
+		"availableModes": entry.AvailableModes,
+		"acpSessionId":   entry.ACPID,
+		"revision":       entry.Revision,
 	}
 }
 
@@ -474,7 +522,7 @@ func (h *Host) handleSessionConfigCommand(cmd sessionctl.Command) sessionctl.Res
 		entry = h.fallbackSessionConfigFromUIState(id)
 	}
 	if cmd.Action == "config" {
-		data := map[string]any{"sessionId": id, "config": sessionConfigPayload(entry)}
+		data := map[string]any{"sessionId": id, "config": sessionConfigPayload(entry), "availablePermissions": protocol.AgentPolicyValues()}
 		h.mu.Lock()
 		agents := make([]string, 0, len(h.lastAgents))
 		for _, info := range enabledAgentInfos(decorateAgentInfos(h.lastAgents)) {
@@ -486,15 +534,27 @@ func (h *Host) handleSessionConfigCommand(cmd sessionctl.Command) sessionctl.Res
 			h.mu.Lock()
 			p := h.stateForLocked(entry.ProviderID)
 			var modelsList []string
+			var modesList []string
 			if p != nil {
 				for _, m := range p.catalog.Models {
 					if m.ID != "" {
 						modelsList = append(modelsList, m.ID)
 					}
 				}
+				for _, option := range p.agentModes.Options {
+					if option.ID != "" {
+						modesList = append(modesList, option.ID)
+					}
+				}
 			}
 			h.mu.Unlock()
 			data["availableModels"] = modelsList
+			if len(modesList) > 0 {
+				data["availableModes"] = modesList
+				if cfg, ok := data["config"].(map[string]any); ok {
+					cfg["availableModes"] = modesList
+				}
+			}
 		}
 		return sessionctl.Result{ID: cmd.ID, OK: true, Data: data}
 	}
@@ -504,8 +564,18 @@ func (h *Host) handleSessionConfigCommand(cmd sessionctl.Command) sessionctl.Res
 	agentID := strings.TrimSpace(str(cmd.Args["agent"]))
 	modelID := strings.TrimSpace(str(cmd.Args["model"]))
 	effort := strings.TrimSpace(str(cmd.Args["effort"]))
-	if agentID == "" && modelID == "" && effort == "" {
-		return sessionctl.Result{ID: cmd.ID, OK: false, Error: "at least one of --agent, --model, or --effort is required"}
+	modeID := strings.TrimSpace(str(cmd.Args["mode"]))
+	permissionRaw := strings.TrimSpace(str(cmd.Args["permission"]))
+	if agentID == "" && modelID == "" && effort == "" && modeID == "" && permissionRaw == "" {
+		return sessionctl.Result{ID: cmd.ID, OK: false, Error: "at least one of --agent, --model, --effort, --mode, or --permission is required"}
+	}
+	permission := ""
+	if permissionRaw != "" {
+		normalized, valid := protocol.NormalizeAgentPolicy(permissionRaw)
+		if !valid {
+			return sessionctl.Result{ID: cmd.ID, OK: false, Error: fmt.Sprintf("invalid permission %q; expected one of %s", permissionRaw, strings.Join(protocol.AgentPolicyValues(), ", "))}
+		}
+		permission = string(normalized)
 	}
 	if entry == nil {
 		entry = &sessionConfigEntry{SessionID: id}
@@ -526,6 +596,8 @@ func (h *Host) handleSessionConfigCommand(cmd sessionctl.Command) sessionctl.Res
 		if updated.ProviderID != "" && updated.ProviderID != resolvedID {
 			updated.ProviderID = resolvedID
 			updated.ModelID = ""
+			updated.ModeID = ""
+			updated.AvailableModes = nil
 			updated.OptionValues = nil
 		} else {
 			updated.ProviderID = resolvedID
@@ -585,6 +657,23 @@ func (h *Host) handleSessionConfigCommand(cmd sessionctl.Command) sessionctl.Res
 		}
 		updated.OptionValues[configID] = effort
 	}
+	if modeID != "" {
+		h.mu.Lock()
+		p := h.stateForLocked(updated.ProviderID)
+		if p != nil && len(p.agentModes.Options) > 0 && !p.agentModes.Has(modeID) {
+			ids := make([]string, 0, len(p.agentModes.Options))
+			for _, option := range p.agentModes.Options {
+				ids = append(ids, option.ID)
+			}
+			h.mu.Unlock()
+			return sessionctl.Result{ID: cmd.ID, OK: false, Error: fmt.Sprintf("mode %q is not available; available modes: %s", modeID, strings.Join(ids, ", "))}
+		}
+		h.mu.Unlock()
+		updated.ModeID = modeID
+	}
+	if permission != "" {
+		updated.Policy = permission
+	}
 	updated.OptionValues = cleanOptionValuesMap(updated.OptionValues)
 	result, changed := h.mutateSessionConfig(id, func(e *sessionConfigEntry) bool {
 		// Preserve ACP id; replace desired fields atomically.
@@ -609,11 +698,12 @@ func (h *Host) handleSessionConfigCommand(cmd sessionctl.Command) sessionctl.Res
 		}
 	}
 	return sessionctl.Result{ID: cmd.ID, OK: true, Data: map[string]any{
-		"sessionId":  id,
-		"config":     sessionConfigPayload(result),
-		"appliedNow": appliedNow,
-		"effective":  "next_turn",
-		"note":       "Changes take effect on the next turn; the current turn is not affected.",
+		"sessionId":            id,
+		"config":               sessionConfigPayload(result),
+		"availablePermissions": protocol.AgentPolicyValues(),
+		"appliedNow":           appliedNow,
+		"effective":            "next_turn",
+		"note":                 "Changes take effect on the next turn; the current turn is not affected.",
 	}}
 }
 
@@ -649,6 +739,12 @@ func (h *Host) sessionConfigPromptPreamble(localSessionID string) string {
 	if modeID != "" {
 		fmt.Fprintf(&b, "- Mode: `%s`\n", modeID)
 	}
+	if entry != nil && strings.TrimSpace(entry.Policy) != "" {
+		fmt.Fprintf(&b, "- Permission: `%s`\n", strings.TrimSpace(entry.Policy))
+	}
+	if entry != nil && len(entry.AvailableModes) > 0 {
+		fmt.Fprintf(&b, "- Available modes: `%s`\n", strings.Join(entry.AvailableModes, "`, `"))
+	}
 	if len(options) > 0 {
 		keys := make([]string, 0, len(options))
 		for k := range options {
@@ -662,7 +758,8 @@ func (h *Host) sessionConfigPromptPreamble(localSessionID string) string {
 		fmt.Fprintf(&b, "- Session options: %s\n", strings.Join(parts, ", "))
 	}
 	fmt.Fprintf(&b, "- Inspect current configuration: `%s sessions config %s`\n", cli, id)
-	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch %s [--agent <id>] [--model <id>] [--effort <value>]`\n", cli, id)
-	b.WriteString("When the user asks to switch Agent, model, or effort for this conversation, run the switch command for the current session id above. After a successful switch, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Do not switch other sessions.")
+	fmt.Fprintf(&b, "- Permission values: `ask`, `workspace`, `auto`, `unattended`\n")
+	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch %s [--agent <id>] [--model <id>] [--effort <value>] [--mode <mode-id>] [--permission <ask|workspace|auto|unattended>]`\n", cli, id)
+	b.WriteString("When the user asks to switch Agent, model, effort, agent mode, or permission mode for this conversation, run the switch command for the current session id above. For `--mode` use the engine's own workflow mode id (for example `build`, `plan`, `agent`, `ask`); for `--permission` use one of `ask`, `workspace`, `auto`, `unattended`. After a successful switch, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Do not switch other sessions.")
 	return strings.TrimSpace(b.String())
 }

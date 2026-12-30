@@ -23,6 +23,7 @@ type FeishuBinding struct {
 	HistoryRevision    int64             `json:"historyRevision,omitempty"`
 	ModeID             string            `json:"modeId,omitempty"`
 	Policy             string            `json:"policy,omitempty"`
+	AvailableModes     []string          `json:"availableModes,omitempty"`
 	ChatID             string            `json:"chatId"`
 	Name               string            `json:"name"`
 	SessionID          string            `json:"sessionId"`
@@ -52,6 +53,7 @@ type FeishuState struct {
 	MainHistoryRevision    int64                     `json:"mainHistoryRevision,omitempty"`
 	MainModeID             string                    `json:"mainModeId,omitempty"`
 	MainPolicy             string                    `json:"mainPolicy,omitempty"`
+	MainAvailableModes     []string                  `json:"mainAvailableModes,omitempty"`
 	OwnerOpenID            string                    `json:"ownerOpenId,omitempty"`
 	OwnerName              string                    `json:"ownerName,omitempty"`
 	MainChatID             string                    `json:"mainChatId,omitempty"`
@@ -69,6 +71,22 @@ type FeishuState struct {
 	// PanelRevisions tracks branch revisions of panel-only conversations. They share the
 	// daemon conversation runtime with bound sessions but never reach Feishu.
 	PanelRevisions map[string]int64 `json:"panelRevisions,omitempty"`
+	// PanelConfigs holds the desired configuration of panel-only conversations so agent
+	// driven switches and `sessions config` work without a Feishu binding.
+	PanelConfigs map[string]*PanelSessionConfig `json:"panelConfigs,omitempty"`
+}
+
+// PanelSessionConfig is the daemon-owned desired configuration for a panel-only session.
+type PanelSessionConfig struct {
+	SessionID      string            `json:"sessionId"`
+	ProviderID     string            `json:"providerId,omitempty"`
+	ModelID        string            `json:"modelId,omitempty"`
+	OptionValues   map[string]string `json:"optionValues,omitempty"`
+	ModeID         string            `json:"modeId,omitempty"`
+	Policy         string            `json:"policy,omitempty"`
+	AvailableModes []string          `json:"availableModes,omitempty"`
+	ConfigRevision int64             `json:"configRevision,omitempty"`
+	UpdatedAt      int64             `json:"updatedAt,omitempty"`
 }
 
 type JournalAttachment struct {
