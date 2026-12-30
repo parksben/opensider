@@ -1664,3 +1664,8 @@ Publish the Feishu/UI concurrency hotfix that keeps daemon cancel and panel prom
 - Host: `connectorDaemonLoop`/`connectorDaemonCall` always ensure the daemon service (15s backoff) instead of only when Feishu is configured. `sendConnectorsState` includes all journal sessions (`JournalSessionIDs`) so a reopened panel resyncs from the journal; the panel's journal merge uses `panelRevisions` when no binding exists.
 - Panel: `requestSession` is a no-op and every session uses the daemon paths (`daemonSession` always true): edit/regenerate/restore use `feishu.panelPrompt` resets, stop uses `feishu.mainCancel` with the acknowledgement, send-now passes `interrupt`, and steering is disabled.
 - `agentrun`: workspace policy auto-approves file-edit permissions (`workspaceWritePermission`), unattended auto-answers cursor questions and plans with `autoCursorResult`.
+
+## Release 0.11.5
+
+Publish the single conversation runtime (panel and Feishu conversations execute in the connector daemon) using local multi-platform builds; install macOS arm64 locally.
+

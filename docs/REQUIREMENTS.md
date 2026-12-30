@@ -865,3 +865,8 @@ Publish the Feishu/UI concurrency hotfix that keeps daemon cancel and panel prom
 - The daemon is installed and kept running even when Feishu is not configured, so turns keep running with the browser or VS Code closed.
 - Steering (Host-ACP-only) is replaced by the queue plus send-now interrupt. Permission, question and plan prompts use the daemon interaction cards for every session; workspace mode auto-approves file-edit permissions and unattended auto-answers questions and plans.
 - Auto artifacts in the browser panel are collected by the daemon from the workspace outputs directory per turn.
+
+## Release 0.11.5
+
+Publish the single conversation runtime (panel and Feishu conversations execute in the connector daemon) using local multi-platform builds; install macOS arm64 locally.
+
