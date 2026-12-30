@@ -858,3 +858,10 @@ Publish verified conversation branch isolation, ordered UI/Feishu history and ac
 
 Publish the Feishu/UI concurrency hotfix that keeps daemon cancel and panel prompts responsive under in-flight turns, via local multi-platform builds; install macOS arm64 locally.
 
+## Single conversation runtime (2026-12-30)
+
+- Every conversation — panel-only and Feishu-bound alike — executes in the connector daemon: one queue, one journal, one interaction coordinator and one turn state machine. The extension Host no longer runs ACP turns; it keeps agent detection, model/mode/option catalogs, title generation and UI state, and relays daemon events. Feishu connectors only relay messages in and out.
+- Panel sends, send-now, stop, edit-resend, regenerate and checkpoint restore use the same daemon commands for every session. Panel journal revisions are authoritative for panel-only sessions too, and daemon journals resync to a reopened panel.
+- The daemon is installed and kept running even when Feishu is not configured, so turns keep running with the browser or VS Code closed.
+- Steering (Host-ACP-only) is replaced by the queue plus send-now interrupt. Permission, question and plan prompts use the daemon interaction cards for every session; workspace mode auto-approves file-edit permissions and unattended auto-answers questions and plans.
+- Auto artifacts in the browser panel are collected by the daemon from the workspace outputs directory per turn.

@@ -1656,3 +1656,11 @@ Phase 1 (unified single-runtime daemon) remains the structural fix; this hotfix 
 
 Publish the Feishu/UI concurrency hotfix that keeps daemon cancel and panel prompts responsive under in-flight turns, via local multi-platform builds; install macOS arm64 locally.
 
+## Single conversation runtime
+
+- `feishu.panelPrompt` accepts panel-only sessions (no binding): `submitPanelConversation` maps them to kind `panel`, queues by session ID and stores per-session revisions in `FeishuState.panelRevisions`. Panel history seeds the journal only while the journal is empty; afterwards the journal is authoritative. Resets replace the branch, and edit-resend/regenerate keep the replacement user message in the new branch immediately (`feishu.historyReset` carries it so the panel and journal agree).
+- `processTask` handles `panel` tasks without requiring Feishu configuration: no group/main state defaults, no Feishu card or reaction; the prompt rebuilds context from the journal (`BuildJournalContext`), streams `feishu.update`/`feishu.accepted`/`feishu.busy`/`feishu.message` keyed by the local session ID, and interactions publish snapshots only (`makeInteractionHook` skips `SendCard` when profile or chat ID is empty). Channel prompts (`channel:true`) run a turn without journaling a visible user message (takeover/bridge nudges).
+- Daemon artifacts: `processTask` snapshots the workspace outputs directory around a turn and broadcasts `feishu.artifacts` when a single turn is active; the panel patches `session.artifacts`.
+- Host: `connectorDaemonLoop`/`connectorDaemonCall` always ensure the daemon service (15s backoff) instead of only when Feishu is configured. `sendConnectorsState` includes all journal sessions (`JournalSessionIDs`) so a reopened panel resyncs from the journal; the panel's journal merge uses `panelRevisions` when no binding exists.
+- Panel: `requestSession` is a no-op and every session uses the daemon paths (`daemonSession` always true): edit/regenerate/restore use `feishu.panelPrompt` resets, stop uses `feishu.mainCancel` with the acknowledgement, send-now passes `interrupt`, and steering is disabled.
+- `agentrun`: workspace policy auto-approves file-edit permissions (`workspaceWritePermission`), unattended auto-answers cursor questions and plans with `autoCursorResult`.
