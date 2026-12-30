@@ -79,6 +79,15 @@ esac
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The binary search order checks the OpenSider runtime bin dir before PATH, so the stub
+	// has to live there as well (a globally installed lark-cli would shadow the PATH entry).
+	runtimeBin := filepath.Join(paths.SidebarHome(), "runtime", "bin")
+	if err := os.MkdirAll(runtimeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeBin, "lark-cli"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("STUB_LARK_LOG", logPath)
 	oldPath := os.Getenv("PATH")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+oldPath)

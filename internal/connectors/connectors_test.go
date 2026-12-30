@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parksben/opensider/internal/paths"
 )
 
 func setupTestHome(t *testing.T) string {
@@ -357,6 +359,15 @@ case "$*" in
 esac
 `
 	if err := os.WriteFile(filepath.Join(binDir, "lark-cli"), []byte(larkScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The runtime bin dir wins over PATH in the binary search order; keep a copy there so a
+	// globally installed lark-cli cannot shadow the stub.
+	runtimeBin := filepath.Join(paths.SidebarHome(), "runtime", "bin")
+	if err := os.MkdirAll(runtimeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeBin, "lark-cli"), []byte(larkScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	profile := NewFeishuProfileName()
@@ -736,6 +747,15 @@ case "$*" in
 esac
 `
 	if err := os.WriteFile(filepath.Join(binDir, "lark-cli"), []byte(larkScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The runtime bin dir wins over PATH in the binary search order; keep a copy there so a
+	// globally installed lark-cli cannot shadow the stub.
+	runtimeBin := filepath.Join(paths.SidebarHome(), "runtime", "bin")
+	if err := os.MkdirAll(runtimeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeBin, "lark-cli"), []byte(larkScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
