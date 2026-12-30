@@ -377,3 +377,128 @@ func TestRecoverySurvivesStalePanelSave(t *testing.T) {
 		t.Fatal("stale panel wiped recovery")
 	}
 }
+
+func TestPatchImportsRecoveredSessionsIntoIndex(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	recovery := map[string]any{"savedAt": "2099-01-01T00:00:00Z", "sessions": []any{map[string]any{"id": "recovered", "recoveryPending": true, "messages": []any{map[string]any{"id": "restored"}}}}}
+	raw, _ := json.Marshal(recovery)
+	if err := os.MkdirAll(filepath.Join(home, ".opensider"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".opensider", "recovered-sessions.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	patch := map[string]any{"patch": true, "savedAt": "now", "sessionOrder": []any{}, "sessions": []any{}}
+	if err := Save(patch); err != nil {
+		t.Fatal(err)
+	}
+	index := readIndex(t, filepath.Join(home, ".opensider", "ui-state.json"))
+	if len(sessionList(index["sessions"])) != 1 {
+		t.Fatalf("recovery session lost from index: %v", index["sessions"])
+	}
+	got, ok := LoadMap()
+	if !ok || len(sessionList(got["sessions"])) != 1 {
+		t.Fatal("recovered session was not loaded")
+	}
+	if body := readIndex(t, filepath.Join(home, ".opensider", "sessions", "recovered.json")); len(body["messages"].([]any)) != 1 {
+		t.Fatal("recovered session body was not split into its own file")
+	}
+}
+
+func TestPatchUpdatesOnlyChangedSessions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	initial := map[string]any{
+		"version": 1,
+		"savedAt": "first",
+		"locale":  "en",
+		"queues":  map[string]any{"a": []any{map[string]any{"id": "q1"}}},
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": "2026-01-01T00:00:00Z", "messages": []any{map[string]any{"id": "old"}}},
+			map[string]any{"id": "b", "updatedAt": "2026-01-01T00:00:00Z", "messages": []any{map[string]any{"id": "keep"}}},
+		},
+	}
+	if err := Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	fileA := filepath.Join(home, ".opensider", "sessions", "a.json")
+	fileB := filepath.Join(home, ".opensider", "sessions", "b.json")
+	infoB, err := os.Stat(fileB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldB := infoB.ModTime()
+	time.Sleep(20 * time.Millisecond)
+	patch := map[string]any{
+		"patch":        true,
+		"savedAt":      "second",
+		"locale":       "zh",
+		"sessionOrder": []any{"a", "b"},
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": "2026-01-01T00:00:01Z", "messages": []any{map[string]any{"id": "new"}}},
+		},
+	}
+	if err := Save(patch); err != nil {
+		t.Fatal(err)
+	}
+	index := readIndex(t, filepath.Join(home, ".opensider", "ui-state.json"))
+	if index["locale"] != "zh" || index["savedAt"] != "second" {
+		t.Fatalf("settings were not patched: %v %v", index["locale"], index["savedAt"])
+	}
+	if _, exists := index["queues"]; exists {
+		t.Fatal("omitted settings from a patch should clear the old value")
+	}
+	infoB, err = os.Stat(fileB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !infoB.ModTime().Equal(oldB) {
+		t.Fatal("an unchanged session file was rewritten by a patch")
+	}
+	bodyA := readIndex(t, fileA)
+	if messages := bodyA["messages"].([]any); len(messages) != 1 || messages[0].(map[string]any)["id"] != "new" {
+		t.Fatalf("changed session body not written: %v", bodyA["messages"])
+	}
+	got, ok := LoadMap()
+	if !ok {
+		t.Fatal("missing state")
+	}
+	items := sessionList(got["sessions"])
+	if len(items) != 2 {
+		t.Fatalf("sessions after patch = %d", len(items))
+	}
+	if items[1]["id"] != "b" || items[1]["messages"].([]any)[0].(map[string]any)["id"] != "keep" {
+		t.Fatalf("unchanged session body lost: %v", items[1])
+	}
+
+	// Removing a session from sessionOrder drops its file; archived bodies are kept.
+	archivePatch := map[string]any{
+		"patch":        true,
+		"savedAt":      "third",
+		"locale":       "zh",
+		"sessionOrder": []any{"b"},
+		"sessions":     []any{},
+	}
+	if err := Save(archivePatch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(fileA); !os.IsNotExist(err) {
+		t.Fatal("removed session file was left behind")
+	}
+	archivedState := map[string]any{
+		"patch":        true,
+		"savedAt":      "fourth",
+		"locale":       "zh",
+		"sessionOrder": []any{"b"},
+		"sessions": []any{
+			map[string]any{"id": "b", "archivedAt": "2026-01-01T00:00:02Z", "messages": []any{}},
+		},
+	}
+	if err := Save(archivedState); err != nil {
+		t.Fatal(err)
+	}
+	if bodyB := readIndex(t, fileB); len(bodyB["messages"].([]any)) != 1 {
+		t.Fatal("archiving through a patch overwrote the body file")
+	}
+}

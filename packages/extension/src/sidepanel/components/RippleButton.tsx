@@ -35,8 +35,10 @@ export function RippleButton({
         ? ""
         : PRIMARY_HOVER
       : hoverBg && !hasCustomHover
-        ? "hover:bg-[var(--hover)]"
-        : "";
+        ? "hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]"
+        : hasCustomHover
+          ? "active:bg-[var(--hover-strong)]"
+          : "";
   return (
     <button
       type="button"

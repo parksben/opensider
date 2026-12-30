@@ -18,6 +18,10 @@
 //                              send a session/request_permission and only continue once
 //                              the client answers (scripts/verify-background-task.mjs: the
 //                              request lands while the panel is closed)
+//   FAKE_ACP_USAGE=used,size[,amount,currency]
+//                              emit a usage_update at the end of a turn (and after the
+//                              first completed tool in steps mode) to verify the composer
+//                              context-usage ring (scripts/verify-context-usage.mjs).
 //
 // Steps mode (used by scripts/verify-scroll-stability.mjs): a scripted turn shaped like a
 // real agent's — thinking, a tool call that runs and completes, reply text, a second tool
@@ -95,6 +99,19 @@ const stepsMode = process.env.FAKE_ACP_STEPS === "1";
 // 把本地历史补成 pendingForkContext（否则重开侧栏续聊会断片）。
 const failLoad = process.env.FAKE_ACP_FAIL_LOAD === "1";
 const stepMs = Number(process.env.FAKE_ACP_STEP_MS ?? 90);
+// Emit an ACP usage_update at the end of a turn (and after the first completed tool in
+// steps mode). Format: used,size[,amount,currency].
+const usageSetting = (process.env.FAKE_ACP_USAGE ?? "").trim();
+const usageParts = usageSetting ? usageSetting.split(",").map((item) => item.trim()) : [];
+const usagePayload = usageParts.length >= 2 && usageParts.every((item, index) => index > 1 || Number.isFinite(Number(item)))
+  ? {
+      used: Number(usageParts[0]),
+      size: Number(usageParts[1]),
+      ...(usageParts.length >= 3 && Number.isFinite(Number(usageParts[2]))
+        ? { cost: { amount: Number(usageParts[2]), currency: usageParts[3] || "USD" } }
+        : {}),
+    }
+  : null;
 
 // The bridge also runs the CLI once as `<cli> models` before opening a session (see
 // internal/models). Answering that here matters: without it the bridge waits out its own
@@ -192,6 +209,18 @@ const thought = (text) =>
   });
 // 工具调用状态更新：中间态只带 status（无输出，卡片一直转），结束态带 rawOutput。
 // hermes 形态下结束态的 rawOutput 改放到 `content` 里，跟真实 Hermes 一致。
+const usageUpdate = () => {
+  if (!usagePayload) return;
+  write({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId,
+      update: { sessionUpdate: "usage_update", ...usagePayload },
+    },
+  });
+  trace({ event: "usage_update", turn, ...usagePayload });
+};
 const toolUpdate = (toolCallId, patch) => {
   let update = patch;
   if (toolStyle === "hermes") {
@@ -566,6 +595,7 @@ async function runSteps(id, label) {
       "// to lose when it folds, the way a real read of this file would.",
     ].join("\n"),
   });
+  usageUpdate();
   await sleep(stepMs * 2);
 
   const replyOne = [
@@ -772,8 +802,9 @@ async function runPrompt(id, text) {
     chunk(`T${label}.${i} `);
     await sleep(chunkMs);
   }
+  usageUpdate();
   trace({ event: "end", turn: label, stopReason: "end_turn" });
-  reply(id, { stopReason: "end_turn" });
+  reply(id, { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } });
 }
 
 async function handle(msg) {

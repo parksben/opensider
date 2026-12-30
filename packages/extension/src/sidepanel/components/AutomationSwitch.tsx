@@ -18,10 +18,10 @@ export function AutomationSwitch({
         event.stopPropagation();
         onChange(!enabled);
       }}
-      className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors disabled:opacity-45 ${
+      className={`relative h-5 w-9 shrink-0 rounded-full cs-edge transition-colors disabled:opacity-45 ${
         enabled
-          ? "border-[var(--brass)] bg-[var(--brass)]"
-          : "border-[var(--line)] bg-[var(--panel-2)]"
+          ? "[--cs-edge-color:var(--brass)] bg-[var(--brass)]"
+          : " bg-[var(--panel-2)]"
       }`}
     >
       <span

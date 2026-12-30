@@ -65,10 +65,32 @@ try {
       });
       try {
         return await new Promise((resolve, reject) => {
-          const transaction = db.transaction("state", "readonly");
-          const request = transaction.objectStore("state").get("current");
-          transaction.oncomplete = () => resolve(request.result);
-          transaction.onerror = () => reject(transaction.error);
+          const store = db.transaction("state", "readonly").objectStore("state");
+          const metaReq = store.get("meta");
+          metaReq.onsuccess = () => {
+            const meta = metaReq.result;
+            if (!meta || meta.cacheFormat !== 2) {
+              const legacy = store.get("current");
+              legacy.onsuccess = () => resolve(legacy.result);
+              return;
+            }
+            const order = Array.isArray(meta.sessionOrder) ? meta.sessionOrder : [];
+            if (order.length === 0) {
+              resolve({ ...meta, sessions: [] });
+              return;
+            }
+            const sessions = new Array(order.length);
+            let remaining = order.length;
+            order.forEach((id, index) => {
+              const row = store.get("session:" + id);
+              row.onsuccess = () => {
+                sessions[index] = row.result;
+                remaining -= 1;
+                if (remaining === 0) resolve({ ...meta, sessions: sessions.filter(Boolean) });
+              };
+            });
+          };
+          metaReq.onerror = () => reject(metaReq.error);
         });
       } finally {
         db.close();

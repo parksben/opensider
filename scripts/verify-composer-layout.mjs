@@ -27,7 +27,7 @@ const sandbox = createSandbox({ root, prefix: "opensider-composer-", dist });
 // 入口仍然指向假 Agent，测的只是布局。
 const hermesStub = join(sandbox.home, ".opensider", "runtime", "claude-acp", "node_modules", ".bin", "hermes-acp");
 mkdirSync(dirname(hermesStub), { recursive: true });
-writeFileSync(hermesStub, `#!/bin/sh\nexec node "${join(root, "scripts", "fake-acp-agent.mjs")}" "$@"\n`);
+writeFileSync(hermesStub, `#!/bin/sh\nexec node "${join(sandbox.dir, "fake-acp-agent.mjs")}" "$@"\n`);
 chmodSync(hermesStub, 0o755);
 const context = await chromium.launchPersistentContext(sandbox.profile, {
   headless: process.env.HEADED !== "1",
@@ -146,6 +146,7 @@ try {
         left: Number(box.left.toFixed(1)),
         right: Number(box.right.toFixed(1)),
         top: Number(box.top.toFixed(1)),
+        bottom: Number(box.bottom.toFixed(1)),
         width: Number(box.width.toFixed(1)),
       };
     };
@@ -209,12 +210,13 @@ try {
     };
   });
   ok(
-    "the Agent menu opens above the pill and stays on screen",
+    "the Agent menu stays on screen beside the pill",
     Boolean(layout.agent) &&
-      menuBox.bottom <= layout.agent.top + 1 &&
+      (menuBox.bottom <= layout.agent.top + 1 || menuBox.top >= layout.agent.bottom - 1) &&
       menuBox.top >= 0 &&
       menuBox.left >= 0 &&
-      menuBox.right <= menuBox.viewport.width,
+      menuBox.right <= menuBox.viewport.width &&
+      menuBox.bottom <= menuBox.viewport.height,
     `menu=${menuBox.top}..${menuBox.bottom} pill.top=${layout.agent?.top} left=${menuBox.left}..${menuBox.right} viewport=${menuBox.viewport.width}x${menuBox.viewport.height}`,
   );
 
@@ -253,37 +255,40 @@ try {
     panel.evaluate((viewport) => {
       const header = document.querySelector("header");
       const title = header.querySelector("[title]");
-      const icon = header.querySelector("svg.lucide-message-square");
-      const buttons = [...header.querySelectorAll(":scope > div > div:last-child button")];
+      const buttons = [...header.querySelectorAll("button")];
       const box = header.getBoundingClientRect();
       const titleBox = title.getBoundingClientRect();
+      const buttonBoxes = buttons.map((button) => button.getBoundingClientRect());
+      const overlaps = (a, b) =>
+        Boolean(a && b) && a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
       return {
         viewport,
         headerLeft: Number(box.left.toFixed(1)),
         headerRight: Number(box.right.toFixed(1)),
         titleLeft: Number(titleBox.left.toFixed(1)),
         titleRight: Number(titleBox.right.toFixed(1)),
+        titleCenter: Number(((titleBox.left + titleBox.right) / 2).toFixed(1)),
+        viewportCenter: Number((window.innerWidth / 2).toFixed(1)),
         titleTruncated: title.scrollWidth > title.clientWidth + 1,
         titleAlign: getComputedStyle(title).textAlign,
-        iconLeft: icon ? Number(icon.getBoundingClientRect().left.toFixed(1)) : null,
-        firstButtonLeft: buttons.length ? Number(Math.min(...buttons.map((b) => b.getBoundingClientRect().left)).toFixed(1)) : null,
-        lastButtonRight: buttons.length ? Number(Math.max(...buttons.map((b) => b.getBoundingClientRect().right)).toFixed(1)) : null,
+        overlapsButtons: buttonBoxes.some((button) => overlaps(titleBox, button)),
+        firstButtonLeft: buttonBoxes.length ? Number(Math.min(...buttonBoxes.map((b) => b.left)).toFixed(1)) : null,
+        lastButtonRight: buttonBoxes.length ? Number(Math.max(...buttonBoxes.map((b) => b.right)).toFixed(1)) : null,
       };
     }, width);
 
   await panel.setViewportSize({ width: 900, height: 620 });
   await panel.waitForTimeout(400);
   const wide = await headerAt(900);
-  ok("the header shows a chat bubble before the title", wide.iconLeft !== null && wide.iconLeft < wide.titleLeft, `icon=${wide.iconLeft} title=${wide.titleLeft}`);
   ok(
-    "the title is left-aligned right after the icon",
-    wide.titleAlign === "left" && wide.titleLeft - wide.iconLeft <= 20 && wide.titleLeft - wide.headerLeft < 48,
-    `align=${wide.titleAlign} icon=${wide.iconLeft} title=${wide.titleLeft} header.left=${wide.headerLeft}`,
+    "the header keeps the title centered",
+    wide.titleAlign === "center" && Math.abs(wide.titleCenter - wide.viewportCenter) <= 2,
+    `align=${wide.titleAlign} title.center=${wide.titleCenter} viewport.center=${wide.viewportCenter}`,
   );
   ok(
     "the title never overlaps the header actions",
-    wide.firstButtonLeft !== null && wide.titleRight <= wide.firstButtonLeft + 1,
-    `title.right=${wide.titleRight} buttons.left=${wide.firstButtonLeft}`,
+    !wide.overlapsButtons && wide.titleLeft >= wide.headerLeft && wide.titleRight <= wide.headerRight,
+    `title=${wide.titleLeft}..${wide.titleRight} buttons=${wide.firstButtonLeft}..${wide.lastButtonRight}`,
   );
 
   for (const width of [360, 320]) {
@@ -293,119 +298,12 @@ try {
     ok(
       `at ${width}px the long title truncates and the actions stay inside the header`,
       narrow.titleTruncated &&
-        narrow.lastButtonRight !== null &&
-        narrow.lastButtonRight <= narrow.headerRight + 0.5 &&
-        narrow.titleRight <= (narrow.firstButtonLeft ?? 0) + 1,
-      `truncated=${narrow.titleTruncated} title.right=${narrow.titleRight} buttons=${narrow.firstButtonLeft}..${narrow.lastButtonRight} header.right=${narrow.headerRight}`,
+        !narrow.overlapsButtons &&
+        (narrow.lastButtonRight === null || narrow.lastButtonRight <= narrow.headerRight + 0.5),
+      `truncated=${narrow.titleTruncated} title=${narrow.titleLeft}..${narrow.titleRight} buttons=${narrow.firstButtonLeft}..${narrow.lastButtonRight} header.right=${narrow.headerRight}`,
     );
   }
 
-  // 7. Hermes 支持 steering：运行中的「引导」胶囊必须紧跟在权限档右边（同一簇、
-  //    不留水平间距），右簇只剩上下文环。这里不种 selectedProviderId——宿主镜像里的
-  //    历史会话会把本地状态抢回去，直接从 Agent 菜单切，跟真实用户路径一致。
-  await panel.setViewportSize({ width: 900, height: 620 });
-  const hermesComposer = panel.locator('[contenteditable="true"]');
-  await hermesComposer.waitFor({ state: "visible", timeout: 60_000 });
-  await panel.getByText(/Ask every time|默认权限/).first().waitFor({ timeout: 90_000 });
-  await panel.locator('button[title^="Switch agent"]').click();
-  await panel.getByRole("button", { name: "Hermes", exact: true }).click();
-  const cancelConnect = panel.getByRole("button", { name: /^Cancel$|^取消$/ });
-  await cancelConnect.waitFor({ state: "visible", timeout: 30_000 });
-  await cancelConnect.waitFor({ state: "hidden", timeout: 90_000 });
-  await hermesComposer.click();
-  await panel.keyboard.type("hold the turn open");
-  await panel.keyboard.press("Enter");
-  const steerPill = panel.locator('button[title^="Message send mode"]');
-  const steerShown = await steerPill
-    .waitFor({ state: "visible", timeout: 30_000 })
-    .then(() => true)
-    .catch(() => false);
-  ok("the steer pill appears while a steerable turn runs", steerShown);
-  if (steerShown) {
-    const layout = await panel.evaluate(() => {
-      const composer = document.querySelector(".cs-composer");
-      const footer = composer.nextElementSibling;
-      const box = (el) => {
-        const r = el.getBoundingClientRect();
-        return {
-          left: Number(r.left.toFixed(1)),
-          right: Number(r.right.toFixed(1)),
-          top: Number(r.top.toFixed(1)),
-        };
-      };
-      const steer = footer.querySelector('button[title^="Message send mode"]');
-      const dropdowns = [...footer.querySelectorAll("button[aria-expanded]")];
-      // 「引导」左边最近的那颗下拉就是权限档。
-      const permission = steer
-        ? dropdowns.filter((button) => button.getBoundingClientRect().right <= steer.getBoundingClientRect().left + 1).at(-1)
-        : null;
-      const ring = [...footer.querySelectorAll("button")].find((button) => button.getAttribute("title")?.includes("context used"));
-      const footerBox = footer.getBoundingClientRect();
-      return {
-        steer: steer ? box(steer) : null,
-        permission: permission ? box(permission) : null,
-        ring: ring ? box(ring) : null,
-        footerMid: Number((footerBox.left + footerBox.right) / 2),
-      };
-    });
-    // 假 Agent 不报 usage，所以上下文环可能不在；在的话必须留在右簇。
-    ok(
-      "the steer pill sits right after the permission pill, with no gap",
-      Boolean(layout.steer && layout.permission) &&
-        Math.abs(layout.steer.left - layout.permission.right) <= 1 &&
-        layout.steer.top === layout.permission.top &&
-        layout.permission.left < layout.footerMid &&
-        layout.steer.right < layout.footerMid &&
-        (layout.ring ? layout.ring.left > layout.footerMid : true),
-      JSON.stringify(layout),
-    );
-
-    // 8. 下拉里每个选项都要带一句说明（跟权限下拉同规），并且窄面板下菜单不能
-    //    顶出右边界——这一钮是行内第三个，left-0 起排的 16rem 会顶出去。
-    await steerPill.click();
-    const menu = await panel.evaluate(() => {
-      const steer = document.querySelector('button[title^="Message send mode"]');
-      const box = steer?.parentElement?.querySelector("div");
-      if (!box) return null;
-      const rows = [...box.children].map((row) => {
-        const lines = [...row.querySelectorAll("span")];
-        return {
-          label: lines[0]?.textContent?.trim() ?? "",
-          hint: lines[1]?.textContent?.trim() ?? "",
-        };
-      });
-      const r = box.getBoundingClientRect();
-      return { rows, right: Number(r.right.toFixed(1)), viewport: window.innerWidth };
-    });
-    ok(
-      "every send-mode option carries a one-line description",
-      Boolean(menu) &&
-        menu.rows.length === 2 &&
-        menu.rows.every((row) => row.label.length > 0 && row.hint.length > 0) &&
-        menu.rows[0].hint !== menu.rows[1].hint,
-      JSON.stringify(menu?.rows),
-    );
-    await panel.keyboard.press("Escape");
-    for (const width of [320, 380]) {
-      await panel.setViewportSize({ width, height: 620 });
-      await panel.waitForTimeout(250);
-      await steerPill.click().catch(() => undefined);
-      const narrowMenu = await panel.evaluate(() => {
-        const steer = document.querySelector('button[title^="Message send mode"]');
-        const box = steer?.parentElement?.querySelector("div");
-        if (!box) return null;
-        const r = box.getBoundingClientRect();
-        return { left: Number(r.left.toFixed(1)), right: Number(r.right.toFixed(1)), viewport: window.innerWidth };
-      });
-      ok(
-        `at ${width}px the send-mode menu stays inside the panel`,
-        Boolean(narrowMenu) && narrowMenu.left >= 0 && narrowMenu.right <= narrowMenu.viewport,
-        JSON.stringify(narrowMenu),
-      );
-      await panel.keyboard.press("Escape");
-    }
-    await panel.setViewportSize({ width: 900, height: 620 });
-  }
 } finally {
   await context.close().catch(() => undefined);
 }

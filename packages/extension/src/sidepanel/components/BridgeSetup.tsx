@@ -28,7 +28,7 @@ export function BridgeSetup({ locale }: { locale: Locale }) {
         <p className="text-center text-[13px] leading-relaxed text-[var(--muted)]">
           {t(locale, "bridgeHint")}
         </p>
-        <div className="flex w-full flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-3">
+        <div className="flex w-full flex-col gap-2 rounded-xl cs-edge  bg-[var(--panel)] px-3 py-3">
           <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-[var(--text)]">
             {prompt}
           </pre>

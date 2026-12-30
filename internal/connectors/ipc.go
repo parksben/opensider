@@ -158,6 +158,11 @@ type IPCClient struct {
 	Events  chan IPCEvent
 	Closed  chan struct{}
 	once    sync.Once
+
+	queueMu     sync.Mutex
+	queue       []IPCEvent
+	queueClosed bool
+	queueWake   chan struct{}
 }
 
 func DialIPC() (*IPCClient, error) {
@@ -166,12 +171,14 @@ func DialIPC() (*IPCClient, error) {
 		return nil, err
 	}
 	client := &IPCClient{
-		conn:    conn,
-		writer:  &ipcWriter{enc: json.NewEncoder(conn)},
-		pending: map[string]chan IPCMessage{},
-		Events:  make(chan IPCEvent, 256),
-		Closed:  make(chan struct{}),
+		conn:      conn,
+		writer:    &ipcWriter{enc: json.NewEncoder(conn)},
+		pending:   map[string]chan IPCMessage{},
+		Events:    make(chan IPCEvent, 256),
+		Closed:    make(chan struct{}),
+		queueWake: make(chan struct{}, 1),
 	}
+	go client.dispatchLoop()
 	go client.readLoop()
 	return client, nil
 }
@@ -196,10 +203,48 @@ func (c *IPCClient) readLoop() {
 			continue
 		}
 		if msg.Type == "event" {
+			c.enqueue(IPCEvent{Event: msg.Event, Payload: msg.Payload})
+		}
+	}
+}
+
+func (c *IPCClient) enqueue(event IPCEvent) {
+	c.queueMu.Lock()
+	c.queue = append(c.queue, event)
+	c.queueMu.Unlock()
+	select {
+	case c.queueWake <- struct{}{}:
+	default:
+	}
+}
+
+// dispatchLoop drains the lossless event FIFO into Events. Daemon bursts (streamed
+// chunks, usage updates) must survive a slow Host native write; a bounded channel that
+// silently drops on overflow used to lose tool/usage updates during large mirror writes.
+func (c *IPCClient) dispatchLoop() {
+	for {
+		c.queueMu.Lock()
+		if len(c.queue) > 0 {
+			event := c.queue[0]
+			c.queue[0] = IPCEvent{}
+			c.queue = c.queue[1:]
+			c.queueMu.Unlock()
 			select {
-			case c.Events <- IPCEvent{Event: msg.Event, Payload: msg.Payload}:
-			default:
+			case c.Events <- event:
+			case <-c.Closed:
+				return
 			}
+			continue
+		}
+		closed := c.queueClosed
+		c.queueMu.Unlock()
+		if closed {
+			return
+		}
+		select {
+		case <-c.queueWake:
+		case <-c.Closed:
+			return
 		}
 	}
 }
@@ -207,6 +252,13 @@ func (c *IPCClient) readLoop() {
 func (c *IPCClient) close() {
 	c.once.Do(func() {
 		close(c.Closed)
+		c.queueMu.Lock()
+		c.queueClosed = true
+		c.queueMu.Unlock()
+		select {
+		case c.queueWake <- struct{}{}:
+		default:
+		}
 		_ = c.conn.Close()
 		c.mu.Lock()
 		for id, ch := range c.pending {

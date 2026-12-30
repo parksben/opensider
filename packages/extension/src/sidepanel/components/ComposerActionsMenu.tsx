@@ -101,7 +101,7 @@ export function ComposerActionsMenu({
     <div
       ref={rootRef}
       role="menu"
-      className="fixed z-[80] overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl"
+      className="fixed z-[80] overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] py-1 shadow-xl"
       style={{
         top: pos.top,
         left: pos.left,

@@ -1,4 +1,4 @@
-import type { AttachmentItem, SkillItem } from "@shared";
+import type { AttachmentItem, ContextUsage, SkillItem } from "@shared";
 import type { ChatMessage, ChatPart, TodoItem } from "./chat-types";
 import { buildForkContext as buildForkContextFrom, textOf } from "./fork-context";
 import { detectBrowserLocale, readCachedLocale, type Locale } from "./i18n";
@@ -10,7 +10,7 @@ import { detectBrowserTheme, isThemePreference, readCachedTheme, type ThemePrefe
 
 import { normalizeOptionMemory, type AgentOptionMemory } from "./agent-option-memory";
 import { isPlaceholderTitle } from "./title";
-import { readStateCache, writeStateCache } from "./state-cache";
+import { readStateCache, writeStateCachePatch } from "./state-cache";
 import { omitFeishuGroupWelcome } from "./feishu-welcome";
 
 export const STATE_KEY = "opensider/state";
@@ -173,6 +173,8 @@ export type PersistedState = {
   sessionDrawerWidth?: number;
   /** Unsent messages per local session id. Absent on states written before queues persisted. */
   queues?: Record<string, QueuedMessage[]>;
+  /** Last agent-reported context usage per local session id. */
+  contextUsageBySession?: Record<string, ContextUsage>;
   sessions: Array<Omit<Session, "messages"> & { messages: StoredMessage[] }>;
 };
 
@@ -211,6 +213,90 @@ function truncatePart(part: ChatPart): ChatPart {
     // keep as-is
   }
   return part;
+}
+
+/**
+ * Cheap identity for deciding whether a session needs to be persisted. It deliberately
+ * avoids serializing the transcript body: unchanged large sessions stay untouched, while
+ * every live update changes `updatedAt` (and the tail/config fields cover metadata edits).
+ */
+export function sessionFingerprint(input: Session | PersistedState["sessions"][number]): string {
+  type Part = { type?: string; toolCallId?: unknown; status?: unknown; result?: unknown; text?: string };
+  type Message = {
+    id?: unknown;
+    role?: unknown;
+    durationMs?: unknown;
+    pending?: unknown;
+    awaitingSteer?: unknown;
+    content?: Part[];
+  };
+  const session = input as unknown as {
+    id: string;
+    updatedAt?: string;
+    title?: string;
+    titleManual?: boolean;
+    pinnedAt?: string;
+    archivedAt?: string;
+    providerId?: string;
+    feishuMain?: boolean;
+    acpSessionId?: string;
+    acpByProvider?: unknown;
+    modelByProvider?: unknown;
+    agentOptionByModel?: unknown;
+    configRevision?: number;
+    historyRevision?: number;
+    recoveryPending?: boolean;
+    pendingForkContext?: string;
+    todos?: unknown[];
+    artifacts?: Array<{ path?: string }>;
+    messages?: Message[];
+  };
+  const messages = session.messages ?? [];
+  const last = messages[messages.length - 1];
+  const parts = (last?.content ?? []).map((part) => {
+    if (part.type === "tool-call") {
+      let resultSize = -1;
+      if (typeof part.result === "string") resultSize = part.result.length;
+      else if (part.result != null) {
+        try {
+          resultSize = JSON.stringify(part.result)?.length ?? -1;
+        } catch {
+          resultSize = -2;
+        }
+      }
+      return ["tool", part.toolCallId, part.status ?? "", resultSize];
+    }
+    if (part.type === "text" || part.type === "reasoning") return [part.type, part.text?.length ?? 0];
+    return [part.type];
+  });
+  return JSON.stringify([
+    session.id,
+    session.updatedAt,
+    session.title,
+    session.titleManual ?? false,
+    session.pinnedAt ?? "",
+    session.archivedAt ?? "",
+    session.providerId ?? "",
+    session.feishuMain ?? false,
+    session.acpSessionId ?? "",
+    session.acpByProvider ?? null,
+    session.modelByProvider ?? null,
+    session.agentOptionByModel ?? null,
+    session.configRevision ?? 0,
+    session.historyRevision ?? 0,
+    session.recoveryPending ?? false,
+    session.pendingForkContext?.length ?? 0,
+    session.todos?.length ?? 0,
+    (session.artifacts ?? []).map((item) => item?.path ?? ""),
+    messages.length,
+    last?.id ?? "",
+    last?.role ?? "",
+    last?.durationMs ?? -1,
+    last?.pending ?? false,
+    last?.awaitingSteer ?? false,
+    last?.content?.length ?? 0,
+    parts,
+  ]);
 }
 
 export function serializeSession(session: Session): PersistedState["sessions"][number] {
@@ -397,6 +483,7 @@ export type LoadedState = {
   sessionDrawerWidth: number;
   sessions: Session[];
   queues: Record<string, QueuedMessage[]>;
+  contextUsageBySession: Record<string, ContextUsage>;
 };
 
 function migrateSessionBindings(session: Session, fallbackProviderId: string): Session {
@@ -448,6 +535,7 @@ function emptyLoaded(savedAt?: string): LoadedState {
     sessionDrawerWidth: SESSION_DRAWER_DEFAULT,
     sessions: [],
     queues: {},
+    contextUsageBySession: {},
   };
 }
 
@@ -513,6 +601,25 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     : (sessions[0]?.id ?? "");
   const selectedModelId =
     (selectedProviderId && selectedModelByProvider[selectedProviderId]) || data.selectedModelId || "";
+  const contextUsageBySession: Record<string, ContextUsage> = {};
+  const rawUsage = data.contextUsageBySession as Record<string, unknown> | undefined;
+  if (rawUsage && typeof rawUsage === "object") {
+    for (const [sessionId, value] of Object.entries(rawUsage)) {
+      if (!sessionId || !value || typeof value !== "object") continue;
+      const entry = value as { used?: unknown; size?: unknown; cost?: { amount?: unknown; currency?: unknown } };
+      const used = Number(entry.used);
+      const size = Number(entry.size);
+      if (!Number.isFinite(used) || !Number.isFinite(size) || size <= 0) continue;
+      const amount = Number(entry.cost?.amount);
+      contextUsageBySession[sessionId] = {
+        used,
+        size,
+        cost: Number.isFinite(amount)
+          ? { amount, currency: typeof entry.cost?.currency === "string" ? entry.cost.currency : undefined }
+          : undefined,
+      };
+    }
+  }
   return {
     savedAt: data.savedAt,
     locale: data.locale === "zh" || data.locale === "en" ? data.locale : (readCachedLocale() ?? detectBrowserLocale()),
@@ -530,6 +637,7 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     sessionDrawerWidth: clampSessionDrawerWidth(data.sessionDrawerWidth ?? SESSION_DRAWER_DEFAULT),
     sessions,
     queues: hydrateQueues(data.queues, sessions),
+    contextUsageBySession,
   };
 }
 
@@ -558,6 +666,7 @@ export function toPersistedState(state: {
   sessionDrawerWidth: number;
   sessions: Session[];
   queues: Record<string, QueuedMessage[]>;
+  contextUsageBySession?: Record<string, ContextUsage>;
 }): PersistedState {
   return {
     version: 1,
@@ -576,6 +685,9 @@ export function toPersistedState(state: {
     drawerPinned: state.drawerPinned,
     sessionDrawerWidth: clampSessionDrawerWidth(state.sessionDrawerWidth),
     ...(Object.keys(state.queues).length ? { queues: state.queues } : {}),
+    ...(state.contextUsageBySession && Object.keys(state.contextUsageBySession).length
+      ? { contextUsageBySession: state.contextUsageBySession }
+      : {}),
     sessions: state.sessions.map(serializeSession),
   };
 }
@@ -599,11 +711,17 @@ export function stateSettings(payload: PersistedState): PersistedState {
 
 let cacheWrites: Promise<void> = Promise.resolve();
 
-export function saveState(payload: PersistedState): Promise<void> {
+/**
+ * Persist profile meta plus only the changed sessions (payload.sessions is the changed
+ * subset). `sessionOrder` is the complete ordered id list so the cache can rebuild the
+ * original sessions array and remove deleted records.
+ */
+export function saveStatePatch(payload: PersistedState, sessionOrder: string[]): Promise<void> {
   const write = async () => {
     try {
-      // Commit the full cache before replacing a legacy storage value with settings.
-      await writeStateCache(payload);
+      const { sessions, ...meta } = payload;
+      // Commit the cache before replacing a legacy storage value with settings.
+      await writeStateCachePatch(meta, sessions, sessionOrder);
       await chrome.storage.local.set({ [STATE_KEY]: stateSettings(payload) });
     } catch (error) {
       console.warn("opensider: local state write failed", error);
@@ -611,6 +729,10 @@ export function saveState(payload: PersistedState): Promise<void> {
   };
   cacheWrites = cacheWrites.then(write, write);
   return cacheWrites;
+}
+
+export function saveState(payload: PersistedState): Promise<void> {
+  return saveStatePatch(payload, payload.sessions.map((session) => session.id));
 }
 
 export function wrapAttachments(text: string, items: AttachmentItem[]): string {

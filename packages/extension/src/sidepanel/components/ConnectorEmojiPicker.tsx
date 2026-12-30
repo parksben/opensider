@@ -45,15 +45,15 @@ export function ConnectorEmojiPicker({ locale, value, onChange }: { locale: Loca
     menu.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   }, [open, position, active]);
   return <>
-    <button ref={trigger} type="button" aria-label={t(locale, "connectorsCustomIcon")} aria-haspopup="dialog" aria-expanded={open} onClick={() => { setActive(Math.max(0,categories.findIndex(c=>c.icons.includes(value)))); setOpen(v=>!v); }} className="flex h-10 w-12 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel-2)] text-[24px] hover:border-[var(--brass)]">
+    <button ref={trigger} type="button" aria-label={t(locale, "connectorsCustomIcon")} aria-haspopup="dialog" aria-expanded={open} onClick={() => { setActive(Math.max(0,categories.findIndex(c=>c.icons.includes(value)))); setOpen(v=>!v); }} className="flex h-10 w-12 items-center justify-center rounded-lg cs-edge  bg-[var(--panel-2)] text-[24px] hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]">
       <span aria-hidden="true">{value}</span>
     </button>
-    {open && position ? createPortal(<div ref={menu} role="dialog" aria-label={t(locale, "connectorsCustomIcon")} style={position} className="fixed z-[100] flex flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl">
-      <div role="tablist" aria-label={t(locale, "connectorsCustomIcon")} className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--line)] p-2">
+    {open && position ? createPortal(<div ref={menu} role="dialog" aria-label={t(locale, "connectorsCustomIcon")} style={position} className="fixed z-[100] flex flex-col overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] shadow-xl">
+      <div role="tablist" aria-label={t(locale, "connectorsCustomIcon")} className="flex shrink-0 flex-wrap gap-1 cs-edge-b  p-2">
         {categories.map((category,index)=><button key={category.id} type="button" role="tab" aria-selected={active===index} tabIndex={active===index?0:-1} onClick={()=>setActive(index)} onKeyDown={event=>{ if(event.key==='ArrowRight'||event.key==='ArrowLeft'){ event.preventDefault(); const next=(index+(event.key==='ArrowRight'?1:-1)+categories.length)%categories.length;setActive(next);menu.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus(); } }} className={`rounded-md px-2 py-1 text-[11px] ${active===index?'bg-[var(--hover)] text-[var(--brass)]':'text-[var(--muted)] hover:bg-[var(--hover)]'}`}>{locale==='zh'?category.zh:category.en}</button>)}
       </div>
       <div role="tabpanel" aria-label={locale==='zh'?categories[active].zh:categories[active].en} className="grid min-h-0 grid-cols-6 gap-1 overflow-y-auto p-2">
-        {categories[active].icons.map(icon=><RippleButton key={icon} aria-label={icon} aria-pressed={icon===value} onClick={()=>{onChange(icon);close();}} className={`flex h-9 items-center justify-center rounded-md border text-[22px] ${icon===value?'border-[var(--brass)] bg-[var(--hover)]':'border-transparent hover:bg-[var(--hover)]'}`}><span aria-hidden="true">{icon}</span></RippleButton>)}
+        {categories[active].icons.map(icon=><RippleButton key={icon} aria-label={icon} aria-pressed={icon===value} onClick={()=>{onChange(icon);close();}} className={`flex h-9 items-center justify-center rounded-md cs-edge text-[22px] ${icon===value?'[--cs-edge-color:var(--brass)] bg-[var(--hover)]':'[--cs-edge-color:transparent] hover:bg-[var(--hover)]'}`}><span aria-hidden="true">{icon}</span></RippleButton>)}
       </div>
     </div>,document.body):null}
   </>;

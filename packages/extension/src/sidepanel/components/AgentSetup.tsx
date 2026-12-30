@@ -42,7 +42,7 @@ export function AgentSetup({
         )}
 
         {connecting ? (
-          <div className="flex w-full flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-5">
+          <div className="flex w-full flex-col items-center gap-3 rounded-xl cs-edge  bg-[var(--panel)] px-4 py-5">
             <p className="text-[13px] text-[var(--text)]">
               {t(locale, "setupConnecting").replace("{name}", selected?.name ?? selectedId)}
             </p>
@@ -81,16 +81,16 @@ export function AgentSetup({
             )}
           </div>
         ) : scanning ? (
-          <div className="flex w-full flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-6 text-center">
+          <div className="flex w-full flex-col items-center gap-3 rounded-xl cs-edge  bg-[var(--panel)] px-4 py-6 text-center">
             <LoaderCircle size={16} className="animate-spin text-[var(--muted)]" />
             <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">{t(locale, "setupScanning")}</p>
           </div>
         ) : showEmpty ? (
-          <div className="flex w-full flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-6 text-center">
+          <div className="flex w-full flex-col items-center gap-3 rounded-xl cs-edge  bg-[var(--panel)] px-4 py-6 text-center">
             <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">{t(locale, "setupEmpty")}</p>
             <RippleButton
               onClick={onRetry}
-              className="rounded-full border border-[var(--line)] px-3 py-1.5 text-[12px] text-[var(--text)] hover:bg-[var(--hover)]"
+              className="rounded-full cs-edge  px-3 py-1.5 text-[12px] text-[var(--text)] hover:bg-[var(--hover)]"
             >
               {t(locale, "retry")}
             </RippleButton>
@@ -101,7 +101,7 @@ export function AgentSetup({
               <RippleButton
                 key={agent.id}
                 onClick={() => onSelect(agent.id)}
-                className="w-full rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-3 text-[14px] font-medium text-[var(--text)] hover:bg-[var(--hover)]"
+                className="w-full rounded-xl cs-edge  bg-[var(--panel)] px-4 py-3 text-[14px] font-medium text-[var(--text)] hover:bg-[var(--hover)]"
               >
                 {agent.name}
               </RippleButton>

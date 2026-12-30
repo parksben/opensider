@@ -87,6 +87,8 @@ import {
 
 let nativePort: chrome.runtime.Port | null = null;
 const sidebars = new Set<chrome.runtime.Port>();
+/** Scheduled-task detail tabs talk to the host without joining the sidebar broadcast set. */
+const automationDetailPorts = new Set<chrome.runtime.Port>();
 /** Artifact preview tabs ask for one file each; replies are routed back by request id. */
 const previewRequests = new Map<string, chrome.runtime.Port>();
 let lastStatus: HostToExt = { type: "status", state: "starting" };
@@ -322,7 +324,12 @@ function replay(port: chrome.runtime.Port): void {
     if (lastModels) port.postMessage(lastModels);
     if (lastRelease) port.postMessage(lastRelease);
     if (lastAutomationState) port.postMessage(lastAutomationState);
-    if (lastUiState) postSidebar(port, lastUiState);
+    // A null mirror is what Host sent before the panel first seeded it; replaying it
+    // after the mirror exists makes the fresh panel think Host is empty and re-upload
+    // the whole state. Ask Host for a current snapshot instead.
+    if (lastUiState && !(lastUiState.type === "ui.state" && "state" in lastUiState && lastUiState.state === null)) {
+      postSidebar(port, lastUiState);
+    }
     if (lastControl) port.postMessage(lastControl);
     if (lastTakeover) {
       if (Date.now() - lastTakeoverAt <= HANDOFF_CARD_TTL_MS) port.postMessage(lastTakeover);
@@ -378,6 +385,17 @@ function broadcast(msg: HostToExt): void {
       postSidebar(port, msg);
     } catch {
       sidebars.delete(port);
+    }
+  }
+}
+
+function postAutomationDetail(msg: HostToExt): void {
+  if (automationDetailPorts.size === 0) return;
+  for (const port of automationDetailPorts) {
+    try {
+      port.postMessage(msg);
+    } catch {
+      automationDetailPorts.delete(port);
     }
   }
 }
@@ -544,6 +562,7 @@ function connectNative(force = false): void {
       pendingHitl.set(msg.id, msg);
     }
     broadcast(msg);
+    if (msg.type === "automation.state" || msg.type === "automation.run") postAutomationDetail(msg);
   });
 
   nativePort.onDisconnect.addListener(() => {
@@ -3082,6 +3101,24 @@ function handleControlMessage(msg: ExtToHost): boolean {
 }
 
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === "automation-detail") {
+    automationDetailPorts.add(port);
+    connectNative();
+    if (lastAutomationState) {
+      try {
+        port.postMessage(lastAutomationState);
+      } catch {
+        automationDetailPorts.delete(port);
+        return;
+      }
+    }
+    port.onMessage.addListener((msg: ExtToHost) => {
+      if (!msg || typeof msg.type !== "string" || !msg.type.startsWith("automation.")) return;
+      sendNative(msg);
+    });
+    port.onDisconnect.addListener(() => automationDetailPorts.delete(port));
+    return;
+  }
   if (port.name === "preview") {
     connectNative();
     port.onMessage.addListener((msg: ExtToHost) => {

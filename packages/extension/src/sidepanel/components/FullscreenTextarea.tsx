@@ -18,7 +18,7 @@ import { RippleButton } from "./RippleButton";
 import { UnsavedEditorDialog } from "./UnsavedEditorDialog";
 
 const textareaCls =
-  "relative w-full resize-y rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2 pr-28 text-[12px] leading-relaxed text-[var(--text)] outline-none transition-colors focus:border-[var(--brass)] disabled:opacity-50";
+  "relative w-full resize-y rounded-md cs-edge  bg-[var(--panel-2)] px-2.5 py-2 pr-28 text-[12px] leading-relaxed text-[var(--text)] outline-none transition-colors focus:[--cs-edge-color:var(--brass)] disabled:opacity-50";
 export function FullscreenTextarea({
   locale,
   title,
@@ -199,7 +199,7 @@ export function FullscreenTextarea({
       <div className="absolute right-1.5 top-1.5 z-10">
         <RippleButton
           hoverBg={false}
-          className="inline-flex h-6 items-center gap-1 rounded border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel)_88%,transparent)] px-1.5 text-[10.5px] text-[var(--muted)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:text-[var(--text)]"
+          className="inline-flex h-6 items-center gap-1 rounded cs-edge  bg-[color-mix(in_oklab,var(--panel)_88%,transparent)] px-1.5 text-[10.5px] text-[var(--muted)] transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] hover:text-[var(--text)]"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.preventDefault();
@@ -232,7 +232,7 @@ export function FullscreenTextarea({
                     <p className="m-0 max-w-[18rem] text-[12px] leading-relaxed text-[var(--text)]">{hint}</p>
                     <RippleButton
                       hoverBg={false}
-                      className="inline-flex h-8 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] shadow-sm transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
+                      className="inline-flex h-8 items-center justify-center rounded-md cs-edge  bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] shadow-sm transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]"
                       onClick={onExit}
                     >
                       {text.exitFullscreen}

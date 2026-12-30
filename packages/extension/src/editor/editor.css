@@ -22,7 +22,7 @@ body,
   justify-content: space-between;
   gap: 16px;
   padding: 0 18px;
-  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -0.5px 0 0 var(--line);
   background: var(--panel);
 }
 
@@ -54,22 +54,22 @@ body,
   min-width: 0;
   align-items: center;
   gap: 2px;
-  border: 1px solid transparent;
+  box-shadow: inset 0 0 0 0.5px transparent;
   border-radius: 6px;
   margin-left: -5px;
   padding: 1px 4px;
   transition:
-    border-color 120ms ease,
+    box-shadow 120ms ease,
     background-color 120ms ease;
 }
 
 .editor-title-field:focus-within {
-  border-color: color-mix(in oklab, var(--brass) 45%, var(--line));
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--brass) 45%, var(--line));
   background: var(--panel-2);
 }
 
 .editor-title-field--invalid {
-  border-color: color-mix(in oklab, var(--bad) 55%, var(--line));
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--bad) 55%, var(--line));
 }
 
 .editor-title-prefix {
@@ -149,7 +149,6 @@ body,
   z-index: 110;
   max-width: calc(100vw - 16px);
   white-space: pre-line;
-  border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--panel);
   padding: 4px 8px;
@@ -158,7 +157,8 @@ body,
   color: var(--text);
   box-shadow:
     0 10px 15px -3px rgb(0 0 0 / 0.1),
-    0 4px 6px -4px rgb(0 0 0 / 0.1);
+    0 4px 6px -4px rgb(0 0 0 / 0.1),
+    inset 0 0 0 0.5px var(--line);
   pointer-events: none;
 }
 
@@ -167,15 +167,15 @@ body,
   height: 28px;
   align-items: center;
   gap: 5px;
-  border: 1px solid var(--line);
   border-radius: 6px;
+  box-shadow: inset 0 0 0 0.5px var(--line);
   background: var(--panel-2);
   padding: 0 9px;
   color: var(--text);
   font-size: 11px;
   transition:
     background-color 120ms ease,
-    border-color 120ms ease;
+    box-shadow 120ms ease;
 }
 
 .editor-back,
@@ -198,6 +198,11 @@ body,
   background: var(--hover);
 }
 
+.editor-back:active,
+.editor-title-edit:active {
+  background: var(--hover-strong);
+}
+
 .editor-title-edit {
   opacity: 0;
   pointer-events: none;
@@ -211,8 +216,11 @@ body,
 }
 
 .editor-action:hover:not(:disabled) {
-  border-color: color-mix(in oklab, var(--brass) 45%, var(--line));
-  background: color-mix(in oklab, var(--brass) 10%, var(--panel));
+  background: var(--hover);
+}
+
+.editor-action:active:not(:disabled) {
+  background: var(--hover-strong);
 }
 
 .editor-action:disabled {
@@ -221,13 +229,13 @@ body,
 }
 
 .editor-action--save {
-  border-color: color-mix(in oklab, var(--brass) 55%, var(--line));
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--brass) 55%, var(--line));
   background: var(--brass);
   color: var(--on-brass);
 }
 
 .editor-action--save:hover:not(:disabled) {
-  border-color: color-mix(in oklab, var(--brass) 55%, var(--line));
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--brass) 55%, var(--line));
   background: color-mix(in oklab, var(--brass) 86%, var(--text));
 }
 
@@ -244,7 +252,7 @@ body,
 }
 
 .editor-pane--source {
-  border-right: 1px solid var(--line);
+  box-shadow: inset -0.5px 0 0 0 var(--line);
   background: var(--panel-2);
 }
 
@@ -293,7 +301,7 @@ body,
 }
 
 .cs-editor-cm .cm-gutters {
-  border-right: 1px solid var(--line);
+  box-shadow: inset -0.5px 0 0 0 var(--line);
   background: var(--panel-2);
   color: var(--muted);
 }

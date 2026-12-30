@@ -79,7 +79,7 @@ export function AgentPage({
               onChange={(event) => setFilter(event.target.value)}
               placeholder={automationCopy.filterByName}
               aria-label={automationCopy.filterByName}
-              className="h-9 w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:border-[var(--brass)]"
+              className="h-9 w-full rounded-lg cs-edge  bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:[--cs-edge-color:var(--brass)]"
             />
           </div>
         </div>
@@ -87,7 +87,7 @@ export function AgentPage({
       <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-[36rem] flex-col gap-2.5 px-3.5 pb-4">
           {connecting ? (
-            <div className="flex flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
+            <div className="flex flex-col gap-2 rounded-xl cs-edge  bg-[var(--panel)] px-3.5 py-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="min-w-0 truncate text-[12.5px] text-[var(--text)]">
                   {label("setupConnecting").replace("{name}", selected?.name ?? selectedId)}
@@ -133,7 +133,7 @@ export function AgentPage({
                     key={agent.id}
                     data-agent-card={agent.id}
                     data-agent-active={active ? "true" : undefined}
-                    className={`flex w-full items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-2.5 ${
+                    className={`flex w-full items-center gap-3 rounded-xl cs-edge bg-[var(--panel)] px-3 py-2.5 transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] ${
                       agent.disabled ? "opacity-75" : ""
                     }`}
                   >
@@ -169,11 +169,11 @@ export function AgentPage({
                             setPendingId((current) => (current === agent.id ? undefined : current)),
                           );
                         }}
-                        className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                        className={`relative h-5 w-9 shrink-0 rounded-full cs-edge transition-colors ${
                           !agent.disabled
-                            ? "border-[var(--brass)] bg-[var(--brass)]"
-                            : "border-[var(--line)] bg-[var(--panel-2)]"
-                        } ${locked ? "cursor-not-allowed opacity-60" : ""}`}
+                            ? "[--cs-edge-color:var(--brass)] bg-[var(--brass)]"
+                            : " bg-[var(--panel-2)]"
+                        } ${locked ? "cursor-default opacity-60" : ""}`}
                       >
                         <span
                           aria-hidden

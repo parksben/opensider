@@ -54,7 +54,7 @@ export function ContextMenu({
     <div
       role="menu"
       style={{ top, left, width: MENU_WIDTH }}
-      className="fixed z-[95] overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl"
+      className="fixed z-[95] overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] py-1 shadow-xl"
       onPointerDown={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
     >

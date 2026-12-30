@@ -67,7 +67,7 @@ export function ControlBanner({
   if (request) {
     return (
       <section
-        className="mb-2 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel-2)]"
+        className="mb-2 overflow-hidden rounded-lg cs-edge  bg-[var(--panel-2)]"
         aria-live="polite"
       >
         <div className="flex items-center gap-2 px-3 py-2">
@@ -88,7 +88,7 @@ export function ControlBanner({
           </RippleButton>
           <RippleButton
             onClick={() => onGrant(request.requestId, false)}
-            className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1 text-[12px] hover:border-[var(--brass)]"
+            className="shrink-0 rounded-md cs-edge  bg-[var(--panel)] px-2.5 py-1 text-[12px] hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]"
           >
             {t(locale, "controlDeny")}
           </RippleButton>
@@ -136,7 +136,7 @@ export function ControlBanner({
   return (
     <>
       <section
-        className="mb-2 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel-2)]"
+        className="mb-2 overflow-hidden rounded-lg cs-edge  bg-[var(--panel-2)]"
         aria-live="polite"
       >
         <div className="flex items-center gap-2 px-3 py-2" data-control-head="">
@@ -163,14 +163,14 @@ export function ControlBanner({
                 aria-haspopup="dialog"
                 aria-expanded={confirm?.scope === "all"}
                 title={t(locale, "controlTakeBackHint")}
-                className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1 text-[12px] hover:border-[var(--brass)]"
+                className="shrink-0 rounded-md cs-edge  bg-[var(--panel)] px-2.5 py-1 text-[12px] hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]"
               >
                 {t(locale, "controlTakeBackAll")}
               </RippleButton>
             </span>
           ) : null}
         </div>
-        <ul className={many ? "cs-list-cap border-t border-[var(--line)] py-0.5" : "px-3 pb-2"}>
+        <ul className={many ? "cs-list-cap cs-edge-t  py-0.5" : "px-3 pb-2"}>
           {(many ? tabs : [solo]).map((tab) => {
             const confirming = confirm !== undefined && confirm.scope === "tab" && confirm.tabId === tab.tabId;
             return (

@@ -31,7 +31,7 @@ export function TodoList({ locale, todos }: { locale: Locale; todos: TodoItem[] 
   const title = t(locale, "todoList").replace("{done}", String(done)).replace("{total}", String(todos.length));
 
   return (
-    <section className="mb-2 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel-2)]">
+    <section className="mb-2 overflow-hidden rounded-lg cs-edge  bg-[var(--panel-2)]">
       <RippleButton
         aria-expanded={open}
         aria-label={open ? t(locale, "collapseTodoList") : t(locale, "expandTodoList")}
@@ -46,7 +46,7 @@ export function TodoList({ locale, todos }: { locale: Locale; todos: TodoItem[] 
         )}
       </RippleButton>
       {open ? (
-        <ol className="cs-list-cap space-y-1 border-t border-[var(--line)] px-3 py-2">
+        <ol className="cs-list-cap space-y-1 cs-edge-t  px-3 py-2">
           {todos.map((todo) => {
             const completed = todo.status === "completed";
             const cancelled = todo.status === "cancelled";

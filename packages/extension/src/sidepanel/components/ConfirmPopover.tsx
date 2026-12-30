@@ -134,7 +134,7 @@ export function ConfirmPopover({
       aria-modal="false"
       aria-label={title}
       tabIndex={-1}
-      className="fixed z-[80] flex flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl outline-none"
+      className="fixed z-[80] flex flex-col overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] shadow-xl outline-none"
       style={{
         top: pos.top,
         left: pos.left,

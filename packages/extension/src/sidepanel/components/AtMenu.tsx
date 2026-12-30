@@ -262,7 +262,7 @@ export function AtMenu({
   return createPortal(
     <div
       ref={rootRef}
-      className="fixed z-[80] flex w-64 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl"
+      className="fixed z-[80] flex w-64 flex-col overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] shadow-xl"
       style={{
         top: pos.top,
         left: pos.left,
@@ -271,7 +271,7 @@ export function AtMenu({
       }}
       onMouseDown={(event) => event.preventDefault()}
     >
-      <div className="flex shrink-0 border-b border-[var(--line)]">
+      <div className="flex shrink-0 cs-edge-b ">
         {(["tabs", "attachments"] as const).map((id) => {
           const active = pane === id;
           return (

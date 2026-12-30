@@ -121,7 +121,9 @@ try {
       sizes: { h1: px(h1), h2: px(h2), h3: px(h3), body: px(body) },
       h1Weight: px(h1, "fontWeight"),
       h1Border: getComputedStyle(h1).borderBottomWidth,
+      h1Shadow: getComputedStyle(h1).boxShadow,
       quoteBorder: getComputedStyle(root.querySelector("blockquote")).borderLeftWidth,
+      quoteShadow: getComputedStyle(root.querySelector("blockquote")).boxShadow,
       codeBefore: getComputedStyle(root.querySelector("p code"), "::before").content,
       dels: [...root.querySelectorAll("del")].length,
     };
@@ -132,8 +134,16 @@ try {
     doc.sizes.h1 > doc.sizes.h2 && doc.sizes.h2 > doc.sizes.h3 && doc.sizes.h3 > doc.sizes.body,
     JSON.stringify(doc.sizes),
   );
-  ok("the document title is semibold with a hairline", doc.h1Weight >= 600 && doc.h1Border !== "0px", `weight=${doc.h1Weight} border=${doc.h1Border}`);
-  ok("the document quotes keep their left rule", doc.quoteBorder !== "0px", `border=${doc.quoteBorder}`);
+  ok(
+    "the document title is semibold with a 0.5px shadow hairline",
+    doc.h1Weight >= 600 && doc.h1Border === "0px" && doc.h1Shadow !== "none" && doc.h1Shadow.includes("0.5px"),
+    `weight=${doc.h1Weight} border=${doc.h1Border} shadow=${doc.h1Shadow}`,
+  );
+  ok(
+    "the document quotes keep their left rule as a shadow",
+    doc.quoteBorder === "0px" && doc.quoteShadow !== "none" && doc.quoteShadow.includes("3px"),
+    `border=${doc.quoteBorder} shadow=${doc.quoteShadow}`,
+  );
   ok(
     "the document inline code has no backticks",
     doc.codeBefore === "none" || doc.codeBefore === '""',

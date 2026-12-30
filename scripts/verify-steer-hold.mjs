@@ -31,7 +31,7 @@ const sandbox = createSandbox({ root, prefix: "opensider-steer-", dist });
 // Hermes 是唯一声明 caps.steer 的 profile；入口仍指向假 Agent，测的只是消息流。
 const hermesStub = join(sandbox.home, ".opensider", "runtime", "claude-acp", "node_modules", ".bin", "hermes-acp");
 mkdirSync(dirname(hermesStub), { recursive: true });
-writeFileSync(hermesStub, `#!/bin/sh\nexec node "${join(root, "scripts", "fake-acp-agent.mjs")}" "$@"\n`);
+writeFileSync(hermesStub, `#!/bin/sh\nexec node "${join(sandbox.dir, "fake-acp-agent.mjs")}" "$@"\n`);
 chmodSync(hermesStub, 0o755);
 
 const { chromium } = loadPlaywright();

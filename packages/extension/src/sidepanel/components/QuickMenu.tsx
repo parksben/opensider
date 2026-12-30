@@ -219,7 +219,7 @@ export function QuickMenu({
         maxHeight: pos.maxHeight,
         opacity: pos.ready ? 1 : 0,
       }}
-      className="fixed z-[80] flex flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl"
+      className="fixed z-[80] flex flex-col overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] shadow-xl"
     >
       <div ref={listRef} className="cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto py-1">
         {matches.length === 0 ? (

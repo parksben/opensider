@@ -68,11 +68,32 @@ const waitRunning = (panel, timeout = 20_000) =>
     .waitFor({ state: "visible", timeout })
     .then(() => true)
     .catch(() => false);
-const waitBody = (panel, needle, timeout = 25_000) =>
-  panel
-    .waitForFunction((text) => document.body.innerText.includes(text), needle, { timeout })
-    .then(() => true)
-    .catch(() => false);
+const waitPageText = async (page, timeout = 20_000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try {
+      if ((await bodyText(page)).trim().length > 0) return true;
+    } catch {
+      // the page may still be navigating
+    }
+    await sleep(100);
+  }
+  return false;
+};
+// Popups created by chrome.windows.create do not inherit Playwright's bypassCSP, so
+// waitForFunction's page-world eval is rejected by the extension CSP. Poll from Node instead.
+const waitBody = async (panel, needle, timeout = 25_000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try {
+      if ((await bodyText(panel)).includes(needle)) return true;
+    } catch {
+      // the popup may still be navigating or closing
+    }
+    await sleep(100);
+  }
+  return false;
+};
 const draftText = (panel) => panel.locator('[contenteditable="true"]').innerText();
 
 let panel;
@@ -172,7 +193,7 @@ try {
     if (!popup) await sleep(200);
   }
   ok("detach opened the popup window", Boolean(popup));
-  await popup.waitForFunction(() => document.body.innerText.trim().length > 0, undefined, { timeout: 20_000 });
+  await waitPageText(popup, 20_000);
   await popup.locator('[contenteditable="true"]').waitFor({ state: "visible", timeout: 60_000 });
   await sleep(300);
   ok("popup adopts the running state", await waitRunning(popup, 10_000));
@@ -196,7 +217,7 @@ try {
 
   // --- 3. Finished turn + draft survive a refresh ----------------------------------
   await popup.reload({ waitUntil: "domcontentloaded" });
-  await popup.waitForFunction(() => document.body.innerText.trim().length > 0, undefined, { timeout: 20_000 });
+  await waitPageText(popup, 20_000);
   await popup.locator('[contenteditable="true"]').waitFor({ state: "visible", timeout: 60_000 });
   await sleep(400);
   ok("finished turn is restored after refresh", (await bodyText(popup)).includes(`T2.${CHUNKS - 1}`));

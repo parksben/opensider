@@ -5,7 +5,8 @@ import { automationText, formatAutomationTime, localizeAutomationError } from ".
 import { t, type Locale } from "../i18n";
 import {
   clampHistorySplitWidth,
-  HISTORY_SPLIT_HANDLE,
+  HISTORY_SPLIT_LEFT_DEFAULT,
+  HISTORY_SPLIT_LEFT_MIN,
   historySplitMaxLeft,
   historySplitMinLeft,
   readHistorySplitWidth,
@@ -17,11 +18,11 @@ import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 const chipCls =
-  "rounded-full border border-[var(--line)] bg-[var(--panel-2)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]";
+  "rounded-full cs-edge  bg-[var(--panel-2)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]";
 const errorBannerCls =
-  "m-0 rounded-md border border-[color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 py-2 text-[11.5px] text-[var(--bad)]";
+  "m-0 rounded-md cs-edge [--cs-edge-color:color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 py-2 text-[11.5px] text-[var(--bad)]";
 const stopBtnCls =
-  "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-[color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 text-[11.5px] text-[var(--bad)] transition-colors hover:border-[color-mix(in_oklab,var(--bad)_65%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_18%,var(--panel))] disabled:opacity-50";
+  "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md cs-edge [--cs-edge-color:color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 text-[11.5px] text-[var(--bad)] transition-colors hover:[--cs-edge-color:color-mix(in_oklab,var(--bad)_65%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_18%,var(--panel))] disabled:opacity-50";
 
 type SplitDrag = {
   pointerId: number;
@@ -283,13 +284,16 @@ export function CronHistoryPage({
     };
   }, []);
 
-  const defaultSplitWidth = Math.round(Math.max(0, containerWidth - HISTORY_SPLIT_HANDLE) * 0.42);
+  const defaultSplitWidth =
+    containerWidth > 0
+      ? clampHistorySplitWidth(HISTORY_SPLIT_LEFT_DEFAULT, containerWidth)
+      : HISTORY_SPLIT_LEFT_DEFAULT;
   const splitWidth =
     containerWidth > 0
       ? clampHistorySplitWidth(liveWidth ?? preferredWidth ?? defaultSplitWidth, containerWidth)
-      : (liveWidth ?? preferredWidth);
-  const minLeft = containerWidth > 0 ? historySplitMinLeft(containerWidth) : 140;
-  const maxLeft = containerWidth > 0 ? historySplitMaxLeft(containerWidth) : 420;
+      : (liveWidth ?? preferredWidth ?? HISTORY_SPLIT_LEFT_DEFAULT);
+  const minLeft = containerWidth > 0 ? historySplitMinLeft(containerWidth) : HISTORY_SPLIT_LEFT_MIN;
+  const maxLeft = containerWidth > 0 ? historySplitMaxLeft(containerWidth) : HISTORY_SPLIT_LEFT_MIN;
   const setSplitWidth = (width: number) => {
     if (containerWidth <= 0) return;
     const next = clampHistorySplitWidth(width, containerWidth);
@@ -324,10 +328,10 @@ export function CronHistoryPage({
       <div ref={splitRef} className="flex min-h-0 min-w-0 flex-1">
         <section
           aria-label={text.runHistory}
-          style={splitWidth !== undefined ? { width: splitWidth } : { width: "42%" }}
+          style={{ width: splitWidth }}
           className="flex min-h-0 min-w-0 shrink-0 flex-col"
         >
-          <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[var(--line)] px-2.5 py-2">
+          <div data-history-list-header className="flex shrink-0 items-center justify-between gap-1 px-2.5 py-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-[12px] font-medium text-[var(--text)]">{text.runHistory}</span>
               <span className={chipCls}>{runs.length}</span>
@@ -350,13 +354,11 @@ export function CronHistoryPage({
                     <button
                       key={run.id}
                       type="button"
+                      data-history-row={run.id}
+                      data-active={selected ? "true" : undefined}
                       aria-current={selected ? "true" : undefined}
                       onClick={() => setSelectedRunId(run.id)}
-                      className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg border px-2 py-1.5 text-left transition-colors focus:outline-none focus-visible:border-[var(--brass)] ${
-                        selected
-                          ? "border-[color-mix(in_oklab,var(--brass)_50%,var(--line))] bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
-                          : "border-[var(--line)] bg-[var(--panel-2)] hover:border-[color-mix(in_oklab,var(--brass)_35%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_5%,var(--panel))]"
-                      }`}
+                      className="cs-history-row flex w-full min-w-0 flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left focus:outline-none focus-visible:[--cs-edge-color:var(--brass)]"
                     >
                       <span className={`inline-flex min-w-0 items-center gap-1 text-[11px] font-medium ${meta.cls}`}>
                         <StatusIcon size={12} className={`shrink-0 ${run.running ? "animate-spin" : ""}`} />
@@ -415,7 +417,7 @@ export function CronHistoryPage({
 
         <section aria-label={text.runDetail} className="flex min-h-0 min-w-0 flex-1 flex-col">
           {selectedId ? (
-            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--line)] px-3 py-2">
+            <div data-history-detail-header className="flex shrink-0 items-start justify-between gap-2 px-3 py-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {selectedSummary ? (
                   <>
@@ -479,7 +481,7 @@ export function CronHistoryPage({
                   {record?.finalText ? (
                     <section className="flex min-w-0 flex-col gap-1.5">
                       <h3 className="m-0 text-[11.5px] font-medium text-[var(--text)]">{text.runResult}</h3>
-                      <div className="min-w-0 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5">
+                      <div className="min-w-0 rounded-lg cs-edge  bg-[var(--panel-2)] px-3 py-2.5">
                         <Markdown variant="doc" text={record.finalText} />
                       </div>
                     </section>

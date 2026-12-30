@@ -95,14 +95,14 @@ function parseClampedInt(raw: string, min: number, max: number, fallback: number
 }
 
 const inputCls =
-  "h-8 w-full rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] outline-none transition-colors focus:border-[var(--brass)] disabled:opacity-50";
+  "h-8 w-full rounded-md cs-edge  bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] outline-none transition-colors focus:[--cs-edge-color:var(--brass)] disabled:opacity-50";
 const fieldCls = "flex min-w-0 flex-col gap-1 text-[11px] text-[var(--muted)]";
 const primaryBtn =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-[var(--brass)] px-3 text-[12px] font-medium text-[var(--on-brass)] disabled:opacity-50";
 const secondaryBtn =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] disabled:opacity-50";
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md cs-edge  bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] disabled:opacity-50";
 const errorBannerCls =
-  "m-0 rounded-md border border-[color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 py-2 text-[11.5px] text-[var(--bad)]";
+  "m-0 rounded-md cs-edge [--cs-edge-color:color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 py-2 text-[11.5px] text-[var(--bad)]";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -666,7 +666,7 @@ function CronFormModal({
           />
         </Field>
       </OverlayScrollArea>
-      <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-[var(--line)] px-3 py-2.5">
+      <div className="flex shrink-0 items-center justify-end gap-1.5 cs-edge-t  px-3 py-2.5">
         <RippleButton hoverBg={false} onClick={onClose} className={secondaryBtn} disabled={saving}>
           {text.cancel}
         </RippleButton>
@@ -763,7 +763,7 @@ function QuickFormModal({
           />
         </Field>
       </OverlayScrollArea>
-      <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-[var(--line)] px-3 py-2.5">
+      <div className="flex shrink-0 items-center justify-end gap-1.5 cs-edge-t  px-3 py-2.5">
         <RippleButton hoverBg={false} onClick={onClose} className={secondaryBtn} disabled={saving}>
           {text.cancel}
         </RippleButton>

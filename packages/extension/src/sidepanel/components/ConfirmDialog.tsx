@@ -46,7 +46,7 @@ export function ConfirmDialog({
           <RippleButton
             autoFocus
             onClick={onCancel}
-            className="rounded-md border border-[var(--line)] px-2.5 py-1.5 text-[12px] text-[var(--text)]"
+            className="rounded-md cs-edge  px-2.5 py-1.5 text-[12px] text-[var(--text)]"
           >
             {cancelLabel}
           </RippleButton>

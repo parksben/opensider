@@ -125,7 +125,8 @@ import {
   loadState,
   parseHostState,
   preferHostState,
-  saveState,
+  saveStatePatch,
+  sessionFingerprint,
   SESSION_DRAWER_DEFAULT,
   settleFinishedContent,
   isPlaceholderTitle,
@@ -231,6 +232,19 @@ export function App() {
   // 否则「本地是空、宿主有历史」的恢复场景会被晚到的本地空态盖掉（重装后第一帧就怕这个）。
   const pendingHostStateRef = useRef<Record<string, unknown> | null | undefined>(undefined);
   const hydratedRef = useRef(false);
+  /** Host supports `ui.state.set` incremental patches (`hello.uiStatePatch`). */
+  const hostSupportsStatePatchRef = useRef(false);
+  /** Whether the Host mirror currently holds a state file (patch can merge into it). */
+  const hostHasStateRef = useRef(false);
+  /** A full-state seed write is queued locally; ignore duplicate empty mirror hellos. */
+  const hostMirrorSeedPendingRef = useRef(false);
+  /** Fingerprints of the sessions the Host mirror already knows about. */
+  const persistedSessionFingerprintsRef = useRef(new Map<string, string>());
+  const persistedSessionOrderRef = useRef("");
+  /** Local IDB cache lost to a reinstall / lagged behind the host mirror; rewrite it once. */
+  const localCacheNeedsSeedRef = useRef(false);
+  /** Session ids present in the local IDB cache (sessions added from the host must be copied in). */
+  const localCacheSessionIdsRef = useRef(new Set<string>());
   const [locale, setLocale] = useState<Locale>(() => readCachedLocale() ?? detectBrowserLocale());
   const [theme, setTheme] = useState<ThemePreference>(() => readCachedTheme() ?? detectBrowserTheme());
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -559,6 +573,7 @@ export function App() {
     setDrawerWidth(state.sessionDrawerWidth);
     queuesRef.current = state.queues;
     setQueues(state.queues);
+    setContextUsageBySession(state.contextUsageBySession ?? {});
     loadedRef.current = { ...state, sessions: nextSessions, selectedId: nextSelectedId };
     // 会话列表被整表替换（host 镜像灌回）：悬挂的请求可能指向已不存在的本地会话，清掉。
     bindRegistry.current.clear();
@@ -2403,6 +2418,21 @@ export function App() {
     }
   };
 
+  const seedMirrorBaselineFromLoaded = (host: LoadedState | null | undefined) => {
+    if (!host) {
+      if (hostMirrorSeedPendingRef.current) return;
+      hostHasStateRef.current = false;
+      persistedSessionFingerprintsRef.current = new Map();
+      persistedSessionOrderRef.current = "";
+      return;
+    }
+    hostHasStateRef.current = true;
+    persistedSessionFingerprintsRef.current = new Map(
+      host.sessions.map((session) => [session.id, sessionFingerprint(session)]),
+    );
+    persistedSessionOrderRef.current = host.sessions.map((session) => session.id).join("\u0000");
+  };
+
   const handleHost = (msg: HostToExt) => {
     // 本地状态（含会话到 ACP 的绑定）还没读完：会话相关消息先攒着，hydration 后按序重放。
     if (!hydratedRef.current && SESSION_SCOPED_TYPES.has(msg.type)) {
@@ -2661,6 +2691,7 @@ export function App() {
       return;
     }
     if (msg.type === "hello") {
+      hostSupportsStatePatchRef.current = msg.uiStatePatch === true;
       const recoveries = (msg as unknown as { recoveries?: unknown[] }).recoveries;
       if (recoveries?.length) {
         const recovered = parseHostState({ version: 1, sessions: recoveries });
@@ -2717,13 +2748,16 @@ export function App() {
         })
       ) {
         applyLoaded(host);
+        localCacheNeedsSeedRef.current = true;
       } else if (host) {
         setSessions(current => mergeRecoveredSessions(current, host.sessions));
       }
+      seedMirrorBaselineFromLoaded(host ?? null);
       setHostMirrorReady(true);
       return;
     }
     if (msg.type === "status") {
+      if (msg.uiStatePatch === true) hostSupportsStatePatchRef.current = true;
       if (awaitingCancelRef.current && msg.state === "connecting") return;
       if (msg.state === "idle" || msg.state === "ready" || msg.state === "error" || msg.state === "missing") {
         awaitingCancelRef.current = false;
@@ -3592,14 +3626,18 @@ export function App() {
       const pendingHost = pendingHostStateRef.current;
       pendingHostStateRef.current = undefined;
       let loaded = state;
+      const pendingHostParsed = pendingHost !== undefined ? parseHostState(pendingHost) : undefined;
+      seedMirrorBaselineFromLoaded(pendingHostParsed ?? null);
       if (pendingHost !== undefined) {
-        const host = parseHostState(pendingHost);
+        const host = pendingHostParsed;
         if (host) {
           const chosen = preferHostState(state, host) ? host : state;
+          if (chosen === host) localCacheNeedsSeedRef.current = true;
           loaded = { ...chosen, sessions: mergeRecoveredSessions(chosen.sessions, host.sessions) };
         }
       }
       if (unpinned) loaded = { ...loaded, drawerPinned: false };
+      localCacheSessionIdsRef.current = new Set(state.sessions.map((session) => session.id));
       applyLoaded(loaded);
       setHydrated(true);
     });
@@ -3641,7 +3679,6 @@ export function App() {
   // 这两个节点也照写。
   const persistTimer = useRef<number>(0);
   const checkpointRef = useRef<() => void>(() => undefined);
-  const checkpointVersions = useRef(new Map<string, string>());
   useEffect(() => {
     const timer = window.setInterval(() => checkpointRef.current(), 5000);
     return () => window.clearInterval(timer);
@@ -3679,6 +3716,7 @@ export function App() {
       drawerPinned,
       drawerWidth,
       queues,
+      contextUsageBySession,
       // Artifacts are per turn: clear/report must reach disk even while a turn is
       // streaming, or reopening the panel would bring the previous turn's list back.
       sessions.map((session) => [session.id, (session.artifacts ?? []).map((item) => item.path)]),
@@ -3698,13 +3736,8 @@ export function App() {
       ]),
     );
     const digest = JSON.stringify([settingsDigest, transcriptDigest]);
-    const write = (force = false) => {
-      window.clearTimeout(persistTimer.current);
-      persistTimer.current = 0;
-      if (!force && digest === persistDigest.current) {
-        return hostMirrorReady ? new Date(wroteAtRef.current).toISOString() : undefined;
-      }
-      const payload = toPersistedState({
+    const buildPayload = (subset: Session[]) =>
+      toPersistedState({
         locale,
         theme,
         selectedId,
@@ -3718,16 +3751,78 @@ export function App() {
         activeTab,
         drawerPinned,
         sessionDrawerWidth: drawerWidth,
-        sessions,
+        sessions: subset,
         queues,
+        contextUsageBySession,
       });
-      // 先把整份状态序列化 + 写本地热缓存；再发 Host 镜像。写失败（配额等）只打警告，
-      // 绝不能连镜像一起停掉——重装后的恢复靠的就是它（见 persist.saveState）。
+    const sendMirror = (
+      payload: ReturnType<typeof toPersistedState>,
+      changed: Session[],
+      allIds: string[],
+    ) => {
+      if (!hostMirrorReady) return;
+      if (hostSupportsStatePatchRef.current && hostHasStateRef.current) {
+        sendRef.current({
+          type: "ui.state.set",
+          state: { ...payload, patch: true, sessionOrder: allIds } as Record<string, unknown>,
+        });
+        return;
+      }
+      // Old Host (no patch support) or an empty mirror: send one complete state.
+      const full = changed.length === sessions.length ? payload : buildPayload(sessions);
+      sendRef.current({ type: "ui.state.set", state: full as Record<string, unknown> });
+      hostHasStateRef.current = true;
+      hostMirrorSeedPendingRef.current = false;
+    };
+    const remember = (all: Session[], allIds: string[]) => {
+      persistedSessionFingerprintsRef.current = new Map(
+        all.map((session) => [session.id, sessionFingerprint(session)]),
+      );
+      persistedSessionOrderRef.current = allIds.join("\u0000");
+    };
+    const changedSessions = () =>
+      sessions.filter(
+        (session) => persistedSessionFingerprintsRef.current.get(session.id) !== sessionFingerprint(session),
+      );
+    const localEditsFor = (changed: Session[], payload: ReturnType<typeof toPersistedState>) => {
+      const changedIds = new Set(changed.map((session) => session.id));
+      const local =
+        localCacheNeedsSeedRef.current
+          ? sessions
+          : sessions.filter(
+              (session) => changedIds.has(session.id) || !localCacheSessionIdsRef.current.has(session.id),
+            );
+      const same =
+        local.length === changed.length && local.every((session, index) => session === changed[index]);
+      return same ? payload : buildPayload(local);
+    };
+    const write = (force = false) => {
+      window.clearTimeout(persistTimer.current);
+      persistTimer.current = 0;
+      if (!force && digest === persistDigest.current) {
+        return hostMirrorReady ? new Date(wroteAtRef.current).toISOString() : undefined;
+      }
+      const allIds = sessions.map((session) => session.id);
+      const changed = changedSessions();
+      if (
+        hostMirrorReady &&
+        hostSupportsStatePatchRef.current &&
+        !hostHasStateRef.current &&
+        changed.length === sessions.length &&
+        sessions.length > 0
+      ) {
+        hostMirrorSeedPendingRef.current = true;
+      }
+      const payload = buildPayload(changed);
+      const localPayload = localEditsFor(changed, payload);
+      // 先把变化会话写本地热缓存，再发 Host 增量镜像。写失败（配额等）只打警告，
+      // 绝不能连镜像一起停掉——重装后的恢复靠的就是它（见 persist.saveStatePatch）。
       wroteAtRef.current = Date.parse(payload.savedAt ?? "") || Date.now();
-      void saveState(payload).finally(() => {
-        if (hostMirrorReady) {
-          sendRef.current({ type: "ui.state.set", state: payload as Record<string, unknown> });
-        }
+      localCacheNeedsSeedRef.current = false;
+      remember(sessions, allIds);
+      void saveStatePatch(localPayload, allIds).finally(() => {
+        localCacheSessionIdsRef.current = new Set(allIds);
+        sendMirror(payload, changed, allIds);
       });
       persistDigest.current = digest;
       persistSettingsDigest.current = settingsDigest;
@@ -3736,13 +3831,17 @@ export function App() {
     };
     checkpointRef.current = () => {
       if (!anyTurnRunning || !hostMirrorReady) return;
-      const changed = sessions.filter(session => runningIdsRef.current.has(session.id) && checkpointVersions.current.get(session.id) !== session.updatedAt);
-      if (!changed.length) return;
-      const payload = toPersistedState({ locale, theme, selectedId, selectedModelId, selectedModelByProvider, agentMode, agentModeByProvider, agentOptionByModel, selectedProviderId, onboardingCompleted, activeTab, drawerPinned, sessionDrawerWidth: drawerWidth, sessions, queues });
-      void saveState(payload).then(() => {
-        sendRef.current({ type: "ui.state.set", state: { checkpoint: true, savedAt: payload.savedAt, sessions: payload.sessions.filter(session => changed.some(item => item.id === session.id)) } });
+      const allIds = sessions.map((session) => session.id);
+      const changed = changedSessions();
+      const orderChanged = allIds.join("\u0000") !== persistedSessionOrderRef.current;
+      if (changed.length === 0 && !orderChanged) return;
+      const payload = buildPayload(changed);
+      const localPayload = localEditsFor(changed, payload);
+      remember(sessions, allIds);
+      void saveStatePatch(localPayload, allIds).finally(() => {
+        localCacheSessionIdsRef.current = new Set(allIds);
+        sendMirror(payload, changed, allIds);
       });
-      for (const session of changed) checkpointVersions.current.set(session.id, session.updatedAt);
     };
     persistFlush.current = write;
     if (digest === persistDigest.current) return;
@@ -3770,6 +3869,7 @@ export function App() {
     drawerWidth,
     sessions,
     queues,
+    contextUsageBySession,
   ]);
 
   // 镜像就绪（含 Host 重连）先补一次整份同步：面板可能只读到了本地热缓存，此前没有
@@ -5813,13 +5913,22 @@ export function App() {
   const automationHistoryJob = automationHistoryId
     ? automation.crons.find((entry) => entry.id === automationHistoryId)
     : undefined;
-  const automationHistoryHeader = automationHistoryJob
+  const inlineAutomationHistory = panelDetached && Boolean(automationHistoryJob);
+  const automationHistoryHeader = inlineAutomationHistory && automationHistoryJob
     ? {
         title: `${automationText(locale).cronsTitle}${locale === "zh" ? "：" : ": "}${automationHistoryJob.name}`,
         backLabel: automationText(locale).back,
         onBack: () => setAutomationHistoryId(null),
       }
     : undefined;
+  const openAutomationHistory = (id: string) => {
+    setAutomationHistoryId(id);
+    if (panelDetached) return;
+    void chrome.tabs.create({
+      url: chrome.runtime.getURL(`src/automation/index.html?${new URLSearchParams({ jobId: id }).toString()}`),
+      active: true,
+    });
+  };
 
   return (
     <div className="flex h-full min-h-0">
@@ -5874,6 +5983,7 @@ export function App() {
           <div
             className="cs-main-pane flex min-h-0 min-w-0 flex-1 flex-col"
             data-drawer-pinned={activeTab === "sessions" && drawerPinned ? "true" : undefined}
+            data-fullscreen-detail={inlineAutomationHistory ? "true" : undefined}
           >
           <div
             ref={mainColumnRef}
@@ -6035,7 +6145,7 @@ export function App() {
               hitl={
                 <>
                 {feishuInteractionCards.map((item) => item.resolved ? (
-                  <div key={item.id} className="mb-2 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2 text-[12px] text-[var(--muted)]">
+                  <div key={item.id} className="mb-2 rounded-lg cs-edge  bg-[var(--panel-2)] px-3 py-2 text-[12px] text-[var(--muted)]">
                     <strong>{item.title}</strong><p className="whitespace-pre-wrap">{item.summary}</p>
                   </div>
                 ) : (
@@ -6052,7 +6162,7 @@ export function App() {
                       }}
                       onPlan={(accepted) => void replyFeishuInteraction(item, accepted ? "accept" : "reject")}
                     />
-                    <button type="button" onClick={() => void replyFeishuInteraction(item, "cancel")} className="mb-2 rounded-md border border-[var(--line)] px-2.5 py-1 text-[12px] text-[var(--muted)]">{t(locale, "connectorsCancel")}</button>
+                    <button type="button" onClick={() => void replyFeishuInteraction(item, "cancel")} className="mb-2 rounded-md cs-edge  px-2.5 py-1 text-[12px] text-[var(--muted)]">{t(locale, "connectorsCancel")}</button>
                   </div>
                 ))}
                 <PermissionBar
@@ -6151,7 +6261,7 @@ export function App() {
           ) : null}
           {activeTab === "crons" ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              {automationHistoryJob ? (
+              {inlineAutomationHistory && automationHistoryJob ? (
                 <CronHistoryPage
                   key={automationHistoryJob.id}
                   locale={locale}
@@ -6164,9 +6274,10 @@ export function App() {
                   crons={automation.crons}
                   hostReady={status === "ready" || status === "idle"}
                   request={requestAutomation}
+                  selectedId={automationHistoryId ?? undefined}
                   onNew={() => setAutomationDialog({ kind: "cron" })}
                   onEdit={(id) => setAutomationDialog({ kind: "cron", id })}
-                  onOpen={(id) => setAutomationHistoryId(id)}
+                  onOpen={openAutomationHistory}
                 />
               )}
             </div>
@@ -6214,31 +6325,33 @@ export function App() {
               title={t(locale, "expandSessions")}
               onPointerEnter={openSessionDrawer}
               onFocus={openSessionDrawer}
-              className="group absolute left-0 top-1/2 z-20 flex h-16 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-[var(--line)] bg-[var(--panel)] text-[var(--muted)] shadow-sm transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:text-[var(--brass)] focus:outline-none focus-visible:border-[var(--brass)] focus-visible:text-[var(--brass)]"
+              className="group absolute left-0 top-1/2 z-20 flex h-16 w-4 -translate-y-1/2 items-center justify-center rounded-r-md cs-edge-trb bg-[var(--panel)] text-[var(--muted)] shadow-sm transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] hover:text-[var(--brass)] focus:outline-none focus-visible:[--cs-edge-color:var(--brass)] focus-visible:text-[var(--brass)]"
             >
               <ChevronRight size={12} />
             </button>
           ) : null}
         </div>
       </div>
-      <NavRail
-        locale={locale}
-        activeTab={activeTab}
-        updateAvailable={updateAvailable}
-        cronsUnseen={automation.hasUnseenRuns}
-        sessionsUnseen={sessionsUnseen}
-        detached={panelDetached}
-        onToggleDetached={togglePanelWindow}
-        showFeishuGroups={feishuGroupsAvailable}
-        onSelect={(next) => {
-          if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
-          if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
-          setActiveTab(next);
-        }}
-      />
+      {inlineAutomationHistory ? null : (
+        <NavRail
+          locale={locale}
+          activeTab={activeTab}
+          updateAvailable={updateAvailable}
+          cronsUnseen={automation.hasUnseenRuns}
+          sessionsUnseen={sessionsUnseen}
+          detached={panelDetached}
+          onToggleDetached={togglePanelWindow}
+          showFeishuGroups={feishuGroupsAvailable}
+          onSelect={(next) => {
+            if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
+            if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
+            setActiveTab(next);
+          }}
+        />
+      )}
       {pickingElement ? (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--overlay)] px-5 backdrop-blur-md">
-          <div className="flex max-w-[17rem] flex-col items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--panel)]/92 px-5 py-4 text-center shadow-2xl">
+          <div className="flex max-w-[17rem] flex-col items-center gap-2.5 rounded-2xl cs-edge  bg-[var(--panel)]/92 px-5 py-4 text-center shadow-2xl">
             <MousePointer2 size={26} className="text-[var(--brass)]" />
             <p className="text-[13px] leading-relaxed text-[var(--text)]">{t(locale, "pickHint")}</p>
             <p className="text-[11px] text-[var(--muted)]">{t(locale, "pickHintDetail")}</p>

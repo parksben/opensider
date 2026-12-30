@@ -7,9 +7,9 @@ import { RippleButton } from "./RippleButton";
 const primaryBtn =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-[var(--brass)] px-3 text-[12px] font-medium text-[var(--on-brass)] disabled:opacity-50";
 const secondaryBtn =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))] disabled:opacity-50";
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md cs-edge  bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] disabled:opacity-50";
 const dangerBtn =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-[color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 text-[12px] text-[var(--bad)] transition-colors hover:border-[color-mix(in_oklab,var(--bad)_65%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_18%,var(--panel))] disabled:opacity-50";
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md cs-edge [--cs-edge-color:color-mix(in_oklab,var(--bad)_45%,var(--line))] bg-[color-mix(in_oklab,var(--bad)_10%,var(--panel))] px-2.5 text-[12px] text-[var(--bad)] transition-colors hover:[--cs-edge-color:color-mix(in_oklab,var(--bad)_65%,var(--line))] hover:bg-[color-mix(in_oklab,var(--bad)_18%,var(--panel))] disabled:opacity-50";
 
 export function UnsavedEditorDialog({
   locale,
@@ -42,9 +42,9 @@ export function UnsavedEditorDialog({
         aria-modal="true"
         aria-label={text.unsavedChangesTitle}
         onClick={(event) => event.stopPropagation()}
-        className="flex w-full max-w-[22rem] flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-xl"
+        className="flex w-full max-w-[22rem] flex-col overflow-hidden rounded-xl cs-edge  bg-[var(--panel)] shadow-xl"
       >
-        <div className="flex shrink-0 items-center border-b border-[var(--line)] px-3 py-2.5">
+        <div className="flex shrink-0 items-center cs-edge-b  px-3 py-2.5">
           <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">
             {text.unsavedChangesTitle}
           </span>

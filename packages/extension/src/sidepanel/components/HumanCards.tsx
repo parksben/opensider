@@ -20,12 +20,12 @@ export type TakeoverCardData = {
   resumeHint?: string;
 };
 
-const cardShell = "mb-2 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel-2)]";
+const cardShell = "mb-2 overflow-hidden rounded-lg cs-edge  bg-[var(--panel-2)]";
 const primaryButton =
   "flex shrink-0 items-center gap-1 rounded-md bg-[var(--brass)] px-2.5 py-1 text-[12px] text-[var(--on-brass)]";
 const ghostButton =
-  "shrink-0 rounded-md border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1 text-[12px] hover:border-[var(--brass)]";
-const disabledPrimary = "cursor-not-allowed opacity-50";
+  "shrink-0 rounded-md cs-edge  bg-[var(--panel)] px-2.5 py-1 text-[12px] hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]";
+const disabledPrimary = "cursor-default opacity-50";
 
 export function TakeoverCard({
   locale,
@@ -142,7 +142,7 @@ export function FormRequestCard({
                     onChange={(event) =>
                       setValues((current) => ({ ...current, [field.key]: event.target.value }))
                     }
-                    className="h-8 w-full rounded-md border border-[var(--line)] bg-[var(--ink)] px-2.5 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--brass)]"
+                    className="h-8 w-full rounded-md cs-edge  bg-[var(--ink)] px-2.5 text-[12.5px] text-[var(--text)] outline-none focus:[--cs-edge-color:var(--brass)]"
                   />
                   {secret ? (
                     <button

@@ -310,7 +310,7 @@ export function SlashMenu({
 
   const detail = active ? (
     <div
-      className={`relative flex min-h-0 flex-col ${twoColumn ? "flex-1" : "border-t border-[var(--line)]"}`}
+      className={`relative flex min-h-0 flex-col ${twoColumn ? "flex-1" : "cs-edge-t "}`}
       style={twoColumn ? undefined : { maxHeight: STACKED_DETAIL_MAX }}
     >
       <div
@@ -339,13 +339,13 @@ export function SlashMenu({
       ref={rootRef}
       role="menu"
       data-skill-menu=""
-      className="fixed z-[80] flex flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl"
+      className="fixed z-[80] flex flex-col overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] shadow-xl"
       style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight, opacity: pos.ready ? 1 : 0 }}
     >
       {twoColumn ? (
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">{list}</div>
-          {detail ? <div className="flex w-[240px] shrink-0 flex-col border-l border-[var(--line)] px-2.5 py-2">{detail}</div> : null}
+          {detail ? <div className="flex w-[240px] shrink-0 flex-col cs-edge-l  px-2.5 py-2">{detail}</div> : null}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">

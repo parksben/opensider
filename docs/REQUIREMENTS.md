@@ -908,3 +908,26 @@ Publish cross-end queue mirroring (Feishu entries shown in the panel queue list)
 ## Release 0.11.7
 
 Publish Agent-initiated switching for Agent, model, reasoning effort, engine mode and permission mode with immediate next-turn UI sync, restored page takeover lists for daemon conversations, and fast-failing session management commands with discoverable CLI help.
+
+## UI polish: list states, hairlines, card actions, and scheduled-task detail page
+
+- All list pages (Agents, Connectors, Scheduled tasks, Quick commands) use the same disabled language as the Agents page: a disabled card is slightly faded/grayscale as a whole.
+- Clickable elements share a neutral hover state (lighter neutral gray) and active state (slightly heavier neutral gray) with no color hue. Session rows keep their pseudo-element implementation rather than switching to a background utility.
+- Clickable elements keep the default cursor; do not show a pointer hand on hover.
+- Every 1px hairline border is rendered as a 0.5px inset box-shadow instead of a CSS border: cards, inputs, separators, menus, table cells, editor/preview chrome and selection UI included.
+- Scheduled-task execution history: the two content column header bars have no bottom rule. The left history list defaults to 160px, is at least 160px, never exceeds 50% of the content width, and its drag clamping adapts to that range. Its row hover/active styling follows the session list.
+- Opening a scheduled task from the task list follows the artifact-preview/fullscreen-editor interaction model: in the browser side panel the clicked row stays selected and the detail page opens in an independent browser tab; in the detached panel window the detail opens as a full-screen page inside the window with no right menu rail (the content area sits 4px from the viewport edge).
+- Connector cards: action icon buttons have no gap between them; the action group has 24px spacing to the content and to the switch, and buttons exist only while the card is hovered (removed from layout and margins otherwise, while the switch keeps at least 24px from the content). Built-in connectors also expose the edit button, never show a delete button, and delete icons use the danger color.
+- Quick-command cards: content, hover-only action buttons and the switch sit on one row, vertically centered in the card, with 24px between each group.
+- Scheduled-task cards keep their current layout; only the bottom-right action buttons are shown on card hover.
+
+## Conversation latency and context-usage ring reliability (2026-12-30 continued)
+
+- The composer context-usage ring must reliably appear whenever the Agent reports `usage_update`, including OpenCode conversations and after panel reload/reconnect; streaming bursts and large persisted histories must not drop it.
+- After an Agent tool finishes, the “waiting for the agent” gap must stay minimal: state mirroring, local persistence and daemon→Host event delivery must not block or drop streaming updates behind multi-megabyte full-state rewrites.
+- Persisting checkpoints during a running turn must only serialize and transfer the sessions that actually changed; unchanged (including pinned large) sessions must not be rewritten or resent on every checkpoint.
+
+## Context usage persistence and mirror reload behavior (2026-12-30 continued)
+
+- Context usage per conversation is persisted with the mirrored state so reopening a panel still shows the last reported ring until the Agent sends a newer `usage_update`.
+- Reopening a panel must not re-upload an unchanged giant history to the Host mirror; stale null mirror replays are not treated as an empty Host.

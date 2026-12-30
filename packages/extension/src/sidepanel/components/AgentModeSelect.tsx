@@ -131,7 +131,7 @@ export function AgentModeSelect({
         ))}
       </button>
       {open ? (
-        <div className="absolute bottom-full left-0 z-[80] mb-1.5 w-64 rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl">
+        <div className="absolute bottom-full left-0 z-[80] mb-1.5 w-64 rounded-lg cs-edge  bg-[var(--panel)] py-1 shadow-xl">
           {options.map((option) => {
             const Icon = agentModeIcon(option.kind);
             const active = option.id === currentId;

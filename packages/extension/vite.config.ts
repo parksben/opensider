@@ -39,6 +39,8 @@ export default defineConfig({
         "artifact-preview": path.resolve(__dirname, "src/preview/index.html"),
         // 全屏 Markdown 编辑页同样由侧栏用 chrome.tabs.create 打开。
         "markdown-editor": path.resolve(__dirname, "src/editor/index.html"),
+        // 定时任务执行记录详情页由侧栏用 chrome.tabs.create 打开。
+        "automation-detail": path.resolve(__dirname, "src/automation/index.html"),
       },
     },
   },

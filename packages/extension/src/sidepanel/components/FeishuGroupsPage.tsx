@@ -97,14 +97,14 @@ export function FeishuGroupsPage({
                 onChange={(event) => setFilter(event.target.value)}
                 placeholder={automationCopy.filterByName}
                 aria-label={automationCopy.filterByName}
-                className="h-9 w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:border-[var(--brass)]"
+                className="h-9 w-full rounded-lg cs-edge  bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:[--cs-edge-color:var(--brass)]"
               />
             </div>
             <IconButton
               label={t(locale, "connectorsReconnect")}
               disabled={busy}
               onClick={() => void refreshGroups()}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--muted)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:text-[var(--text)] disabled:opacity-50"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg cs-edge  bg-[var(--panel)] text-[var(--muted)] transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] hover:text-[var(--text)] disabled:opacity-50"
             >
               {busy ? <LoaderCircle size={13} className="animate-spin" /> : <RefreshCw size={13} />}
             </IconButton>
@@ -114,12 +114,12 @@ export function FeishuGroupsPage({
       <OverlayScrollArea wrapperClassName="min-h-0 min-w-0 flex-1">
         <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 pb-4">
           {error ? (
-            <p className="m-0 rounded-lg border border-[var(--bad)]/40 bg-[var(--bad)]/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--bad)]">
+            <p className="m-0 rounded-lg cs-edge [--cs-edge-color:color-mix(in_oklab,var(--bad)_40%,transparent)] bg-[var(--bad)]/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--bad)]">
               {error}
             </p>
           ) : null}
           {!data ? (
-            <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-4 text-[12px] text-[var(--muted)]">
+            <div className="flex items-center gap-2 rounded-xl cs-edge  bg-[var(--panel)] px-3 py-4 text-[12px] text-[var(--muted)]">
               <LoaderCircle size={14} className="animate-spin" />
               {hostReady ? t(locale, "connectorsVerifying") : t(locale, "connectorsDaemonNotRunning")}
             </div>
@@ -133,7 +133,7 @@ export function FeishuGroupsPage({
                 <div
                   key={binding.chatId}
                   data-feishu-group-card={binding.chatId}
-                  className="flex flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3"
+                  className="flex flex-col gap-2.5 rounded-xl cs-edge  bg-[var(--panel)] px-3.5 py-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text)]">
@@ -169,7 +169,7 @@ export function FeishuGroupsPage({
                       onClick={() =>
                         onOpenUrl(`https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`)
                       }
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--text)]"
+                      className="inline-flex items-center gap-1 rounded-lg cs-edge  px-2 py-1 text-[11px] text-[var(--text)]"
                     >
                       <ExternalLink size={11} />
                       {t(locale, "connectorsOpenGroup")}
@@ -183,7 +183,7 @@ export function FeishuGroupsPage({
                           dissolveAnchorRef.current = event.currentTarget;
                           setConfirmDissolve(binding);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--bad)] disabled:cursor-default disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-lg cs-edge  px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--bad)] disabled:cursor-default disabled:opacity-50"
                       >
                         {dissolving === binding.chatId ? (
                           <LoaderCircle size={11} className="animate-spin" />

@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"encoding/json"
 	"os"
 	"sync"
 	"testing"
@@ -68,5 +69,55 @@ func TestIPCServerServesRequestsConcurrently(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("blocked request did not finish after release")
+	}
+}
+
+func TestIPCClientEventsAreNotDroppedWhenConsumerIsSlow(t *testing.T) {
+	base := os.TempDir()
+	if info, statErr := os.Stat("/tmp"); statErr == nil && info.IsDir() {
+		base = "/tmp"
+	}
+	home, err := os.MkdirTemp(base, "o-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	server, err := StartIPCServer(func(req IPCMessage) IPCMessage {
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{})}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	client, err := DialIPC()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.CallTimeout(2*time.Second, "ping", nil); err != nil {
+		t.Fatalf("ping failed: %v", err)
+	}
+	const total = 700 // well past the old 256-slot drop threshold
+	for i := 0; i < total; i++ {
+		server.Broadcast("stream", map[string]any{"n": i})
+	}
+	for i := 0; i < total; i++ {
+		select {
+		case event := <-client.Events:
+			if event.Event != "stream" {
+				t.Fatalf("event %d has unexpected name %q", i, event.Event)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(event.Payload, &payload); err != nil {
+				t.Fatalf("event %d payload: %v", i, err)
+			}
+			if got, _ := payload["n"].(float64); int(got) != i {
+				t.Fatalf("event %d arrived out of order with n=%v", i, payload["n"])
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for event %d", i)
+		}
 	}
 }

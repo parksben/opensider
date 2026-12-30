@@ -33,7 +33,12 @@ const { chromium } = loadPlaywright();
 const context = await launchSandbox(chromium, {
   dist,
   sandbox,
-  env: { FAKE_ACP_STEPS: "1", FAKE_ACP_STEP_MS: "90", FAKE_ACP_TRACE: sandbox.tracePath },
+  env: {
+    FAKE_ACP_STEPS: "1",
+    FAKE_ACP_STEP_MS: "90",
+    FAKE_ACP_TRACE: sandbox.tracePath,
+    FAKE_ACP_TURN_FILE: join(sandbox.dir, "turn.txt"),
+  },
 });
 const ourId = sandbox.extensionId;
 
@@ -337,13 +342,16 @@ try {
 
   // The newest output must stay pinned to the bottom edge while the reader follows (the
   // block collapses above the viewport must not nudge it). Only frames where the transcript
-  // actually overflows the pane are meaningful: below that there is no scroll range to pin.
+  // actually overflows the pane and the live step is on screen are meaningful: before the
+  // first step arrives the pending placeholder is not a thread anchor, so comparing `lb`
+  // across its replacement would read as a jump even though the user bubble stays still.
   const pinnedSamples = samples.filter(
     (sample) =>
       sample.running &&
       sample.st === 0 &&
       sample.t >= windowAStart + 300 &&
       sample.t <= windowAEnd &&
+      (sample.stepsVisible ?? 0) > 0 &&
       typeof sample.lb === "number" &&
       typeof sample.bh === "number" &&
       typeof sample.ch === "number" &&

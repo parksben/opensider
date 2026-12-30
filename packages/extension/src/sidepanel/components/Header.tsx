@@ -95,7 +95,7 @@ export function Header({
     (status === "error" || status === "missing") && onRetry ? (
       <RippleButton
         onClick={onRetry}
-        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--text)]"
+        className="inline-flex shrink-0 items-center gap-1 rounded-full cs-edge  px-2 py-1 text-[11px] text-[var(--text)]"
       >
         <RotateCw size={12} />
         {label("retry")}

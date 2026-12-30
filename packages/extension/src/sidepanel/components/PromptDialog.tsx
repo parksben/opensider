@@ -59,7 +59,7 @@ export function PromptDialog({
 
         {extra}
 
-        <div className="relative rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2">
+        <div className="relative rounded-lg cs-edge  bg-[var(--panel-2)] px-2.5 py-2">
           <pre ref={preRef} className="cs-overlay-scroll-host m-0 max-h-[9rem] overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-[var(--text)]">
             {prompt}
           </pre>
@@ -68,7 +68,7 @@ export function PromptDialog({
 
         <RippleButton
           onClick={() => void copy()}
-          className="rounded-md border border-[var(--line)] px-2.5 py-1.5 text-center text-[12px] text-[var(--text)]"
+          className="rounded-md cs-edge  px-2.5 py-1.5 text-center text-[12px] text-[var(--text)]"
         >
           {copied ? (
             <span className="inline-flex items-center gap-1 text-[var(--ok)]">

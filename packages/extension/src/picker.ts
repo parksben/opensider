@@ -150,8 +150,8 @@ function mountOverlay(): void {
       position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
       pointer-events: none; max-width: min(90vw,28rem); padding: 8px 12px;
       border-radius: 999px; background: #14160f; color: #ece6d4;
-      border: 1px solid #2c3124; font: 12px/1.4 sans-serif; text-align: center;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+      font: 12px/1.4 sans-serif; text-align: center;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35), inset 0 0 0 0.5px #2c3124;
     }
   `;
   box = document.createElement("div");

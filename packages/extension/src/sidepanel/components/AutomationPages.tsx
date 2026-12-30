@@ -36,13 +36,13 @@ function ListToolbar({
           onChange={(event) => onFilter(event.target.value)}
           placeholder={filterLabel}
           aria-label={filterLabel}
-          className="h-9 w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:border-[var(--brass)]"
+          className="h-9 w-full rounded-lg cs-edge  bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:[--cs-edge-color:var(--brass)]"
         />
       </div>
       <RippleButton
         hoverBg={false}
         onClick={onNew}
-        className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
+        className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg cs-edge bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]"
       >
         <Plus size={13} />
         {newLabel}
@@ -68,14 +68,14 @@ function EmptyState({ title, hint }: { title: string; hint: string }) {
 function hostStatusHint(locale: Locale, hostReady: boolean) {
   if (hostReady) return null;
   return (
-    <p className="m-0 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-2 text-[11.5px] text-[var(--warn)]">
+    <p className="m-0 rounded-lg cs-edge  bg-[var(--panel)] px-3 py-2 text-[11.5px] text-[var(--warn)]">
       {automationText(locale).offline}
     </p>
   );
 }
 
 const cardClass =
-  "flex cursor-pointer flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:border-[color-mix(in_oklab,var(--brass)_35%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_5%,var(--panel))] focus:outline-none focus-visible:border-[var(--brass)]";
+  "group/card flex cursor-default flex-col gap-1.5 rounded-xl cs-edge bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] focus:outline-none focus-visible:[--cs-edge-color:var(--brass)]";
 
 const iconActionClass =
   "flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50";
@@ -157,6 +157,7 @@ export function CronListPage({
   crons,
   hostReady,
   request,
+  selectedId,
   onNew,
   onEdit,
   onOpen,
@@ -165,6 +166,7 @@ export function CronListPage({
   crons: AutomationCronJob[];
   hostReady: boolean;
   request: AutomationRequester;
+  selectedId?: string;
   onNew: () => void;
   onEdit: (id: string) => void;
   onOpen: (id: string) => void;
@@ -228,6 +230,8 @@ export function CronListPage({
               return (
                 <div
                   key={job.id}
+                  data-cron-card={job.id}
+                  data-active={job.id === selectedId ? "true" : undefined}
                   role="button"
                   tabIndex={0}
                   onClick={() => onOpen(job.id)}
@@ -238,7 +242,9 @@ export function CronListPage({
                       onOpen(job.id);
                     }
                   }}
-                  className={cardClass}
+                  className={`${cardClass} ${
+                    job.id === selectedId ? "bg-[var(--hover-strong)]" : ""
+                  } ${job.enabled ? "" : "opacity-75"}`}
                 >
                   <div className="flex min-w-0 items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -303,7 +309,8 @@ export function CronListPage({
                       ) : null}
                     </span>
                     <div
-                      className="flex shrink-0 items-center gap-0"
+                      data-card-actions
+                      className="invisible flex shrink-0 items-center gap-0 opacity-0 transition-opacity group-focus-within/card:visible group-focus-within/card:opacity-100 group-hover/card:visible group-hover/card:opacity-100"
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
@@ -450,6 +457,7 @@ export function QuickListPage({
               return (
                 <div
                   key={item.id}
+                  data-quick-card={item.id}
                   role="button"
                   tabIndex={0}
                   onClick={() => onOpen(item.id)}
@@ -460,41 +468,25 @@ export function QuickListPage({
                       onOpen(item.id);
                     }
                   }}
-                  className={cardClass}
+                  className={`${cardClass} ${item.enabled ? "" : "opacity-75"}`}
                 >
-                  <div className="flex min-w-0 items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <div data-quick-row className="flex min-w-0 items-center">
+                    <div data-card-content className="flex min-w-0 flex-1 items-center gap-2">
                       <Zap size={14} className="shrink-0 text-[var(--brass)]" />
-                      <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">#{item.name}</span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">
+                          #{item.name}
+                        </span>
+                        {item.lastUsedAt ? (
+                          <span className="min-w-0 truncate text-[11px] text-[var(--muted)]">
+                            {text.lastUsed}: {formatAutomationTime(item.lastUsedAt, locale)}
+                          </span>
+                        ) : null}
+                      </span>
                     </div>
                     <div
-                      className={`shrink-0 ${!hostReady || action ? "pointer-events-none opacity-60" : ""}`}
-                      onClick={(event) => event.stopPropagation()}
-                      onKeyDown={(event) => event.stopPropagation()}
-                    >
-                      <AutomationSwitch
-                        enabled={item.enabled}
-                        label={item.enabled ? text.enabled : text.disabled}
-                        onChange={(next) =>
-                          void run(item.id, "toggle", {
-                            type: "automation.quick.setEnabled",
-                            id: item.id,
-                            enabled: next,
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-                  <div className="flex min-w-0 items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-[11px] text-[var(--muted)]">
-                      {item.lastUsedAt ? (
-                        <>
-                          {text.lastUsed}: {formatAutomationTime(item.lastUsedAt, locale)}
-                        </>
-                      ) : null}
-                    </span>
-                    <div
-                      className="flex shrink-0 items-center gap-0"
+                      data-card-actions
+                      className="mx-6 hidden shrink-0 items-center group-hover/card:flex"
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
@@ -513,6 +505,24 @@ export function QuickListPage({
                           actionAnchorRef.current = event.currentTarget;
                           setDeleteTarget(item);
                         }}
+                      />
+                    </div>
+                    <div
+                      data-card-control
+                      className={`ml-6 shrink-0 group-hover/card:ml-0 ${!hostReady || action ? "pointer-events-none opacity-60" : ""}`}
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <AutomationSwitch
+                        enabled={item.enabled}
+                        label={item.enabled ? text.enabled : text.disabled}
+                        onChange={(next) =>
+                          void run(item.id, "toggle", {
+                            type: "automation.quick.setEnabled",
+                            id: item.id,
+                            enabled: next,
+                          })
+                        }
                       />
                     </div>
                   </div>

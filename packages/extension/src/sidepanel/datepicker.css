@@ -5,17 +5,18 @@
 
 .react-datepicker {
   overflow: hidden;
-  border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 0.32);
+  box-shadow:
+    0 16px 40px rgb(0 0 0 / 0.32),
+    inset 0 0 0 0.5px var(--line);
   color: var(--text);
   font-family: inherit;
   font-size: 12px;
 }
 
 .react-datepicker__header {
-  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -0.5px 0 0 var(--line);
   background: var(--panel-2);
   color: var(--text);
 }
@@ -55,7 +56,7 @@
 
 .react-datepicker__day--today {
   font-weight: 500;
-  box-shadow: inset 0 0 0 1px var(--brass);
+  box-shadow: inset 0 0 0 0.5px var(--brass);
 }
 
 .react-datepicker__day--outside-month,
@@ -83,7 +84,7 @@
 }
 
 .react-datepicker__time-container {
-  border-left: 1px solid var(--line);
+  box-shadow: inset 0.5px 0 0 0 var(--line);
 }
 
 .react-datepicker__time-container .react-datepicker__time,

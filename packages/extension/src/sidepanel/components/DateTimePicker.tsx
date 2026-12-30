@@ -9,7 +9,7 @@ registerLocale("en", enUS);
 registerLocale("zh", zhCN);
 
 const inputCls =
-  "h-8 w-full rounded-md border border-[var(--line)] bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] outline-none transition-colors focus:border-[var(--brass)] disabled:opacity-50";
+  "h-8 w-full rounded-md cs-edge  bg-[var(--panel-2)] px-2.5 text-[12px] text-[var(--text)] outline-none transition-colors focus:[--cs-edge-color:var(--brass)] disabled:opacity-50";
 
 export function DateTimePicker({
   value,

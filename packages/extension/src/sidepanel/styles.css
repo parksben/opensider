@@ -28,11 +28,11 @@
   --warn: #d4a054;
   --bad: #e07a5c;
   --user: #2a2618;
-  --user-hover: #35301c;
+  --user-hover: #30322b;
   --code: #10120c;
   --code-inline: #1f2318;
-  --hover: rgb(255 255 255 / 0.15);
-  --hover-strong: rgb(255 255 255 / 0.08);
+  --hover: rgb(255 255 255 / 0.06);
+  --hover-strong: rgb(255 255 255 / 0.1);
   --on-brass: #1a140b;
   --overlay: rgb(8 9 6 / 0.55);
   --thread-nav-bg: rgb(0 0 0 / 0.24);
@@ -60,11 +60,11 @@
   --warn: #9a6f2e;
   --bad: #b63d45;
   --user: #e8eaee;
-  --user-hover: #dfe2e7;
+  --user-hover: #e4e4e4;
   --code: #eef0f3;
   --code-inline: #f1f3f5;
-  --hover: rgb(26 35 48 / 0.07);
-  --hover-strong: rgb(26 35 48 / 0.05);
+  --hover: rgb(0 0 0 / 0.04);
+  --hover-strong: rgb(0 0 0 / 0.075);
   --on-brass: #f4f8fc;
   --overlay: rgb(243 244 246 / 0.64);
   --thread-nav-bg: rgb(18 20 16 / 0.09);
@@ -110,6 +110,72 @@ body {
   background: var(--surface);
 }
 
+button,
+[role="button"],
+[role="switch"],
+[role="menuitem"],
+[role="tab"],
+a[href],
+.cursor-pointer {
+  cursor: default;
+}
+
+.cs-edge,
+.cs-edge-t,
+.cs-edge-b,
+.cs-edge-l,
+.cs-edge-r,
+.cs-edge-tb,
+.cs-edge-lr,
+.cs-edge-trb {
+  box-shadow:
+    var(--cs-edge-shadow, 0 0 #0000),
+    var(--tw-inset-shadow, 0 0 #0000),
+    var(--tw-inset-ring-shadow, 0 0 #0000),
+    var(--tw-ring-offset-shadow, 0 0 #0000),
+    var(--tw-ring-shadow, 0 0 #0000),
+    var(--tw-shadow, 0 0 #0000);
+}
+
+.cs-edge {
+  --cs-edge-shadow: inset 0 0 0 0.5px var(--cs-edge-color, var(--line));
+}
+
+.cs-edge-t {
+  --cs-edge-shadow: inset 0 0.5px 0 0 var(--cs-edge-color, var(--line));
+}
+
+.cs-edge-b {
+  --cs-edge-shadow: inset 0 -0.5px 0 0 var(--cs-edge-color, var(--line));
+}
+
+.cs-edge-l {
+  --cs-edge-shadow: inset 0.5px 0 0 0 var(--cs-edge-color, var(--line));
+}
+
+.cs-edge-r {
+  --cs-edge-shadow: inset -0.5px 0 0 0 var(--cs-edge-color, var(--line));
+}
+
+.cs-edge-tb {
+  --cs-edge-shadow:
+    inset 0 0.5px 0 0 var(--cs-edge-color, var(--line)),
+    inset 0 -0.5px 0 0 var(--cs-edge-color, var(--line));
+}
+
+.cs-edge-lr {
+  --cs-edge-shadow:
+    inset 0.5px 0 0 0 var(--cs-edge-color, var(--line)),
+    inset -0.5px 0 0 0 var(--cs-edge-color, var(--line));
+}
+
+.cs-edge-trb {
+  --cs-edge-shadow:
+    inset 0 0.5px 0 0 var(--cs-edge-color, var(--line)),
+    inset -0.5px 0 0 0 var(--cs-edge-color, var(--line)),
+    inset 0 -0.5px 0 0 var(--cs-edge-color, var(--line));
+}
+
 .cs-main-pane {
   position: relative;
   margin: 0 0 4px 4px;
@@ -120,6 +186,10 @@ body {
 
 .cs-main-pane[data-drawer-pinned="true"] {
   margin-left: 0;
+}
+
+.cs-main-pane[data-fullscreen-detail="true"] {
+  margin: 0 4px 4px 4px;
 }
 
 .cs-main-pane::after {
@@ -186,11 +256,36 @@ input {
 }
 
 .cs-session-row[data-highlighted="true"]::before {
+  background: var(--hover);
+}
+
+.cs-session-row[data-active="true"]::before {
   background: var(--hover-strong);
 }
 
-.cs-session-row[data-active="true"]:not([data-highlighted="true"])::before {
-  background: color-mix(in oklab, var(--brass) 16%, transparent);
+.cs-history-row {
+  position: relative;
+  isolation: isolate;
+}
+
+.cs-history-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 8px;
+  background: transparent;
+  opacity: 0.8;
+  pointer-events: none;
+  transition: background-color 140ms ease;
+}
+
+.cs-history-row:hover::before {
+  background: var(--hover);
+}
+
+.cs-history-row[data-active="true"]::before {
+  background: var(--hover-strong);
 }
 
 .cs-model-filter,
@@ -265,7 +360,7 @@ input {
   gap: 0.25rem;
   padding: 0 12px 0 8px;
   overflow: hidden;
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 0.5px var(--line);
   border-radius: 999px;
   background: var(--panel-2);
   font-size: inherit;
@@ -300,12 +395,12 @@ mark.cs-at-match {
 .cs-composer {
   --cs-spin: 0deg;
   position: relative;
-  border: 1px solid var(--line);
-  transition: border-color 160ms ease;
+  box-shadow: inset 0 0 0 0.5px var(--line);
+  transition: box-shadow 160ms ease;
 }
 
 .cs-composer:focus-within:not(.is-running) {
-  border-color: var(--line-focus);
+  box-shadow: inset 0 0 0 0.5px var(--line-focus);
 }
 
 .cs-composer::before {
@@ -336,7 +431,7 @@ mark.cs-at-match {
 }
 
 .cs-composer.is-running {
-  border-color: transparent;
+  box-shadow: none;
 }
 
 .cs-composer.is-running::before {
@@ -463,7 +558,11 @@ mark.cs-at-match {
  * 优先级高于所有 layered 工具类，能稳定生效。
  */
 .cs-hover-brass:hover {
-  background-color: color-mix(in oklab, var(--brass) 20%, transparent);
+  background-color: var(--hover);
+}
+
+.cs-hover-brass:active {
+  background-color: var(--hover-strong);
 }
 
 /* 聊天里的 Markdown：保持原来的紧凑观感，别动。 */
@@ -492,7 +591,7 @@ mark.cs-at-match {
   font-family: "IBM Plex Mono", monospace;
   font-size: 12px;
   background: var(--code-inline);
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 0.5px var(--line);
   border-radius: 4px;
   padding: 0.1em 0.35em;
 }
@@ -501,7 +600,7 @@ mark.cs-at-match {
   min-width: 0;
   max-width: 100%;
   background: var(--code);
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 0.5px var(--line);
   border-radius: 8px;
   padding: 10px 12px;
   overflow: auto;
@@ -560,7 +659,7 @@ mark.cs-at-match {
 
 .markdown th,
 .markdown td {
-  border: 1px solid color-mix(in srgb, var(--text) 22%, var(--line));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--text) 22%, var(--line));
   padding: 0.35em 0.6em;
   text-align: left;
   vertical-align: top;
@@ -618,7 +717,7 @@ mark.cs-at-match {
   font-size: 24px;
   margin-bottom: 0.6em;
   padding-bottom: 0.32em;
-  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -0.5px 0 0 var(--line);
 }
 
 .md-doc h2 {
@@ -691,7 +790,8 @@ mark.cs-at-match {
 .md-doc blockquote {
   font-style: normal;
   font-weight: 400;
-  border-left-width: 3px;
+  border: 0;
+  box-shadow: inset 3px 0 0 0 var(--tw-prose-quote-borders, var(--line));
   padding-left: 1em;
   margin: 0.8em 0;
 }
@@ -714,7 +814,18 @@ mark.cs-at-match {
 
 .md-doc th,
 .md-doc td {
+  border: 0;
+  box-shadow: inset 0 -0.5px 0 0 var(--tw-prose-td-borders, var(--line));
   padding: 0.45em 0.75em;
+}
+
+.md-doc th {
+  box-shadow: inset 0 -0.5px 0 0 var(--tw-prose-th-borders, var(--line));
+}
+
+.md-doc hr {
+  border: 0;
+  box-shadow: inset 0 0.5px 0 0 var(--tw-prose-hr, var(--line));
 }
 
 .cs-mermaid {
@@ -722,7 +833,7 @@ mark.cs-at-match {
   max-width: 100%;
   margin: 0.6em 0;
   overflow-x: auto;
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 0.5px var(--line);
   border-radius: 8px;
   background: var(--code);
   padding: 10px 8px;
@@ -750,7 +861,7 @@ mark.cs-at-match {
   border-radius: 9999px;
   background-color: var(--muted);
   opacity: 0.45;
-  cursor: pointer;
+  cursor: default;
   appearance: none;
   transition:
     transform 120ms ease,
@@ -863,7 +974,7 @@ mark.cs-at-match {
   width: 6px;
   border-radius: 9999px;
   background-color: var(--scrollbar-thumb);
-  cursor: pointer;
+  cursor: default;
   touch-action: none;
   transition: background-color 140ms ease;
 }
@@ -1060,19 +1171,23 @@ mark.cs-at-match {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 0.5px var(--line);
   border-radius: 999px;
   background: var(--panel-2);
   color: var(--muted);
   font: inherit;
   font-size: 11px;
   padding: 2px 8px;
-  cursor: pointer;
+  cursor: default;
 }
 
 .cs-selection-copy:hover {
   color: var(--text);
-  border-color: var(--brass);
+  background: var(--hover);
+}
+
+.cs-selection-copy:active {
+  background: var(--hover-strong);
 }
 
 .cs-selection-body {
@@ -1152,17 +1267,21 @@ mark.cs-at-match {
 
 .cs-selection-retry {
   flex: none;
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 0.5px var(--line);
   border-radius: 999px;
   background: var(--panel-2);
   color: var(--muted);
   font: inherit;
   font-size: 11px;
   padding: 2px 8px;
-  cursor: pointer;
+  cursor: default;
 }
 
 .cs-selection-retry:hover {
   color: var(--text);
-  border-color: var(--brass);
+  background: var(--hover);
+}
+
+.cs-selection-retry:active {
+  background: var(--hover-strong);
 }

@@ -209,7 +209,7 @@ function ThreadNavView({
           onPointerLeave={closeNavSoon}
           onFocus={openNav}
           onBlur={closeNavSoon}
-          className="pointer-events-auto absolute right-full top-1/2 z-30 mr-2 flex max-h-[70%] w-64 max-w-[calc(100vw-3rem)] -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-lg"
+          className="pointer-events-auto absolute right-full top-1/2 z-30 mr-2 flex max-h-[70%] w-64 max-w-[calc(100vw-3rem)] -translate-y-1/2 flex-col overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] py-1 shadow-lg"
         >
           <OverlayScrollArea scrollerRef={listRef} wrapperClassName="min-h-0 flex-1">
             {items.map((item) => {

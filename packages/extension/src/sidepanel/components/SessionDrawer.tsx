@@ -423,7 +423,7 @@ export function SessionDrawer({
       <div className="shrink-0 px-2.5 pb-1.5 pt-1">
         <RippleButton
           onClick={onNewSession}
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_80%,transparent)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)]"
+          className="flex w-full items-center justify-center gap-1.5 rounded-md cs-edge  bg-[color-mix(in_oklab,var(--panel-2)_80%,transparent)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)]"
         >
           <Plus size={14} />
           {label("newChat")}
@@ -689,7 +689,7 @@ function SessionTitleInput({
           onCancel();
         }
       }}
-      className="w-full rounded border border-[var(--line)] bg-[var(--ink)] px-1 py-0.5 text-[12.5px] text-[var(--text)] outline-none"
+      className="w-full rounded cs-edge  bg-[var(--ink)] px-1 py-0.5 text-[12.5px] text-[var(--text)] outline-none"
     />
   );
 }

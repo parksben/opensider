@@ -49,9 +49,9 @@ export function ModalShell({
         aria-modal="true"
         aria-label={title}
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-full w-full max-w-[22rem] flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-xl"
+        className="flex max-h-full w-full max-w-[22rem] flex-col overflow-hidden rounded-xl cs-edge  bg-[var(--panel)] shadow-xl"
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 cs-edge-b  px-3 py-2.5">
           <div className="flex min-w-0 items-center gap-1">
             {leading}
             <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{title}</span>

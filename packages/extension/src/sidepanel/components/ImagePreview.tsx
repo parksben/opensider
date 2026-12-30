@@ -25,7 +25,7 @@ function PreviewChrome({
   return (
     <div
       data-preview-chrome
-      className={`${CHROME_CLASS} absolute right-3 top-3 z-[2] flex items-center gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-0.5 shadow-lg`}
+      className={`${CHROME_CLASS} absolute right-3 top-3 z-[2] flex items-center gap-0.5 rounded-lg cs-edge  bg-[var(--panel)] p-0.5 shadow-lg`}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
@@ -156,7 +156,7 @@ export function ImageViewer({
       {flash ? (
         <div
           role="status"
-          className="pointer-events-none absolute left-1/2 top-3 z-[3] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--panel)] px-3 py-1 text-[12px] text-[var(--text)] shadow-lg"
+          className="pointer-events-none absolute left-1/2 top-3 z-[3] flex -translate-x-1/2 items-center gap-1.5 rounded-full cs-edge  bg-[var(--panel)] px-3 py-1 text-[12px] text-[var(--text)] shadow-lg"
         >
           {flash === "copied" ? <Check size={13} className="text-[var(--brass)]" /> : null}
           {t(locale, flash === "copied" ? "copiedReply" : "copyImageFailed")}

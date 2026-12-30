@@ -38,7 +38,7 @@ function emit(msg: HostToExt): void {
  * if Chrome delivers something before the disconnect lands.
  */
 const retiredPorts = new WeakSet<chrome.runtime.Port>();
-/** Set by connectSidebar(); the preview page uses its own port name. */
+/** Set by connectSidebar(); preview/detail pages use their own port names. */
 let portName = "sidebar";
 const TOO_LARGE = /maximum allowed size|message length exceeded/i;
 
@@ -193,9 +193,9 @@ export function connectSidebar(onMessage: Listener, name = "sidebar"): {
 
   return {
     send: (msg) => {
-      // Only the preview page sends immediately after connectSidebar(). Keep the
+      // Preview/detail pages send immediately after connectSidebar(). Keep the
       // sidebar's existing retry/oversize handling untouched.
-      if (!shared.port && shared.attaching && portName === "preview") {
+      if (!shared.port && shared.attaching && (portName === "preview" || portName === "automation-detail")) {
         shared.pending.push(msg);
         return;
       }

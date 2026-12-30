@@ -49,7 +49,7 @@ type AgentSetup = (view: ConnectorView, displayName: string, options?: AgentSetu
 type CredentialRow = { key: string; value: string; existing: boolean };
 
 const inputClass =
-  "w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-1.5 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--brass)]";
+  "w-full rounded-lg cs-edge  bg-[var(--panel-2)] px-2.5 py-1.5 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus:[--cs-edge-color:var(--brass)]";
 
 function ConnectorIcon({
   id,
@@ -205,7 +205,7 @@ export function ConnectorsPage({
                 onChange={(event) => setFilter(event.target.value)}
                 placeholder={automationCopy.filterByName}
                 aria-label={automationCopy.filterByName}
-                className="h-9 w-full rounded-lg border border-[var(--line)] bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:border-[var(--brass)]"
+                className="h-9 w-full rounded-lg cs-edge  bg-[var(--panel-2)] pl-8 pr-2.5 text-[12px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:[--cs-edge-color:var(--brass)]"
               />
             </div>
             <RippleButton
@@ -214,7 +214,7 @@ export function ConnectorsPage({
                 setCreatingCustom(true);
                 setEditingCustom(undefined);
               }}
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:bg-[color-mix(in_oklab,var(--brass)_10%,var(--panel))]"
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg cs-edge bg-[var(--panel)] px-3 text-[12px] text-[var(--text)] transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]"
             >
               <Plus size={13} />
               {t(locale, "connectorsAddCustom")}
@@ -225,12 +225,12 @@ export function ConnectorsPage({
       <OverlayScrollArea wrapperClassName="min-h-0 min-w-0 flex-1">
         <div className="mx-auto flex w-full max-w-[38rem] flex-col gap-2.5 px-3.5 pb-4">
           {error ? (
-            <p className="rounded-lg border border-[var(--bad)]/40 bg-[var(--bad)]/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--bad)]">
+            <p className="rounded-lg cs-edge [--cs-edge-color:color-mix(in_oklab,var(--bad)_40%,transparent)] bg-[var(--bad)]/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--bad)]">
               {error}
             </p>
           ) : null}
           {!data ? (
-            <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-4 text-[12px] text-[var(--muted)]">
+            <div className="flex items-center gap-2 rounded-xl cs-edge  bg-[var(--panel)] px-3 py-4 text-[12px] text-[var(--muted)]">
               <LoaderCircle size={14} className="animate-spin" />
               {hostReady ? t(locale, "connectorsVerifying") : t(locale, "connectorsDaemonNotRunning")}
             </div>
@@ -260,7 +260,10 @@ export function ConnectorsPage({
                   <div
                     key={view.id}
                     data-connector-card={view.id}
-                    className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-2.5"
+                    data-connector-disabled={view.configured && !view.enabled ? "true" : undefined}
+                    className={`group/connector flex items-center rounded-xl cs-edge bg-[var(--panel)] px-3 py-2.5 transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] ${
+                      view.configured && !view.enabled ? "opacity-75" : ""
+                    }`}
                   >
                     <button
                       type="button"
@@ -293,28 +296,26 @@ export function ConnectorsPage({
                         </span>
                       </span>
                     </button>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {view.kind === "custom" ? (
-                        <>
-                          <IconButton
-                            label={t(locale, "connectorsEdit")}
-                            onClick={() => {
-                              setEditingCustom(view);
-                              setCreatingCustom(false);
-                            }}
-                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
-                          >
-                            <Pencil size={13} />
-                          </IconButton>
+                    <div className="flex shrink-0 items-center">
+                      <div data-card-actions className="mx-6 hidden shrink-0 items-center gap-0 group-hover/connector:flex">
+                        <IconButton
+                          label={t(locale, "connectorsEdit")}
+                          onClick={openView}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)]"
+                        >
+                          <Pencil size={13} />
+                        </IconButton>
+                        {view.kind === "custom" ? (
                           <IconButton
                             label={t(locale, "connectorsDelete")}
                             onClick={() => setDeleting(view)}
-                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--bad)]"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--bad)] hover:text-[var(--bad)]"
                           >
                             <Trash2 size={13} />
                           </IconButton>
-                        </>
-                      ) : null}
+                        ) : null}
+                      </div>
+                      <div data-card-control className="ml-6 flex shrink-0 items-center group-hover/connector:ml-0">
                       {view.configured ? (
                         <button
                           type="button"
@@ -326,10 +327,10 @@ export function ConnectorsPage({
                             event.stopPropagation();
                             void toggleEnabled(view);
                           }}
-                          className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                          className={`relative h-5 w-9 shrink-0 rounded-full cs-edge transition-colors ${
                             view.enabled
-                              ? "border-[var(--brass)] bg-[var(--brass)]"
-                              : "border-[var(--line)] bg-[var(--panel-2)]"
+                              ? "[--cs-edge-color:var(--brass)] bg-[var(--brass)]"
+                              : " bg-[var(--panel-2)]"
                           } disabled:opacity-45`}
                         >
                           <span
@@ -365,6 +366,7 @@ export function ConnectorsPage({
                           {t(locale, "connectorsConfigure")}
                         </RippleButton>
                       )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -494,7 +496,7 @@ function ConnectorSiteDialog({
         <div className="flex justify-end gap-1.5">
           <RippleButton
             onClick={onClose}
-            className="rounded-md border border-[var(--line)] px-2.5 py-1.5 text-[12px] text-[var(--text)]"
+            className="rounded-md cs-edge  px-2.5 py-1.5 text-[12px] text-[var(--text)]"
           >
             {t(locale, "connectorsCancel")}
           </RippleButton>
@@ -580,7 +582,7 @@ function OnboardingBox({
   const creationUrl = status.creationUrl ?? "";
   const openPermission = onOpenPermission ?? (() => permissionLink && onOpenUrl(permissionLink));
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-2.5">
+    <div className="flex flex-col gap-2 rounded-xl cs-edge  bg-[var(--panel-2)] p-2.5">
       <div className="flex items-center gap-1.5 text-[12px] text-[var(--text)]">
         {busy && status.step !== "authorize" ? (
           <LoaderCircle size={13} className="animate-spin text-[var(--brass)]" />
@@ -625,7 +627,7 @@ function OnboardingBox({
             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] ${
               status.step === "permissions"
                 ? "bg-[var(--brass)] text-[var(--on-brass)]"
-                : "border border-[var(--line)] text-[var(--text)]"
+                : "cs-edge  text-[var(--text)]"
             }`}
           >
             <ExternalLink size={12} />
@@ -645,7 +647,7 @@ function OnboardingBox({
         {status.step === "permissions" && onRecheck ? (
           <RippleButton
             onClick={onRecheck}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[11.5px] text-[var(--text)]"
+            className="inline-flex items-center gap-1 rounded-lg cs-edge  px-2.5 py-1.5 text-[11.5px] text-[var(--text)]"
           >
             <RefreshCw size={12} />
             {t(locale, "connectorsCheckAgain")}
@@ -714,7 +716,7 @@ function FeishuDetail({
   return (
     <div className="flex flex-col gap-2.5">
       {data?.feishu.enabled || view.configured ? (
-        <div className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2 text-[12px] text-[var(--text)]">
+        <div className="flex items-center gap-1.5 rounded-lg cs-edge  bg-[var(--panel-2)] px-2.5 py-2 text-[12px] text-[var(--text)]">
           <Check size={13} className="text-[var(--brass)]" />
           {t(locale, "connectorsFeishuConnected")}
           {data?.feishu.state?.ownerName ? (
@@ -760,7 +762,7 @@ function FeishuDetail({
           </button>
         </div>
       ) : (
-        <div className="flex flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-2.5">
+        <div className="flex flex-col gap-2 rounded-xl cs-edge  bg-[var(--panel-2)] p-2.5">
           <p className="text-[11.5px] leading-relaxed text-[var(--muted)]">
             {t(locale, "connectorsFeishuManualHint")}
           </p>
@@ -793,7 +795,7 @@ function FeishuDetail({
             </RippleButton>
             <RippleButton
               onClick={() => setShowManual(false)}
-              className="rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[12px] text-[var(--text)]"
+              className="rounded-lg cs-edge  px-2.5 py-1.5 text-[12px] text-[var(--text)]"
             >
               {t(locale, "connectorsCancel")}
             </RippleButton>
@@ -865,7 +867,7 @@ function MeegleDetail({
   return (
     <div className="flex flex-col gap-2.5">
       {view.configured ? (
-        <div className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-2.5 py-2 text-[12px] text-[var(--text)]">
+        <div className="flex items-center gap-1.5 rounded-lg cs-edge  bg-[var(--panel-2)] px-2.5 py-2 text-[12px] text-[var(--text)]">
           <Check size={13} className="text-[var(--brass)]" />
           {t(locale, "connectorsDone")}
           <span className="truncate text-[var(--muted)]">· {view.config.host}</span>
@@ -910,7 +912,7 @@ function MeegleDetail({
           <RippleButton
             disabled={busy}
             onClick={() => void start()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg cs-edge  px-2.5 py-1.5 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] disabled:opacity-50"
           >
             {busy ? <LoaderCircle size={13} className="animate-spin" /> : <MeegleIcon size={13} />}
             {t(locale, "connectorsManualConnect")}
@@ -1057,7 +1059,7 @@ function TokenDetail({
           <RippleButton
             disabled={busy}
             onClick={() => void save(false)}
-            className="rounded-lg border border-[var(--line)] px-2.5 py-2 text-[12px] text-[var(--text)]"
+            className="rounded-lg cs-edge  px-2.5 py-2 text-[12px] text-[var(--text)]"
           >
             {t(locale, "connectorsDisabledLabel")}
           </RippleButton>
@@ -1241,7 +1243,7 @@ function CustomConnectorModal({
         <div className="flex justify-end gap-1.5 pt-1">
           <RippleButton
             onClick={onClose}
-            className="rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[12px] text-[var(--text)]"
+            className="rounded-lg cs-edge  px-2.5 py-1.5 text-[12px] text-[var(--text)]"
           >
             {t(locale, "connectorsCancel")}
           </RippleButton>

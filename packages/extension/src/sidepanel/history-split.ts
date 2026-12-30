@@ -1,27 +1,32 @@
-export const HISTORY_SPLIT_LEFT_MIN = 140;
+export const HISTORY_SPLIT_LEFT_DEFAULT = 160;
+export const HISTORY_SPLIT_LEFT_MIN = 160;
 export const HISTORY_SPLIT_RIGHT_MIN = 200;
 export const HISTORY_SPLIT_HANDLE = 8;
-export const HISTORY_SPLIT_DEFAULT_RATIO = 0.42;
 const STORAGE_KEY = "opensider/automation-history-split-width";
 
+function bounds(containerWidth: number): { minLeft: number; maxLeft: number } {
+  const width = Math.max(0, containerWidth);
+  const available = Math.max(0, width - HISTORY_SPLIT_HANDLE);
+  const half = Math.floor(width * 0.5);
+  const minLeft = Math.min(HISTORY_SPLIT_LEFT_MIN, half);
+  const maxLeft = Math.max(minLeft, Math.min(half, Math.max(0, available - HISTORY_SPLIT_RIGHT_MIN)));
+  return { minLeft, maxLeft };
+}
+
 export function clampHistorySplitWidth(width: number, containerWidth: number): number {
-  const available = Math.max(0, containerWidth - HISTORY_SPLIT_HANDLE);
-  const minLeft = Math.min(HISTORY_SPLIT_LEFT_MIN, Math.max(0, available - HISTORY_SPLIT_RIGHT_MIN));
-  const maxLeft = Math.max(minLeft, available - HISTORY_SPLIT_RIGHT_MIN);
+  const { minLeft, maxLeft } = bounds(containerWidth);
   if (!Number.isFinite(width)) {
-    return Math.round(available * HISTORY_SPLIT_DEFAULT_RATIO);
+    return clampHistorySplitWidth(HISTORY_SPLIT_LEFT_DEFAULT, containerWidth);
   }
   return Math.min(maxLeft, Math.max(minLeft, Math.round(width)));
 }
 
 export function historySplitMinLeft(containerWidth: number): number {
-  const available = Math.max(0, containerWidth - HISTORY_SPLIT_HANDLE);
-  return Math.min(HISTORY_SPLIT_LEFT_MIN, Math.max(0, available - HISTORY_SPLIT_RIGHT_MIN));
+  return bounds(containerWidth).minLeft;
 }
 
 export function historySplitMaxLeft(containerWidth: number): number {
-  const available = Math.max(0, containerWidth - HISTORY_SPLIT_HANDLE);
-  return Math.max(historySplitMinLeft(containerWidth), available - HISTORY_SPLIT_RIGHT_MIN);
+  return bounds(containerWidth).maxLeft;
 }
 
 export function readHistorySplitWidth(): number | undefined {

@@ -955,13 +955,13 @@ export type FeishuReplayUpdate = {
 };
 
 export type HostToExt =
-  | { type: "hello"; workspace: string; agentPath: string; providerId?: string; version?: string }
+  | { type: "hello"; workspace: string; agentPath: string; providerId?: string; version?: string; uiStatePatch?: boolean }
   | { type: "ui.state"; state: Record<string, unknown> | null }
   // 镜像超过 Native Messaging 单帧上限时的切片形态（见 internal/host/uistate_wire.go）
   | { type: "ui.state"; index: number; total: number; data: string }
   /** 镜像落盘回执：`savedAt` 原样带回面板写的那份状态的时间戳，用来配对归档请求。 */
   | { type: "ui.state.saved"; savedAt?: string; ok?: boolean; error?: string }
-  | { type: "status"; state: HostStatusState; error?: string; providerId?: string }
+  | { type: "status"; state: HostStatusState; error?: string; providerId?: string; uiStatePatch?: boolean }
   | { type: "agents"; agents: AgentInfo[]; selectedId?: string }
   | { type: "agent.enableResult"; requestId: string; id: string; enabled: boolean; ok: boolean; error?: string }
   | { type: "agent.progress"; progress: AgentProgress }

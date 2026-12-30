@@ -213,11 +213,64 @@ try {
 }
 check("a chunked ui.state.set upload reaches the mirror file", saved);
 
+// ---------------------------------------------------------------- 3b. incremental patch
+const changedFirst = {
+  ...next.sessions[0],
+  updatedAt: "2026-09-18T10:05:00.000Z",
+  messages: [
+    { id: "patched", role: "assistant", content: [{ type: "text", text: "patched body" }], createdAt: next.savedAt },
+  ],
+};
+send({
+  type: "ui.state.set",
+  state: {
+    patch: true,
+    savedAt: "2026-09-18T10:05:00.000Z",
+    locale: "zh",
+    sessionOrder: next.sessions.map((session) => session.id),
+    sessions: [changedFirst],
+  },
+});
+let patched = false;
+try {
+  await waitFor(() => {
+    try {
+      return JSON.parse(readFileSync(mirror, "utf8")).savedAt === "2026-09-18T10:05:00.000Z";
+    } catch {
+      return false;
+    }
+  }, "the incremental patch to hit the mirror");
+  patched = true;
+} catch {
+  patched = false;
+}
+const indexAfterPatch = patched ? JSON.parse(readFileSync(mirror, "utf8")) : null;
+check(
+  "an incremental patch replaces settings and keeps every session in order",
+  Boolean(indexAfterPatch) &&
+    indexAfterPatch.locale === "zh" &&
+    indexAfterPatch.sessions.length === next.sessions.length &&
+    indexAfterPatch.sessions[0].id === next.sessions[0].id,
+  `sessions=${indexAfterPatch?.sessions?.length ?? "?"}`,
+);
+let changedBody;
+let untouchedBody;
+try {
+  changedBody = JSON.parse(readFileSync(join(home, "sessions", `${changedFirst.id}.json`), "utf8"));
+  untouchedBody = JSON.parse(readFileSync(join(home, "sessions", `${next.sessions[1].id}.json`), "utf8"));
+} catch {}
+check(
+  "the patch writes only the changed body and leaves the unchanged transcript",
+  changedBody?.messages?.[0]?.id === "patched" &&
+    untouchedBody?.messages?.[0]?.id === next.sessions[1].messages[0].id,
+  `changed=${changedBody?.messages?.[0]?.id ?? "?"} untouched=${untouchedBody?.messages?.[0]?.id ?? "?"}`,
+);
+
 // ---------------------------------------------------------------- 4. empty-state guard
 send({ type: "ui.state.set", state: { version: 1, savedAt: "2026-09-18T11:00:00.000Z", sessions: [] } });
 await new Promise((resolve) => setTimeout(resolve, 300));
 const guarded = JSON.parse(readFileSync(mirror, "utf8"));
-check("an empty state does not overwrite the mirror", guarded.savedAt === next.savedAt);
+check("an empty state does not overwrite the mirror", guarded.savedAt === "2026-09-18T10:05:00.000Z");
 
 host.kill("SIGTERM");
 const failed = results.filter((entry) => !entry.ok);

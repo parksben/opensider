@@ -80,6 +80,9 @@ func Save(state map[string]any) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	path := paths.UIStatePath()
+	if patch, _ := state["patch"].(bool); patch {
+		return savePatch(path, state)
+	}
 	existing, hashes, err := loadSplit(path)
 	if err != nil {
 		return err

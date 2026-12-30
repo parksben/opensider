@@ -42,7 +42,7 @@ export function PermissionBar({
 }) {
   if (permission) {
     return (
-      <section className="mb-2 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5">
+      <section className="mb-2 rounded-lg cs-edge  bg-[var(--panel-2)] px-3 py-2.5">
         <div className="mb-2 flex items-start gap-2 text-[12.5px]">
           <ShieldAlert size={14} className="mt-0.5 shrink-0 text-[var(--brass)]" />
           <HitlBody>
@@ -54,7 +54,7 @@ export function PermissionBar({
             <RippleButton
               key={option.optionId}
               onClick={() => onPermission(option.optionId)}
-              className="rounded-md border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1 text-[12px] hover:border-[var(--brass)]"
+              className="rounded-md cs-edge  bg-[var(--panel)] px-2.5 py-1 text-[12px] hover:bg-[var(--hover)] active:bg-[var(--hover-strong)]"
             >
               {option.name}
             </RippleButton>
@@ -70,7 +70,7 @@ export function PermissionBar({
 
   if (plan) {
     return (
-      <section className="mb-2 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5">
+      <section className="mb-2 rounded-lg cs-edge  bg-[var(--panel-2)] px-3 py-2.5">
         <div className="mb-1 text-[15px] font-medium tracking-tight">{plan.name || t(locale, "plan")}</div>
         <HitlBody>
           {plan.overview ? <p className="mb-2 text-[12px] text-[var(--muted)]">{plan.overview}</p> : null}
@@ -86,7 +86,7 @@ export function PermissionBar({
           </RippleButton>
           <RippleButton
             onClick={() => onPlan(false)}
-            className="rounded-md border border-[var(--line)] px-2.5 py-1 text-[12px]"
+            className="rounded-md cs-edge  px-2.5 py-1 text-[12px]"
           >
             {t(locale, "reject")}
           </RippleButton>
@@ -109,7 +109,7 @@ function QuestionForm({
 }) {
   return (
     <form
-      className="mb-2 rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2.5"
+      className="mb-2 rounded-lg cs-edge  bg-[var(--panel-2)] px-3 py-2.5"
       onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);

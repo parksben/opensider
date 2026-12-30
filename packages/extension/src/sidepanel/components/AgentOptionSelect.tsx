@@ -90,7 +90,7 @@ export function AgentOptionSelect({
         ))}
       </button>
       {open ? (
-        <div className="absolute right-0 bottom-full z-[80] mb-1.5 w-48 rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl">
+        <div className="absolute right-0 bottom-full z-[80] mb-1.5 w-48 rounded-lg cs-edge  bg-[var(--panel)] py-1 shadow-xl">
           <p className="px-2.5 py-1 text-[11px] text-[var(--muted)]">{displayName(option.name || option.id)}</p>
           {values.map((value) => {
             const active = value.id === current.id;

@@ -77,9 +77,9 @@ export function SystemPermissionsPanel({
   const label = (key: MessageKey) => t(locale, key);
   const busy = loading || connecting;
   const secondaryButtonClass =
-    "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:border-[color-mix(in_oklab,var(--brass)_40%,var(--line))] hover:bg-[var(--hover)] disabled:cursor-default disabled:opacity-50";
+    "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md cs-edge  bg-[color-mix(in_oklab,var(--panel-2)_45%,transparent)] px-2.5 text-[12px] text-[var(--text)] transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] disabled:cursor-default disabled:opacity-50";
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-3">
+    <section className="flex flex-col gap-3 rounded-xl cs-edge  bg-[var(--panel)] px-3.5 py-3">
       <div className="flex min-h-8 items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[12px] text-[var(--muted)]">
           <ShieldCheck size={13} className="shrink-0 text-[var(--brass)]" />
@@ -138,7 +138,7 @@ export function SystemPermissionsPanel({
             );
           })}
           {report.note ? (
-            <p className="m-0 mt-0.5 border-t border-[var(--line)] pt-2.5 text-[11px] leading-relaxed text-[var(--muted)]">
+            <p className="m-0 mt-0.5 cs-edge-t  pt-2.5 text-[11px] leading-relaxed text-[var(--muted)]">
               {report.note}
             </p>
           ) : null}

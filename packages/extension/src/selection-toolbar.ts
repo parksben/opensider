@@ -182,21 +182,21 @@ function styleText(): string {
     }
     .bar {
       display: flex; align-items: center; gap: 2px; padding: 4px;
-      background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
-      box-shadow: 0 8px 24px rgba(0,0,0,.28);
+      background: var(--panel); border-radius: 999px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.28), inset 0 0 0 0.5px var(--line);
     }
     .brand { width: 16px; height: 16px; margin: 0 4px; opacity: .9; }
     .action {
       display: flex; align-items: center; gap: 6px; padding: 5px 10px;
-      border: 0; background: transparent; color: var(--muted); cursor: pointer;
+      border: 0; background: transparent; color: var(--muted); cursor: default;
       border-radius: 999px; font: inherit; white-space: nowrap;
     }
     .action:hover { background: var(--hover); color: var(--text); }
     .action[data-active="1"] { background: var(--hover); color: var(--text); }
     .action svg { display: block; }
     .result {
-      display: none; background: var(--panel); border: 1px solid var(--line);
-      border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.3); overflow: hidden;
+      display: none; background: var(--panel);
+      border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.3), inset 0 0 0 0.5px var(--line); overflow: hidden;
     }
     .result[data-open="1"] { display: block; }
     .result iframe { display: block; border: 0; width: 100%; background: transparent; }

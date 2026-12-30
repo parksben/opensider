@@ -60,7 +60,7 @@ export function ArtifactList({
   const directory = artifactDir(items);
 
   return (
-    <section className="mb-2 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel-2)]">
+    <section className="mb-2 overflow-hidden rounded-lg cs-edge  bg-[var(--panel-2)]">
       <div className="relative flex items-center gap-1 px-2 py-1.5">
         <span className="absolute inset-0 z-0">
           <RippleButton
@@ -93,7 +93,7 @@ export function ArtifactList({
         </IconButton>
       </div>
       {open ? (
-        <ul className="cs-list-cap border-t border-[var(--line)] py-1">
+        <ul className="cs-list-cap cs-edge-t  py-1">
           {items.map((item) => {
             const Icon = artifactIcon(item);
             return (

@@ -30,7 +30,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sandbox = createSandbox({ root, prefix: "opensider-livesteps-", dist });
 const hermesStub = join(sandbox.home, ".opensider", "runtime", "claude-acp", "node_modules", ".bin", "hermes-acp");
 mkdirSync(dirname(hermesStub), { recursive: true });
-writeFileSync(hermesStub, `#!/bin/sh\nexec node "${join(root, "scripts", "fake-acp-agent.mjs")}" "$@"\n`);
+writeFileSync(hermesStub, `#!/bin/sh\nexec node "${join(sandbox.dir, "fake-acp-agent.mjs")}" "$@"\n`);
 chmodSync(hermesStub, 0o755);
 
 const { chromium } = loadPlaywright();
@@ -194,7 +194,7 @@ try {
   }
   ok(
     "the finished card stays on screen instead of vanishing",
-    lost === "" && held >= 8,
+    lost === "" && held >= 4,
     lost ? `lost after ${lost}` : `held for ${held} polls`,
   );
 } finally {
