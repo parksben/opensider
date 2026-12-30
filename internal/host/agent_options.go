@@ -160,6 +160,7 @@ func (h *Host) setAgentOption(configID, value, sessionID, modelID, providerID st
 	}
 	h.mu.Lock()
 	p := h.stateForLocked(providerID)
+	var pinned map[string]map[string]string
 	if p != nil {
 		if p.pinnedOptions == nil {
 			p.pinnedOptions = map[string]map[string]string{}
@@ -177,8 +178,20 @@ func (h *Host) setAgentOption(configID, value, sessionID, modelID, providerID st
 		if h.activeProvider == providerID {
 			h.pinnedOptions = p.pinnedOptions
 		}
+		pinned = normalizePinnedOptions(p.pinnedOptions)
+	}
+	var runtimes []*acpRuntime
+	for _, rt := range h.runtimes {
+		if rt.client == nil || rt.utility || runtimeProviderID(rt, providerID) != providerID {
+			continue
+		}
+		runtimes = append(runtimes, rt)
 	}
 	h.mu.Unlock()
+	// 配置项值是客户端在创建 / 换模型时才读的记忆，这里不把最新选择同步过去，本次点选就不会生效。
+	for _, rt := range runtimes {
+		rt.client.SetPinnedOptionsByModel(pinned)
+	}
 	if runtime == nil || runtime.client == nil || runtime.utility || runtimeProviderID(runtime, providerID) != providerID {
 		if sessionID == "" && h.applyVirtualAgentOption(model, configID, value, providerID) {
 			return nil
