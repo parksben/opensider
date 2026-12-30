@@ -39,6 +39,8 @@ const context = await launchSandbox(chromium, {
   sandbox,
   env: {
     FAKE_ACP_TRACE: sandbox.tracePath,
+    // The daemon prepends the identity preamble, so the draft sits past the 200-char trace cut.
+    FAKE_ACP_TRACE_FULL: "1",
     FAKE_ACP_CHUNKS: "20",
     FAKE_ACP_CHUNK_MS: "200",
   },

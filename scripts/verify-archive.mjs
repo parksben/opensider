@@ -53,22 +53,45 @@ try {
     await page.locator('[contenteditable="true"]').waitFor({ state: "visible", timeout: 40_000 });
     return page;
   };
+  // The panel keeps transcripts in its local IndexedDB state cache (the Host mirror only
+  // holds metadata), so the active state is read from the panel itself.
   const readState = () =>
-    worker.evaluate(async () => (await chrome.storage.local.get("opensider/state"))["opensider/state"]);
+    panel.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("opensider-ui", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("state");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        return await new Promise((resolve, reject) => {
+          const transaction = db.transaction("state", "readonly");
+          const request = transaction.objectStore("state").get("current");
+          transaction.oncomplete = () => resolve(request.result);
+          transaction.onerror = () => reject(transaction.error);
+        });
+      } finally {
+        db.close();
+      }
+    });
+  const waitForState = async (predicate, attempts = 120) => {
+    for (let i = 0; i < attempts; i += 1) {
+      const state = await readState().catch(() => undefined);
+      if (state && predicate(state)) return state;
+      await sleep(250);
+    }
+    return readState().catch(() => undefined);
+  };
 
   let panel = await openPanel();
-  let state = await readState();
-  let old1;
-  for (let i = 0; i < 120; i += 1) {
-    await sleep(250);
-    state = await readState();
-    old1 = state.sessions.find((session) => session.id === "old1");
-    if (old1?.archivedAt) break;
-  }
-  const selected = state.sessions.find((session) => session.id === "sel");
+  let state = await waitForState(
+    (current) => current.sessions.some((session) => session.id === "old1" && session.archivedAt),
+  );
+  const old1 = state?.sessions.find((session) => session.id === "old1");
+  const selected = state?.sessions.find((session) => session.id === "sel");
   ok("old sessions are archived automatically", Boolean(old1?.archivedAt), JSON.stringify(old1 && { archivedAt: old1.archivedAt, messages: old1.messages.length }));
-  ok("archived sessions keep no body in the active state", old1?.messages.length === 0);
-  ok("the selected session stays active", !selected?.archivedAt && selected?.messages.length === 1);
+  ok("archived sessions keep no body in the active state", old1?.messages.length === 0, `${old1?.messages.length} messages`);
+  ok("the selected session stays active", !selected?.archivedAt && selected?.messages.length === 1, JSON.stringify(selected && { archivedAt: selected.archivedAt, messages: selected.messages.length }));
 
   const bodyFile = join(sandbox.home, ".opensider", "sessions", "old1.json");
   ok("the transcript file is kept on disk", existsSync(bodyFile));
@@ -82,23 +105,21 @@ try {
   panel = await openPanel();
   await sleep(3000);
   state = await readState();
-  const reopened = state.sessions.find((session) => session.id === "old1");
-  ok("reopening keeps the archived session without its body", Boolean(reopened?.archivedAt) && reopened?.messages.length === 0);
+  const reopened = state?.sessions.find((session) => session.id === "old1");
+  ok("reopening keeps the archived session without its body", Boolean(reopened?.archivedAt) && reopened?.messages.length === 0, JSON.stringify(reopened && { archivedAt: reopened.archivedAt, messages: reopened.messages.length }));
 
   // The archived group is collapsed by default; open it and restore the conversation.
   await panel.getByRole("button", { name: /Archived/ }).first().click();
   await sleep(300);
-  await panel.getByRole("button", { name: /old one/ }).first().click();
-  let restored;
-  for (let i = 0; i < 60; i += 1) {
-    await sleep(250);
-    state = await readState();
-    restored = state.sessions.find((session) => session.id === "old1");
-    if (restored && !restored.archivedAt && restored.messages.length === 1) break;
-  }
+  await panel.getByRole("button", { name: /old1|old one/ }).first().click();
+  state = await waitForState((current) => {
+    const restored = current.sessions.find((session) => session.id === "old1");
+    return Boolean(restored && !restored.archivedAt && restored.messages.length === 1);
+  }, 60);
+  const restored = state?.sessions.find((session) => session.id === "old1");
   ok("restoring brings the body back", Boolean(restored && !restored.archivedAt), JSON.stringify(restored && { archivedAt: restored.archivedAt, messages: restored.messages.length }));
   ok("restored session keeps its message", restored?.messages.length === 1);
-  ok("restoring selects the conversation", state.selectedId === "old1", String(state.selectedId));
+  ok("restoring selects the conversation", state?.selectedId === "old1", String(state?.selectedId));
 } finally {
   await context.close().catch(() => undefined);
 }

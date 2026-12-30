@@ -147,15 +147,16 @@ try {
   await panel.locator('[contenteditable="true"]').waitFor({ state: "visible", timeout: 60_000 });
   ok("the panel opened", true);
 
-  const failedLoad = await waitTrace((entry) => entry.event === "load_failed", 20_000);
-  ok(
-    "session/load was refused (the old ACP session is gone)",
-    Boolean(failedLoad),
-    JSON.stringify(failedLoad ?? {}),
-  );
-  // The panel applies the host's `session` reply (created:true) before the next send; give
-  // the round trip a beat so the test does not race the fix it is testing.
+  // Every turn runs in a fresh ACP process owned by the connector daemon, so reopening an
+  // old conversation must not depend on `session/load`; the transcript itself is the context.
   await sleep(1200);
+  const restoredText = await panel.evaluate(() => document.body.innerText);
+  ok(
+    "the panel shows the seeded transcript",
+    restoredText.includes("seeded prior question") && restoredText.includes("seeded prior answer"),
+  );
+  const loadEvents = traceEvents().filter((entry) => entry.event === "load_failed" || entry.event === "load");
+  ok("reopening does not depend on ACP session/load", loadEvents.length === 0, JSON.stringify(loadEvents[0] ?? {}));
 
   const composer = panel.locator('[contenteditable="true"]');
   await composer.click();

@@ -30,6 +30,9 @@ const context = await launchSandbox(chromium, {
     FAKE_ACP_CHUNKS: String(CHUNKS),
     FAKE_ACP_CHUNK_MS: String(CHUNK_MS),
     FAKE_ACP_TRACE: tracePath,
+    // The daemon runs a fresh ACP process per turn; the file keeps turn labels monotonic.
+    FAKE_ACP_TURN_FILE: join(sandbox.dir, "turn-counter"),
+    FAKE_ACP_TRACE_FULL: "1",
     // Lets a run exercise an agent that keeps going for a while after session/cancel:
     //   FAKE_ACP_IGNORE_CANCEL_MS=1500 node scripts/verify-queue-send-now.mjs
     ...(process.env.FAKE_ACP_IGNORE_CANCEL_MS
@@ -78,20 +81,28 @@ try {
     throw new Error(`timed out waiting for ${JSON.stringify(needle)}`);
   };
 
-  // 1. Connect to the fake agent through the onboarding screen (otherwise the panel may
-  // auto-connect to whatever real CLI is installed here first).
-  const agentButton = panel.getByRole("button", { name: "GitHub Copilot" });
+  // 1. Connect to the fake agent. Current panels auto-connect to the detected agent and open
+  // the conversation directly; the onboarding agent button only appears when they do not.
+  let connected = true;
   try {
-    await agentButton.click({ timeout: 20_000 });
+    await composer.waitFor({ state: "visible", timeout: 8_000 });
   } catch {
-    console.log(`--- panel text ---\n${await bodyTextRaw(panel)}\n------------------`);
-    throw new Error("could not find the agent button; see the panel text above");
+    connected = false;
   }
-  try {
-    await composer.waitFor({ state: "visible", timeout: 30_000 });
-  } catch {
-    console.log(`--- panel text ---\n${await bodyTextRaw(panel)}\n------------------`);
-    throw new Error("the composer never appeared; see the panel text above");
+  if (!connected) {
+    const agentButton = panel.getByRole("button", { name: "GitHub Copilot" });
+    try {
+      await agentButton.click({ timeout: 20_000 });
+    } catch {
+      console.log(`--- panel text ---\n${await bodyTextRaw(panel)}\n------------------`);
+      throw new Error("could not find the agent button; see the panel text above");
+    }
+    try {
+      await composer.waitFor({ state: "visible", timeout: 30_000 });
+    } catch {
+      console.log(`--- panel text ---\n${await bodyTextRaw(panel)}\n------------------`);
+      throw new Error("the composer never appeared; see the panel text above");
+    }
   }
   ok("the sidepanel connected to the fake agent", true);
 
@@ -196,16 +207,16 @@ try {
   const streamed = (text.match(/T1\.\d+/g) ?? []).length;
   ok("the interrupted first turn stopped before completion", streamed < CHUNKS, `${streamed}/${CHUNKS} chunks`);
 
-  // 7. The Host should have logged exactly the immediate-send interrupt path.
+  // 7. The daemon should have logged the panel prompt carrying interrupt=true.
   let logged = false;
   try {
-    logged = execFileSync("grep", ["-r", "prompt interrupt requested", join(sandbox.home, ".opensider")], {
+    logged = execFileSync("grep", ["-r", "panel prompt", join(sandbox.home, ".opensider")], {
       encoding: "utf8",
-    }).includes("prompt interrupt requested");
+    }).includes("interrupt=true");
   } catch {
     logged = false;
   }
-  ok("the host logged an interrupt", logged);
+  ok("the daemon logged the immediate-send interrupt", logged);
 
   const failed = results.filter((result) => !result.ok);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

@@ -71,7 +71,7 @@
 // and traces which session each one ran on (the whole point: it must NOT be the chat's):
 //   - a prompt starting with "Translate the text below into" -> "[translated] <text>"
 //   - a prompt starting with "Search the web for the query below" -> a small Markdown block
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -629,7 +629,19 @@ async function runSteps(id, label) {
 }
 
 async function runPrompt(id, text) {
-  turn += 1;
+  // The daemon starts a fresh ACP process per turn, so an in-process counter would label every
+  // turn 1. FAKE_ACP_TURN_FILE shares the counter across processes for multi-turn checks
+  // (title summaries keep their own label: they never touch the transcript).
+  const titlePrompt = /^Write a concise title/.test(text.trimStart());
+  const turnFile = process.env.FAKE_ACP_TURN_FILE ?? "";
+  if (turnFile && !titlePrompt) {
+    let previous = 0;
+    if (existsSync(turnFile)) previous = Number.parseInt(readFileSync(turnFile, "utf8").trim(), 10) || 0;
+    turn = previous + 1;
+    writeFileSync(turnFile, String(turn));
+  } else {
+    turn += 1;
+  }
   const label = turn;
   cancelledAt = 0;
   const outputFile = process.env.FAKE_ACP_OUTPUT_FILE ?? "";

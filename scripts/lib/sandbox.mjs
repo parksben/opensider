@@ -149,6 +149,9 @@ export async function launchSandbox(chromium, { dist, sandbox, env = {} }) {
   return chromium.launchPersistentContext(sandbox.profile, {
     headless: !HEADED,
     executablePath: cachedChromium(),
+    // Extension pages ship a strict CSP (`script-src 'self'`); Playwright's waitForFunction
+    // evaluates through eval in the page world, which that CSP rejects.
+    bypassCSP: true,
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
     env: { ...process.env, ...env },
   });
@@ -156,9 +159,20 @@ export async function launchSandbox(chromium, { dist, sandbox, env = {} }) {
 
 /** The service worker, waiting for it if this is the first launch. */
 export async function waitForWorker(context, timeout = 30_000) {
-  const [worker] = context.serviceWorkers();
-  if (worker) return worker;
-  return context.waitForEvent("serviceworker", { timeout });
+  const existing = context.serviceWorkers();
+  const worker = existing[0] ?? (await context.waitForEvent("serviceworker", { timeout }));
+  // Playwright can attach to the worker before the extension APIs are injected; evaluating
+  // `chrome.*` too early throws "chrome is not defined", so wait until the APIs are there.
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try {
+      if (await worker.evaluate(() => typeof chrome !== "undefined")) return worker;
+    } catch {
+      // The worker may still be booting; keep polling until the deadline.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("the extension service worker never exposed the chrome APIs");
 }
 
 export function check(name, ok, detail = "", results = []) {
