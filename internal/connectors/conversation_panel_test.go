@@ -119,3 +119,63 @@ func TestPanelConversationCancelDropsQueue(t *testing.T) {
 		t.Fatal("panel active task was not cancelled")
 	}
 }
+
+func TestPanelConversationDuplicateDeliveryIsIdempotent(t *testing.T) {
+	setupTestHome(t)
+	disableAllAgentsForTest(t)
+	d := NewDaemon()
+	// Hold the queue so the first task stays queued while the duplicate arrives.
+	q := d.queueFor("local-dup")
+	q.mu.Lock()
+	q.running = true
+	q.mu.Unlock()
+	req := PanelConversationRequest{SessionID: "local-dup", MessageID: "dup-1", Text: "hello"}
+	first, err := d.submitPanelConversation(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first["queued"] != true {
+		t.Fatalf("first prompt should queue behind the busy turn: %v", first)
+	}
+	second, err := d.submitPanelConversation(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second["duplicate"] != true {
+		t.Fatalf("duplicate delivery was not recognised: %v", second)
+	}
+	q.mu.Lock()
+	items := len(q.items)
+	q.running = false
+	q.items = nil
+	q.mu.Unlock()
+	if items != 1 {
+		t.Fatalf("duplicate queued %d tasks, want 1", items)
+	}
+}
+
+func TestPanelChannelPromptDoesNotJournalUserMessage(t *testing.T) {
+	setupTestHome(t)
+	disableAllAgentsForTest(t)
+	d := NewDaemon()
+	if err := AppendJournal("local-channel", JournalEvent{Type: "message", ID: "u1", Role: "user", Text: "earlier"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendJournal("local-channel", JournalEvent{Type: "message", ID: "u1-assistant", Role: "assistant", Text: "answer"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.submitPanelConversation(PanelConversationRequest{
+		SessionID: "local-channel", MessageID: "nudge-1", Text: "continue", Channel: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events := waitJournal(t, "local-channel", 3)
+	for _, event := range events {
+		if event.ID == "nudge-1" {
+			t.Fatalf("channel prompt leaked into the journal: %#v", events)
+		}
+	}
+	if events[len(events)-1].ID != "nudge-1-assistant" {
+		t.Fatalf("channel turn did not journal its reply: %#v", events)
+	}
+}
