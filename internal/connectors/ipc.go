@@ -94,11 +94,24 @@ func (s *IPCServer) handleConn(conn net.Conn, writer *ipcWriter) {
 			_ = writer.write(IPCMessage{Type: "response", ID: req.ID, OK: true})
 			continue
 		}
-		resp := s.handler(req)
-		resp.Type = "response"
-		resp.ID = req.ID
-		_ = writer.write(resp)
+		// One goroutine per request: a handler that waits on user input, a lock or an
+		// active turn must never stall unrelated commands (especially cancel) sharing
+		// this connection. Responses are matched by ID, so order is irrelevant.
+		go s.serveRequest(writer, req)
 	}
+}
+
+func (s *IPCServer) serveRequest(writer *ipcWriter, req IPCMessage) {
+	resp := IPCMessage{Type: "response", ID: req.ID}
+	defer func() {
+		if rec := recover(); rec != nil {
+			resp = IPCMessage{Type: "response", ID: req.ID, Error: fmt.Sprintf("daemon request failed: %v", rec)}
+		}
+		_ = writer.write(resp)
+	}()
+	resp = s.handler(req)
+	resp.Type = "response"
+	resp.ID = req.ID
 }
 
 func (s *IPCServer) Broadcast(event string, payload any) {

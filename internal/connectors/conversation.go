@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/parksben/opensider/internal/log"
 	"github.com/parksben/opensider/internal/paths"
 	"os"
 	"path/filepath"
@@ -26,6 +28,7 @@ type PanelConversationRequest struct {
 	Attachments  []JournalAttachment `json:"attachments"`
 	Reset        bool                `json:"reset"`
 	Revision     int64               `json:"revision"`
+	Interrupt    bool                `json:"interrupt"`
 }
 
 func replaceConversationJournal(sessionID string, events []JournalEvent) error {
@@ -53,6 +56,9 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	_, profile, err := d.feishuConnector()
 	if err != nil {
 		return nil, err
+	}
+	if req.Interrupt && !req.Reset {
+		d.interruptConversation(req.SessionID)
 	}
 	d.groupMu.Lock()
 	defer d.groupMu.Unlock()
@@ -186,7 +192,8 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 		d.cancelSessionInteractions(req.SessionID)
 		d.broadcastEvent("feishu.historyReset", map[string]any{"sessionId": req.SessionID, "revision": revision, "messages": events})
 	}
-	return map[string]any{"revision": revision, "queued": queued}, nil
+	log.Log(fmt.Sprintf("connectors: panel prompt session=%s message=%s queued=%t interrupt=%t", req.SessionID, req.MessageID, queued, req.Interrupt))
+	return map[string]any{"revision": revision, "queued": queued, "interrupt": req.Interrupt}, nil
 }
 
 func (d *Daemon) cancelSessionInteractions(sessionID string) {

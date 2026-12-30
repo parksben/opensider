@@ -484,9 +484,23 @@ func (d *Daemon) handleGroupMessage(profile string, event map[string]any, messag
 	}
 	if !mentionsBot {
 		if binding.MembersCheckedAt == 0 || time.Since(time.UnixMilli(binding.MembersCheckedAt)) > 30*time.Second {
-			_ = d.refreshBindingMembersLocked(state, binding, profile, true)
-			if err := SaveFeishuState(state); err != nil {
-				log.Log("connectors: save state failed: " + err.Error())
+			// Fetch members outside groupMu so a slow lark-cli call cannot block panel commands.
+			memberChatID := binding.ChatID
+			d.groupMu.Unlock()
+			members, fetchErr := ChatMembersList(profile, memberChatID)
+			d.groupMu.Lock()
+			if fetchErr != nil {
+				log.Log("connectors: refresh members failed: " + fetchErr.Error())
+			} else if fresh, loadErr := LoadFeishuState(); loadErr == nil {
+				if refreshed := BindingByChat(fresh, chatID); refreshed != nil {
+					d.applyBindingMembers(refreshed, members, profile, true)
+					if err := SaveFeishuState(fresh); err != nil {
+						log.Log("connectors: save state failed: " + err.Error())
+					} else {
+						state = fresh
+						binding = refreshed
+					}
+				}
 			}
 		}
 	}
@@ -620,6 +634,13 @@ func (d *Daemon) refreshBindingMembersLocked(state *FeishuState, binding *Feishu
 	if err != nil {
 		return err
 	}
+	d.applyBindingMembers(binding, members, profile, notify)
+	return nil
+}
+
+// applyBindingMembers writes a fetched member snapshot onto the binding. The network fetch
+// happens before this call so a slow lark-cli request never runs under groupMu.
+func (d *Daemon) applyBindingMembers(binding *FeishuBinding, members ChatMembers, profile string, notify bool) {
 	wasMulti := binding.MemberCount > 1
 	binding.Humans = make([]string, 0, len(members.Users))
 	binding.HumanNames = make(map[string]string, len(members.Users))
@@ -639,7 +660,8 @@ func (d *Daemon) refreshBindingMembersLocked(state *FeishuState, binding *Feishu
 	isMulti := binding.MemberCount > 1
 	if isMulti && !binding.MultiUserNotified && notify {
 		binding.MultiUserNotified = true
-		d.sendMultiUserNotice(profile, binding)
+		chatID := binding.ChatID
+		go d.sendMultiUserNotice(profile, &FeishuBinding{ChatID: chatID})
 	} else if !isMulti {
 		binding.MultiUserNotified = false
 	}
@@ -650,7 +672,6 @@ func (d *Daemon) refreshBindingMembersLocked(state *FeishuState, binding *Feishu
 			"binding":   binding,
 		})
 	}
-	return nil
 }
 
 func (d *Daemon) sendMultiUserNotice(profile string, binding *FeishuBinding) {
@@ -670,6 +691,11 @@ func (d *Daemon) handleMemberEvent(event map[string]any) {
 	if chatID == "" {
 		return
 	}
+	members, err := ChatMembersList(profile, chatID)
+	if err != nil {
+		log.Log("connectors: refresh members failed: " + err.Error())
+		return
+	}
 	d.groupMu.Lock()
 	defer d.groupMu.Unlock()
 	state, err := LoadFeishuState()
@@ -680,10 +706,7 @@ func (d *Daemon) handleMemberEvent(event map[string]any) {
 	if binding == nil {
 		return
 	}
-	if err := d.refreshBindingMembersLocked(state, binding, profile, true); err != nil {
-		log.Log("connectors: refresh members failed: " + err.Error())
-		return
-	}
+	d.applyBindingMembers(binding, members, profile, true)
 	_ = SaveFeishuState(state)
 }
 
@@ -842,21 +865,23 @@ func (d *Daemon) repairExternalBindingsLocked(state *FeishuState) bool {
 }
 
 func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bool) ([]map[string]any, error) {
-	d.groupMu.Lock()
-	defer d.groupMu.Unlock()
+	// Network calls run outside groupMu: the periodic poll must never block panel sends
+	// or cancellation while lark-cli is slow.
 	chats, err := ChatList(profile)
 	if err != nil {
 		return nil, err
 	}
+	bot := d.ensureBotIdentity(profile)
 	live := map[string]ChatInfo{}
 	for _, chat := range chats {
 		live[chat.ID] = chat
 	}
+	d.groupMu.Lock()
 	state, err := LoadFeishuState()
 	if err != nil {
+		d.groupMu.Unlock()
 		return nil, err
 	}
-	bot := d.ensureBotIdentity(profile)
 	removed := []map[string]any{}
 	changed := d.repairExternalBindingsLocked(state)
 	now := time.Now().UnixMilli()
@@ -910,20 +935,60 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 			binding.UpdatedAt = now
 			changed = true
 		}
+	}
+	refresh := []string{}
+	for chatID, binding := range state.Bindings {
+		if binding == nil {
+			continue
+		}
+		if _, ok := live[chatID]; !ok {
+			continue
+		}
 		if forceMembers || binding.MembersCheckedAt == 0 || time.Since(time.UnixMilli(binding.MembersCheckedAt)) > 2*time.Minute {
-			if err := d.refreshBindingMembersLocked(state, binding, profile, true); err != nil {
-				log.Log("connectors: refresh members failed: " + err.Error())
-			} else {
-				changed = true
-			}
+			refresh = append(refresh, chatID)
 		}
 	}
 	if changed {
 		if err := SaveFeishuState(state); err != nil {
+			d.groupMu.Unlock()
 			return removed, err
 		}
 	}
-	d.broadcastEvent("feishu.bindings", map[string]any{"bindings": bindingsSlice(state)})
+	snapshot := bindingsSlice(state)
+	d.groupMu.Unlock()
+
+	members := map[string]ChatMembers{}
+	for _, chatID := range refresh {
+		list, err := ChatMembersList(profile, chatID)
+		if err != nil {
+			log.Log("connectors: refresh members failed: " + err.Error())
+			continue
+		}
+		members[chatID] = list
+	}
+	if len(members) > 0 {
+		d.groupMu.Lock()
+		if latest, loadErr := LoadFeishuState(); loadErr == nil {
+			updated := false
+			for chatID, list := range members {
+				binding := latest.Bindings[chatID]
+				if binding == nil {
+					continue
+				}
+				d.applyBindingMembers(binding, list, profile, true)
+				updated = true
+			}
+			if updated {
+				if err := SaveFeishuState(latest); err != nil {
+					log.Log("connectors: save state failed: " + err.Error())
+				} else {
+					snapshot = bindingsSlice(latest)
+				}
+			}
+		}
+		d.groupMu.Unlock()
+	}
+	d.broadcastEvent("feishu.bindings", map[string]any{"bindings": snapshot})
 	return removed, nil
 }
 
@@ -1283,7 +1348,7 @@ func (d *Daemon) processTask(task *chatTask) {
 	if task.Kind == "group" {
 		d.seedLegacyPanelHistory(task.SessionID)
 	}
-	taskCtx, active := d.beginActiveTask(task.ChatID, d.ctx)
+	taskCtx, active := d.beginActiveTaskFor(task.ChatID, task.SessionID, task.MessageID, d.ctx)
 	defer d.endActiveTask(task.ChatID, active)
 	_, profile, err := d.feishuConnector()
 	if err != nil {

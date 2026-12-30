@@ -365,8 +365,13 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 	}
 	store := h.ensureConnectorStore()
 	switch command {
-	case "feishu.interactions", "feishu.interactionReply", "feishu.executionConfig", "feishu.panelPrompt":
+	case "feishu.interactions", "feishu.interactionReply", "feishu.executionConfig":
 		data, err := h.connectorDaemonCall(command, payload, 10*time.Second)
+		h.sendConnectorResult(requestID, command, data, err)
+		return nil
+	case "feishu.panelPrompt":
+		// Interrupting a running Feishu turn waits for it to wind down before queueing.
+		data, err := h.connectorDaemonCall(command, payload, 25*time.Second)
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
 	case "state":
@@ -596,7 +601,7 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
 	case "feishu.mainPrompt":
-		data, err := h.connectorDaemonCall("feishu.mainPrompt", payload, 10*time.Second)
+		data, err := h.connectorDaemonCall("feishu.mainPrompt", payload, 20*time.Second)
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
 	case "feishu.mainRewind":
@@ -607,7 +612,8 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
 	case "feishu.mainCancel":
-		data, err := h.connectorDaemonCall("feishu.mainCancel", payload, 10*time.Second)
+		// The panel waits for this acknowledgement (waitMs) before clearing its turn state.
+		data, err := h.connectorDaemonCall("feishu.mainCancel", payload, 20*time.Second)
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
 	default:

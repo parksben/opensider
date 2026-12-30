@@ -58,15 +58,20 @@ type chatTask struct {
 }
 
 type chatQueue struct {
-	mu      sync.Mutex
-	running bool
-	items   []*chatTask
+	mu       sync.Mutex
+	running  bool
+	draining bool
+	items    []*chatTask
 }
 
 type activeChatTask struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	silent bool
+	cancel    context.CancelFunc
+	done      chan struct{}
+	silent    bool
+	key       string
+	sessionID string
+	messageID string
+	startedAt time.Time
 }
 
 type Daemon struct {
@@ -144,6 +149,7 @@ func RunDaemon() int {
 	d.server = server
 	d.restartFeishu()
 	d.broadcastStatus()
+	go d.queueWatchdog(d.ctx)
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	<-sigCh
@@ -681,18 +687,12 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 	case "feishu.mainCancel":
 		var payload struct {
 			SessionID string `json:"sessionId"`
+			ChatKey   string `json:"chatKey"`
+			DropQueue *bool  `json:"dropQueued"`
+			WaitMs    int    `json:"waitMs"`
 		}
 		_ = decodeData(req.Payload, &payload)
-		key := FeishuMainSessionID
-		if sessionID := strings.TrimSpace(payload.SessionID); sessionID != "" && sessionID != FeishuMainSessionID {
-			if state, err := LoadFeishuState(); err == nil {
-				if b := BindingBySession(state, sessionID); b != nil {
-					key = b.ChatID
-				}
-			}
-		}
-		active := d.cancelActiveTask(key, false)
-		return IPCMessage{OK: true, Data: encodeData(map[string]any{"cancelled": active != nil})}
+		return IPCMessage{OK: true, Data: encodeData(d.cancelConversation(payload.SessionID, payload.ChatKey, payload.DropQueue, payload.WaitMs))}
 	case "feishu.mainRewind":
 		var payload struct {
 			SessionID     string `json:"sessionId"`
@@ -1136,8 +1136,12 @@ func (d *Daemon) enqueueTaskLocked(task *chatTask) {
 }
 
 func (d *Daemon) beginActiveTask(key string, parent context.Context) (context.Context, *activeChatTask) {
+	return d.beginActiveTaskFor(key, "", "", parent)
+}
+
+func (d *Daemon) beginActiveTaskFor(key, sessionID, messageID string, parent context.Context) (context.Context, *activeChatTask) {
 	ctx, cancel := context.WithCancel(parent)
-	task := &activeChatTask{cancel: cancel, done: make(chan struct{})}
+	task := &activeChatTask{cancel: cancel, done: make(chan struct{}), key: key, sessionID: sessionID, messageID: messageID, startedAt: time.Now()}
 	d.activeMu.Lock()
 	d.active[key] = task
 	d.activeMu.Unlock()
@@ -1188,19 +1192,245 @@ func (d *Daemon) dropQueuedTasks(key string) []*chatTask {
 	return items
 }
 
-func (d *Daemon) drainQueue(chatID string, q *chatQueue) {
-	for {
-		q.mu.Lock()
-		if len(q.items) == 0 {
-			q.running = false
-			q.mu.Unlock()
+func (d *Daemon) resolveConversationKey(sessionID string) string {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || sessionID == FeishuMainSessionID {
+		return FeishuMainSessionID
+	}
+	if state, err := LoadFeishuState(); err == nil {
+		if b := BindingBySession(state, sessionID); b != nil && strings.TrimSpace(b.ChatID) != "" {
+			return b.ChatID
+		}
+	}
+	if key := d.activeKeyForSession(sessionID); key != "" {
+		return key
+	}
+	return sessionID
+}
+
+func (d *Daemon) activeKeyForSession(sessionID string) string {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	for key, task := range d.active {
+		if task != nil && task.sessionID == sessionID {
+			return key
+		}
+	}
+	return ""
+}
+
+func (d *Daemon) sessionIDForKey(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" || key == FeishuMainSessionID {
+		return FeishuMainSessionID
+	}
+	if state, err := LoadFeishuState(); err == nil {
+		if b := BindingByChat(state, key); b != nil {
+			return b.SessionID
+		}
+	}
+	return ""
+}
+
+// cancelActiveSession cancels the active task whose session matches, whatever key it was registered under.
+func (d *Daemon) cancelActiveSession(sessionID string, silent bool) *activeChatTask {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	d.activeMu.Lock()
+	var task *activeChatTask
+	for _, candidate := range d.active {
+		if candidate != nil && candidate.sessionID == sessionID {
+			task = candidate
+			if silent {
+				candidate.silent = true
+			}
+			break
+		}
+	}
+	d.activeMu.Unlock()
+	if task != nil {
+		task.cancel()
+	}
+	return task
+}
+
+func waitActiveTask(task *activeChatTask, wait time.Duration) {
+	if task == nil || task.done == nil || wait <= 0 {
+		return
+	}
+	select {
+	case <-task.done:
+	case <-time.After(wait):
+	}
+}
+
+// stopConversation drops the daemon-side queue for a conversation and cancels its active turn.
+func (d *Daemon) stopConversation(key, sessionID string, drop bool) (*activeChatTask, []string) {
+	droppedIDs := []string{}
+	if drop {
+		for _, task := range d.dropQueuedTasks(key) {
+			if task == nil {
+				continue
+			}
+			droppedIDs = append(droppedIDs, task.MessageID)
+			d.removeTaskReaction("", task)
+		}
+	}
+	active := d.cancelActiveTask(key, false)
+	if active == nil && sessionID != "" {
+		active = d.cancelActiveSession(sessionID, false)
+	}
+	return active, droppedIDs
+}
+
+func (d *Daemon) cancelConversation(sessionID, chatKey string, dropQueued *bool, waitMs int) map[string]any {
+	sessionID = strings.TrimSpace(sessionID)
+	key := strings.TrimSpace(chatKey)
+	if key == "" {
+		key = d.resolveConversationKey(sessionID)
+	}
+	if sessionID == "" {
+		sessionID = d.sessionIDForKey(key)
+	}
+	drop := dropQueued == nil || *dropQueued
+	active, droppedIDs := d.stopConversation(key, sessionID, drop)
+	if waitMs > 0 && active != nil {
+		if waitMs > 8000 {
+			waitMs = 8000
+		}
+		waitActiveTask(active, time.Duration(waitMs)*time.Millisecond)
+	}
+	revision := d.conversationRevision(sessionID)
+	reason := "idle"
+	activeMessageID := ""
+	if active != nil {
+		reason = "cancelled"
+		activeMessageID = active.messageID
+	}
+	result := map[string]any{
+		"cancelled":         active != nil,
+		"reason":            reason,
+		"chatKey":           key,
+		"sessionId":         sessionID,
+		"activeMessageId":   activeMessageID,
+		"droppedQueued":     len(droppedIDs),
+		"droppedMessageIds": droppedIDs,
+		"revision":          revision,
+	}
+	if sessionID != "" {
+		d.broadcastEvent("feishu.busy", map[string]any{"sessionId": sessionID, "busy": false, "cancelled": active != nil, "revision": revision})
+		if len(droppedIDs) > 0 {
+			d.broadcastEvent("feishu.queuedCleared", map[string]any{"sessionId": sessionID, "messageIds": droppedIDs, "revision": revision})
+		}
+	}
+	log.Log(fmt.Sprintf("connectors: cancel session=%s key=%s cancelled=%t droppedQueue=%d", sessionID, key, active != nil, len(droppedIDs)))
+	return result
+}
+
+// interruptConversation clears the daemon side of a conversation before a "send now" prompt is queued.
+func (d *Daemon) interruptConversation(sessionID string) {
+	key := d.resolveConversationKey(sessionID)
+	for attempt := 0; attempt < 3; attempt++ {
+		active, _ := d.stopConversation(key, sessionID, true)
+		if active == nil {
 			return
 		}
-		task := q.items[0]
-		q.items = q.items[1:]
+		waitActiveTask(active, 5*time.Second)
+	}
+}
+
+func (d *Daemon) drainQueue(chatID string, q *chatQueue) {
+	q.mu.Lock()
+	if q.draining {
 		q.mu.Unlock()
-		task.HistoryRevision = d.conversationRevision(task.SessionID)
-		d.processTask(task)
+		return
+	}
+	q.draining = true
+	q.mu.Unlock()
+	for d.drainOnce(chatID, q) {
+	}
+}
+
+// drainOnce pops and runs one queued task. It reports false once the queue is empty and
+// the draining flag is released; panics are contained so a task can never wedge the queue.
+func (d *Daemon) drainOnce(chatID string, q *chatQueue) (more bool) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Log(fmt.Sprintf("connectors: queue task panic key=%s: %v", chatID, rec))
+			more = true
+		}
+	}()
+	q.mu.Lock()
+	if len(q.items) == 0 {
+		q.running = false
+		q.draining = false
+		q.mu.Unlock()
+		return false
+	}
+	task := q.items[0]
+	q.items = q.items[1:]
+	q.mu.Unlock()
+	task.HistoryRevision = d.conversationRevision(task.SessionID)
+	d.processTask(task)
+	return true
+}
+
+func (d *Daemon) queueWatchdog(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			d.reapStuckQueues()
+			d.reportLongRunningTasks()
+		}
+	}
+}
+
+// reapStuckQueues restarts queues that claim to be running without an active drain loop.
+func (d *Daemon) reapStuckQueues() {
+	d.queuesMu.Lock()
+	keys := make([]string, 0, len(d.queues))
+	for key := range d.queues {
+		keys = append(keys, key)
+	}
+	d.queuesMu.Unlock()
+	for _, key := range keys {
+		q := d.queueFor(key)
+		q.mu.Lock()
+		stuck := q.running && !q.draining
+		items := len(q.items)
+		restart := false
+		if stuck {
+			q.running = items > 0
+			restart = q.running
+		}
+		q.mu.Unlock()
+		if !stuck {
+			continue
+		}
+		log.Log(fmt.Sprintf("connectors: recovered stuck queue key=%s items=%d", key, items))
+		if restart {
+			go d.drainQueue(key, q)
+		}
+	}
+}
+
+func (d *Daemon) reportLongRunningTasks() {
+	d.activeMu.Lock()
+	overdue := []string{}
+	for key, task := range d.active {
+		if task != nil && !task.startedAt.IsZero() && time.Since(task.startedAt) > 25*time.Minute {
+			overdue = append(overdue, key+"("+task.messageID+")")
+		}
+	}
+	d.activeMu.Unlock()
+	if len(overdue) > 0 {
+		log.Log("connectors: active task overdue " + strings.Join(overdue, ", "))
 	}
 }
 
