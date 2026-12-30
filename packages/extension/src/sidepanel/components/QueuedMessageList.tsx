@@ -78,14 +78,16 @@ export function QueuedMessageList({
             >
               <CornerDownLeft size={12} />
             </IconButton>
-            <IconButton
-              side="top"
-              label={t(locale, "editQueuedMessage")}
-              onClick={() => onEdit(item)}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--muted)] hover:text-[var(--text)]"
-            >
-              <Pencil size={12} />
-            </IconButton>
+            {item.source !== "feishu" ? (
+              <IconButton
+                side="top"
+                label={t(locale, "editQueuedMessage")}
+                onClick={() => onEdit(item)}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--muted)] hover:text-[var(--text)]"
+              >
+                <Pencil size={12} />
+              </IconButton>
+            ) : null}
             <IconButton
               side="top"
               label={t(locale, "removeQueuedMessage")}

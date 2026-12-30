@@ -5,8 +5,7 @@ import type {
   ConnectorView,
   DaemonStatus,
   FeishuBinding,
-  FeishuState,
-} from "@shared";
+  FeishuState, ConnectorQueuedMessage } from "@shared";
 import {
   Blocks,
   Check,

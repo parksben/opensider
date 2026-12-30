@@ -60,8 +60,24 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	if profileErr != nil && req.SessionID == FeishuMainSessionID {
 		return nil, profileErr
 	}
+	// Send now holds the conversation queue while it cancels the running turn, so the
+	// replacement prompt can be placed at the front before the next queued task starts.
+	var holdQueue *chatQueue
+	var interruptKey string
 	if req.Interrupt && !req.Reset {
-		d.interruptConversation(req.SessionID)
+		interruptKey = d.resolveConversationKey(req.SessionID)
+		holdQueue = d.queueFor(interruptKey)
+		d.holdQueue(holdQueue)
+		defer d.releaseQueueHold(holdQueue)
+	}
+	var queuedBroadcast map[string]any
+	defer func() {
+		if queuedBroadcast != nil {
+			d.broadcastEvent("feishu.queued", queuedBroadcast)
+		}
+	}()
+	if holdQueue != nil {
+		d.interruptConversation(interruptKey, req.SessionID)
 	}
 	d.groupMu.Lock()
 	defer d.groupMu.Unlock()
@@ -125,9 +141,11 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 			return map[string]any{"revision": revision, "duplicate": true}, nil
 		}
 	}
-	for _, task := range q.items {
-		if task.MessageID == req.MessageID {
-			return map[string]any{"revision": revision, "duplicate": true}, nil
+	if !(req.Interrupt && !req.Reset) {
+		for _, task := range q.items {
+			if task.MessageID == req.MessageID {
+				return map[string]any{"revision": revision, "duplicate": true}, nil
+			}
 		}
 	}
 	changed := false
@@ -212,16 +230,59 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 		d.broadcastEvent("feishu.historyReset", map[string]any{"sessionId": req.SessionID, "revision": revision, "messages": events})
 		return map[string]any{"revision": revision}, nil
 	}
+	if req.Interrupt && !req.Reset {
+		// Send now on a queued message promotes that task instead of creating a duplicate, so
+		// a Feishu-origin queued message keeps its origin and is replied to in Feishu.
+		if idx := queuedTaskIndex(q, req.MessageID, req.SessionID); idx >= 0 {
+			promoted := q.items[idx]
+			rest := append([]*chatTask{}, q.items[:idx]...)
+			rest = append(rest, q.items[idx+1:]...)
+			q.items = append([]*chatTask{promoted}, rest...)
+			if req.ProviderID != "" {
+				promoted.ProviderID = req.ProviderID
+			}
+			if req.ModelID != "" {
+				promoted.ModelID = req.ModelID
+			}
+			if req.Policy != "" {
+				promoted.Policy = req.Policy
+			}
+			if req.ModeID != "" {
+				promoted.ModeID = req.ModeID
+			}
+			if req.OptionValues != nil {
+				promoted.OptionValues = req.OptionValues
+			}
+			log.Log(fmt.Sprintf("connectors: send now promoted session=%s message=%s source=%s", req.SessionID, req.MessageID, queuedTaskSource(promoted)))
+			return map[string]any{"revision": revision, "queued": false, "interrupt": true, "promoted": true}, nil
+		}
+	}
 	var allowed map[string]bool
 	if state.OwnerOpenID != "" {
 		allowed = map[string]bool{state.OwnerOpenID: true}
 	}
 	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Channel: req.Channel, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, Policy: req.Policy, ModeID: req.ModeID, Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: allowed}
 	queued := q.running
-	q.items = append(q.items, task)
+	if req.Interrupt && !req.Reset {
+		q.items = append([]*chatTask{task}, q.items...)
+	} else {
+		q.items = append(q.items, task)
+	}
 	if !q.running {
 		q.running = true
 		go d.drainQueue(key, q)
+	}
+	if queued && !req.Reset && !req.Channel {
+		queuedBroadcast = map[string]any{
+			"sessionId": req.SessionID,
+			"messageId": req.MessageID,
+			"text":      req.Text,
+			"source":    "panel",
+			"revision":  revision,
+		}
+		if len(req.Attachments) > 0 {
+			queuedBroadcast["attachments"] = req.Attachments
+		}
 	}
 	if req.Reset {
 		d.cancelSessionInteractions(req.SessionID)

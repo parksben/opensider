@@ -1830,6 +1830,28 @@ export function App() {
     };
     connectorsDataRef.current = next;
     setConnectorsData(next);
+    if (msg.queues && typeof msg.queues === "object") {
+      const snapshot: Record<string, QueuedMessage[]> = {};
+      for (const [sessionId, entries] of Object.entries(msg.queues)) {
+        if (!Array.isArray(entries)) continue;
+        const items: QueuedMessage[] = [];
+        for (const entry of entries) {
+          if (!entry || typeof entry.messageId !== "string" || !entry.messageId) continue;
+          const text = typeof entry.text === "string" ? entry.text : "";
+          const attachments = queuedAttachments(entry.attachments);
+          if (!text.trim() && attachments.length === 0) continue;
+          items.push({
+            id: entry.messageId,
+            text,
+            attachments,
+            source: entry.source === "panel" ? "panel" : "feishu",
+          });
+        }
+        if (items.length > 0) snapshot[sessionId] = items;
+      }
+      queuesRef.current = snapshot;
+      setQueues(snapshot);
+    }
     for (const binding of next.feishu.bindings ?? []) adoptBinding(binding);
     const externalBindings = new Map(
       (next.feishu.bindings ?? [])
@@ -1860,7 +1882,11 @@ export function App() {
         const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
         let updated: Session = {
           ...session,
-          messages: mergeJournalMessages(session.messages, incoming),
+          // Pending user bubbles belong to the retired steer path; the daemon queue lists
+          // queued messages now, so any leftover placeholder is stale.
+          messages: mergeJournalMessages(session.messages, incoming).filter(
+            (message) => !(message.role === "user" && message.pending),
+          ),
         };
         const acpSessionId = bindingEvent?.acpSessionId || externalBinding?.acpSessionId;
         if (acpSessionId && !runningIdsRef.current.has(sessionId)) {
@@ -1981,9 +2007,15 @@ export function App() {
       return;
     }
     if (event === "feishu.queued") {
-      const sessionId=typeof data.sessionId === "string"?data.sessionId:"";
-      const messageId=typeof data.messageId === "string"?data.messageId:"";
-      if (sessionId && messageId) updateSessionMessages(sessionId,(messages)=>messages.some((m)=>m.id===messageId)?messages:[...messages,{...createUserMessage(typeof data.text === "string"?data.text:"",[]),id:messageId,pending:true}]);
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      const messageId = typeof data.messageId === "string" ? data.messageId : "";
+      if (!sessionId || !messageId) return;
+      const text = typeof data.text === "string" ? data.text : "";
+      const attachments = queuedAttachments(data.attachments);
+      upsertQueuedMessage(sessionId, messageId, text, attachments, data.source === "panel" ? "panel" : "feishu");
+      // A prompt that raced the running state was optimistically shown as a bubble; it
+      // belongs in the queue list until the daemon actually starts it.
+      updateSessionMessages(sessionId, (messages) => messages.filter((m) => m.id !== messageId));
       return;
     }
     if (event === "feishu.artifacts") {
@@ -1997,7 +2029,7 @@ export function App() {
       const ids = Array.isArray(data.messageIds) ? (data.messageIds as unknown[]).filter((id): id is string => typeof id === "string") : [];
       if (sessionId && ids.length) {
         const cleared = new Set(ids);
-        updateSessionMessages(sessionId, (messages) => messages.map((m) => (cleared.has(m.id) ? { ...m, pending: false } : m)));
+        setSessionQueue(sessionId, (queuesRef.current[sessionId] ?? []).filter((item) => !cleared.has(item.id)));
       }
       return;
     }
@@ -2020,7 +2052,10 @@ export function App() {
       if (revision<own) return;
     }
     if (event === "feishu.accepted") {
-      if (typeof data.sessionId === "string" && typeof data.messageId === "string") updateSessionMessages(data.sessionId,(messages)=>messages.map((m)=>m.id===data.messageId?{...m,pending:false}:m));
+      if (typeof data.sessionId === "string" && typeof data.messageId === "string") {
+        updateSessionMessages(data.sessionId, (messages) => messages.map((m) => (m.id === data.messageId ? { ...m, pending: false } : m)));
+        removeQueuedMessage(data.sessionId, data.messageId);
+      }
       if (shouldScrollFeishuAcceptance(selectedIdRef.current,data.sessionId,data.source)) {
         window.dispatchEvent(new CustomEvent("opensider:feishu-accepted",{detail:{sessionId:data.sessionId,messageId:data.messageId}}));
       }
@@ -2038,6 +2073,7 @@ export function App() {
       const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
       const raw = data.message && typeof data.message === "object" ? (data.message as Record<string, unknown>) : undefined;
       if (!sessionId || !raw) return;
+      if (raw.role === "user" && typeof raw.id === "string") removeQueuedMessage(sessionId, raw.id);
       appendFeishuJournalMessage(sessionId, {
         type: "message",
         id: typeof raw.id === "string" ? raw.id : undefined,
@@ -3833,6 +3869,41 @@ export function App() {
     setQueues(next);
   };
 
+  const removeQueuedMessage = (sessionId: string, messageId: string) => {
+    const list = queuesRef.current[sessionId] ?? [];
+    if (!list.some((entry) => entry.id === messageId)) return;
+    setSessionQueue(sessionId, list.filter((entry) => entry.id !== messageId));
+  };
+
+  const queuedAttachments = (raw: unknown): AttachmentItem[] => {
+    if (!Array.isArray(raw)) return [];
+    const items: AttachmentItem[] = [];
+    for (const entry of raw) {
+      const record = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : undefined;
+      const path = typeof record?.path === "string" ? record.path : "";
+      if (!path) continue;
+      const name = typeof record?.name === "string" && record.name ? record.name : path.split("/").pop() || path;
+      items.push({ path, name, kind: /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(path) ? "image" : "file" });
+    }
+    return items;
+  };
+
+  // The daemon queue is the single queue: the panel's `queues` map mirrors it. A `queued`
+  // event adds/updates an entry (and drops any optimistic bubble for the same message);
+  // `accepted` and journal messages remove it once the turn starts.
+  const upsertQueuedMessage = (
+    sessionId: string,
+    messageId: string,
+    text: string,
+    attachments: AttachmentItem[],
+    source: "panel" | "feishu",
+  ) => {
+    const list = queuesRef.current[sessionId] ?? [];
+    const existing = list.find((entry) => entry.id === messageId);
+    const item: QueuedMessage = { id: messageId, text, attachments, source: existing?.source ?? source };
+    setSessionQueue(sessionId, existing ? list.map((entry) => (entry.id === messageId ? item : entry)) : [...list, item]);
+  };
+
   /**
    * 这条会话发新消息（或要被删掉）：它名下的「等你接手 / 等你填表」已经翻篇。
    * 卡片按 ACP 会话 id 归属——没有 id 的旧卡片才会在任何会话里被收掉。
@@ -4031,21 +4102,34 @@ export function App() {
     }
   };
 
-  // 「立即发送」：能 native steering 时注入当前 turn；否则中断当前 turn 并开始新一轮。
+  // 「立即发送」：中断当前 turn 并把这一条顶到队首；其余排队消息保持原顺序继续等。
   const sendQueuedNow = (sessionId: string, item: QueuedMessage) => {
     const list = queuesRef.current[sessionId] ?? [];
-    const running = runningIdsRef.current.has(sessionId);
     const session = sessionsRef.current.find((entry) => entry.id === sessionId);
+    if (session && daemonSession(session)) {
+      // The daemon owns the queue: interrupt the running turn and promote this entry to
+      // the front (a Feishu-origin entry keeps its origin and reply target).
+      setSessionQueue(
+        sessionId,
+        list.filter((entry) => entry.id !== item.id),
+      );
+      setError(undefined);
+      const queuedUser: ChatMessage = { ...createUserMessage(item.text, item.attachments), id: item.id };
+      void sendDaemonTurn(session, queuedUser, false, session.messages, { interrupt: true }).catch((error: unknown) => {
+        setError(error instanceof Error ? error.message : String(error));
+        setSessionQueue(sessionId, [...(queuesRef.current[sessionId] ?? []), item]);
+      });
+      return;
+    }
+    const running = runningIdsRef.current.has(sessionId);
     const binding = turnBindingsRef.current.get(sessionId);
     const sessionProvider = session?.providerId || selectedProviderRef.current;
     const activeAcpId = binding?.acpId || (session ? boundAcpId(session, sessionProvider) : undefined);
     const providerChangedDuringTurn = Boolean(binding && binding.providerId !== sessionProvider);
-    const daemon = session ? daemonSession(session) : false;
     const steer =
       running &&
       !providerChangedDuringTurn &&
       steerAvailable &&
-      !daemon &&
       !session?.feishuMain &&
       item.attachments.length === 0 &&
       !wrapUserPrompt(item.text, item.attachments, skillsRef.current).skillPrefix;
@@ -4130,6 +4214,9 @@ export function App() {
   /** Sends the head of the queue as a new turn; returns whether it took one. */
   const takeFromQueue = (sessionId: string): boolean => {
     if (!sessionId || runningIdsRef.current.has(sessionId)) return false;
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    // The daemon drains its own queue; flushing the mirrored list here would double-send.
+    if (session && daemonSession(session)) return false;
     const list = queuesRef.current[sessionId] ?? [];
     const first = list[0];
     if (!first) return false;
@@ -4153,8 +4240,16 @@ export function App() {
   const onEnqueue = (text: string, attachments: AttachmentItem[] = []) => {
     const sessionId = selectedIdRef.current;
     if (!sessionId) return;
-    const item: QueuedMessage = { id: crypto.randomUUID(), text, attachments };
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    const item: QueuedMessage = { id: crypto.randomUUID(), text, attachments, source: "panel" };
     setSessionQueue(sessionId, [...(queuesRef.current[sessionId] ?? []), item]);
+    if (!session || !daemonSession(session)) return;
+    // Hand the message to the daemon queue right away; the queue list mirrors the daemon.
+    const queuedUser: ChatMessage = { ...createUserMessage(item.text, item.attachments), id: item.id };
+    void sendDaemonTurn(session, queuedUser, false, session.messages).catch((error: unknown) => {
+      setError(error instanceof Error ? error.message : String(error));
+      setSessionQueue(sessionId, (queuesRef.current[sessionId] ?? []).filter((entry) => entry.id !== item.id));
+    });
   };
 
   /**
@@ -4242,7 +4337,9 @@ export function App() {
   const flushSteerHold = (sessionId: string) => {
     if (!sessionId || runningIdsRef.current.has(sessionId)) return;
     const session = sessionsRef.current.find((item) => item.id === sessionId);
-    const held = (session?.messages ?? []).filter(
+    // Daemon sessions own their queue and never hold pending steer bubbles.
+    if (!session || daemonSession(session)) return;
+    const held = session.messages.filter(
       (item) => item.role === "user" && item.pending && !holdClaims.current.has(item.id),
     );
     if (held.length === 0) return;
@@ -4295,6 +4392,16 @@ export function App() {
     if (editingQueueRef.current?.sessionId === sessionId && editingQueueRef.current.id === id) {
       editingQueueRef.current = null;
     }
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    if (session && daemonSession(session)) {
+      void connectorCommand("feishu.updateQueued", {
+        sessionId,
+        messageId: id,
+        text,
+        attachments: attachments.map((item) => ({ path: item.path, name: item.name })),
+      }).catch((error: unknown) => setError(error instanceof Error ? error.message : String(error)));
+      return;
+    }
     flushQueue(sessionId);
   };
 
@@ -4307,6 +4414,13 @@ export function App() {
     );
     if (editingQueueRef.current?.sessionId === sessionId && editingQueueRef.current.id === id) {
       editingQueueRef.current = null;
+    }
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    if (session && daemonSession(session)) {
+      void connectorCommand("feishu.dropQueued", { sessionId, messageId: id }).catch((error: unknown) =>
+        setError(error instanceof Error ? error.message : String(error)),
+      );
+      return;
     }
     flushQueue(sessionId);
   };
@@ -4335,6 +4449,13 @@ export function App() {
     const next = [...list];
     [next[index], next[target]] = [next[target], next[index]];
     setSessionQueue(sessionId, next);
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    if (session && daemonSession(session)) {
+      void connectorCommand("feishu.reorderQueued", { sessionId, messageIds: next.map((item) => item.id) }).catch(
+        (error: unknown) => setError(error instanceof Error ? error.message : String(error)),
+      );
+      return;
+    }
     flushQueue(sessionId);
   };
 

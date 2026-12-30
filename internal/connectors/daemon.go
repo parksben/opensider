@@ -62,6 +62,7 @@ type chatQueue struct {
 	mu       sync.Mutex
 	running  bool
 	draining bool
+	hold     int
 	items    []*chatTask
 }
 
@@ -695,6 +696,96 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 		}
 		_ = decodeData(req.Payload, &payload)
 		return IPCMessage{OK: true, Data: encodeData(d.cancelConversation(payload.SessionID, payload.ChatKey, payload.DropQueue, payload.WaitMs))}
+	case "feishu.queuedSnapshot":
+		return IPCMessage{OK: true, Data: encodeData(d.queuedTasksSnapshot())}
+	case "feishu.updateQueued":
+		var payload struct {
+			SessionID   string              `json:"sessionId"`
+			MessageID   string              `json:"messageId"`
+			Text        string              `json:"text"`
+			Attachments []JournalAttachment `json:"attachments"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		q := d.queueFor(d.resolveConversationKey(payload.SessionID))
+		q.mu.Lock()
+		idx := queuedTaskIndex(q, payload.MessageID, payload.SessionID)
+		if idx >= 0 {
+			task := q.items[idx]
+			task.UserText = payload.Text
+			task.PromptText = payload.Text
+			task.Attachments = payload.Attachments
+		}
+		q.mu.Unlock()
+		if idx < 0 {
+			return IPCMessage{Error: "queued message not found"}
+		}
+		return IPCMessage{OK: true}
+	case "feishu.dropQueued":
+		var payload struct {
+			SessionID string `json:"sessionId"`
+			MessageID string `json:"messageId"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		q := d.queueFor(d.resolveConversationKey(payload.SessionID))
+		var dropped *chatTask
+		q.mu.Lock()
+		if idx := queuedTaskIndex(q, payload.MessageID, payload.SessionID); idx >= 0 {
+			dropped = q.items[idx]
+			q.items = append(q.items[:idx], q.items[idx+1:]...)
+		}
+		q.mu.Unlock()
+		if dropped == nil {
+			return IPCMessage{Error: "queued message not found"}
+		}
+		d.removeTaskReaction("", dropped)
+		d.broadcastEvent("feishu.queuedCleared", map[string]any{"sessionId": payload.SessionID, "messageIds": []string{payload.MessageID}, "revision": d.conversationRevision(payload.SessionID)})
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{"dropped": []string{payload.MessageID}})}
+	case "feishu.reorderQueued":
+		var payload struct {
+			SessionID  string   `json:"sessionId"`
+			MessageIDs []string `json:"messageIds"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		q := d.queueFor(d.resolveConversationKey(payload.SessionID))
+		q.mu.Lock()
+		byID := map[string]*chatTask{}
+		for _, task := range q.items {
+			if task != nil && task.SessionID == payload.SessionID {
+				byID[task.MessageID] = task
+			}
+		}
+		ordered := make([]*chatTask, 0, len(payload.MessageIDs))
+		seen := map[string]bool{}
+		for _, id := range payload.MessageIDs {
+			if task := byID[id]; task != nil && !seen[id] {
+				ordered = append(ordered, task)
+				seen[id] = true
+			}
+		}
+		if len(ordered) > 0 {
+			next := make([]*chatTask, 0, len(q.items))
+			at := 0
+			for _, task := range q.items {
+				if task != nil && task.SessionID == payload.SessionID && byID[task.MessageID] != nil {
+					if at < len(ordered) {
+						next = append(next, ordered[at])
+						at++
+					}
+					continue
+				}
+				next = append(next, task)
+			}
+			next = append(next, ordered[at:]...)
+			q.items = next
+		}
+		q.mu.Unlock()
+		return IPCMessage{OK: true}
 	case "feishu.mainRewind":
 		var payload struct {
 			SessionID     string `json:"sessionId"`
@@ -1146,11 +1237,90 @@ func (d *Daemon) enqueueTaskLocked(task *chatTask) {
 	}
 	q.mu.Unlock()
 	if !start {
-		d.broadcastEvent("feishu.queued", map[string]any{"sessionId": task.SessionID, "messageId": task.MessageID, "text": task.UserText, "source": "feishu"})
+		payload := queuedTaskView(task)
+		payload["revision"] = d.conversationRevision(task.SessionID)
+		d.broadcastEvent("feishu.queued", payload)
 	}
 	if start {
 		go d.drainQueue(task.ChatID, q)
 	}
+}
+
+func queuedTaskSource(task *chatTask) string {
+	if task != nil && task.PanelOrigin {
+		return "panel"
+	}
+	return "feishu"
+}
+
+func queuedTaskView(task *chatTask) map[string]any {
+	view := map[string]any{
+		"sessionId": task.SessionID,
+		"messageId": task.MessageID,
+		"text":      task.UserText,
+		"source":    queuedTaskSource(task),
+	}
+	if len(task.Attachments) > 0 {
+		view["attachments"] = task.Attachments
+	}
+	return view
+}
+
+// holdQueue keeps drainOnce from starting the next queued task while a send-now prompt is
+// being placed at the front of the queue.
+func (d *Daemon) holdQueue(q *chatQueue) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.hold++
+	q.mu.Unlock()
+}
+
+func (d *Daemon) releaseQueueHold(q *chatQueue) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	if q.hold > 0 {
+		q.hold--
+	}
+	q.mu.Unlock()
+}
+
+// queuedTaskIndex returns the position of a queued task for the session (caller holds q.mu).
+func queuedTaskIndex(q *chatQueue, messageID, sessionID string) int {
+	if strings.TrimSpace(messageID) == "" {
+		return -1
+	}
+	for i, task := range q.items {
+		if task != nil && task.MessageID == messageID && task.SessionID == sessionID {
+			return i
+		}
+	}
+	return -1
+}
+
+// queuedTasksSnapshot lists the queued messages of every conversation keyed by session.
+func (d *Daemon) queuedTasksSnapshot() map[string][]map[string]any {
+	d.queuesMu.Lock()
+	queues := make([]*chatQueue, 0, len(d.queues))
+	for _, q := range d.queues {
+		queues = append(queues, q)
+	}
+	d.queuesMu.Unlock()
+	snapshot := map[string][]map[string]any{}
+	for _, q := range queues {
+		q.mu.Lock()
+		for _, task := range q.items {
+			if task == nil || strings.TrimSpace(task.SessionID) == "" {
+				continue
+			}
+			snapshot[task.SessionID] = append(snapshot[task.SessionID], queuedTaskView(task))
+		}
+		q.mu.Unlock()
+	}
+	return snapshot
 }
 
 func (d *Daemon) beginActiveTask(key string, parent context.Context) (context.Context, *activeChatTask) {
@@ -1365,11 +1535,15 @@ func (d *Daemon) cancelConversation(sessionID, chatKey string, dropQueued *bool,
 	return result
 }
 
-// interruptConversation clears the daemon side of a conversation before a "send now" prompt is queued.
-func (d *Daemon) interruptConversation(sessionID string) {
-	key := d.resolveConversationKey(sessionID)
+// interruptConversation cancels the running turn of a conversation before a "send now"
+// prompt is queued. Queued tasks are kept: the caller holds the queue and places the
+// replacement at its front, so the remaining queue runs after it.
+func (d *Daemon) interruptConversation(key, sessionID string) {
+	if strings.TrimSpace(key) == "" {
+		key = d.resolveConversationKey(sessionID)
+	}
 	for attempt := 0; attempt < 3; attempt++ {
-		active, _ := d.stopConversation(key, sessionID, true)
+		active, _ := d.stopConversation(key, sessionID, false)
 		if active == nil {
 			return
 		}
@@ -1402,6 +1576,13 @@ func (d *Daemon) drainOnce(chatID string, q *chatQueue) (more bool) {
 		}
 	}()
 	q.mu.Lock()
+	// A send-now interrupt holds the queue while it cancels the running turn; wait until the
+	// replacement prompt is in place instead of starting the next queued task.
+	for q.hold > 0 {
+		q.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+		q.mu.Lock()
+	}
 	if len(q.items) == 0 {
 		q.running = false
 		q.draining = false

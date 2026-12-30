@@ -54,6 +54,8 @@ export function mergeFeishuJournalMessages(existing: ChatMessage[], incoming: Ch
     }
     if (message.role === "assistant") {
       map.set(message.id, mergeFeishuAssistantMessage(current, message));
+    } else if (current.pending && !message.pending) {
+      map.set(message.id, message);
     }
   }
   return [...map.values()].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());

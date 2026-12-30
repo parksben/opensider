@@ -289,6 +289,10 @@ func (h *Host) sendConnectorsState() {
 		views = []connectors.View{}
 	}
 	state, _ := connectors.LoadFeishuState()
+	var queues any
+	if snapshot, err := h.connectorDaemonCall("feishu.queuedSnapshot", nil, 3*time.Second); err == nil {
+		queues = snapshot
+	}
 	journals := map[string][]connectors.JournalEvent{}
 	if events, err := connectors.ReadJournal(connectors.FeishuMainSessionID); err == nil && len(events) > 0 {
 		journals[connectors.FeishuMainSessionID] = events
@@ -338,6 +342,7 @@ func (h *Host) sendConnectorsState() {
 			"enabled":  feishuEnabledConfigured(store),
 		},
 		"journals":   journals,
+		"queues":     queues,
 		"onboarding": onboarding,
 		"daemon":     daemonStatus,
 	})

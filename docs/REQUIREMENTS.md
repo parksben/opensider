@@ -870,3 +870,11 @@ Publish the Feishu/UI concurrency hotfix that keeps daemon cancel and panel prom
 
 Publish the single conversation runtime (panel and Feishu conversations execute in the connector daemon) using local multi-platform builds; install macOS arm64 locally.
 
+## Cross-end queue and interrupt consistency (2026-12-30)
+
+- All queued messages — whether sent from the panel or from Feishu — live in the daemon queue and are rendered by the panel in the same queue list. A Feishu message that arrives while a turn is running is listed as a queue entry, never as a pending chat bubble.
+- Send now interrupts the running turn, promotes that queued message to the front of the daemon queue and keeps every other queued message (from either end) queued in order afterwards.
+- Stop cancels the running turn and clears the pending queue; both the daemon queue and the panel's queue list end up empty.
+- Queued entries can be sent now, reordered and removed from the panel queue list; editing is offered for panel-originated entries only. The daemon queue stays authoritative and a reopened panel restores the queue list from it.
+- Any change touching the conversation pipeline must complete the full conversation lifecycle verification before a release: queueing, send now, stop, restore checkpoint, edit-resend, cross-end panel/Feishu interrupt and continue flows, panel reload and archive/state restore.
+

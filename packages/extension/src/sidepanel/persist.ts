@@ -473,10 +473,12 @@ function hydrateQueues(raw: unknown, sessions: Session[]): Record<string, Queued
         ? item.attachments.filter(isAttachmentItem)
         : [];
       if (!text.trim() && attachments.length === 0) continue;
+      const source = item.source === "panel" || item.source === "feishu" ? item.source : undefined;
       items.push({
         id: typeof item.id === "string" && item.id ? item.id : `queue-${Date.now()}-${items.length}`,
         text,
         attachments,
+        ...(source ? { source } : {}),
       });
     }
     if (items.length > 0) result[sessionId] = items;
