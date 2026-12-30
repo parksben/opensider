@@ -12,7 +12,7 @@
 //   permission     -> a permission request that arrives while the panel is closed is
 //                     replayed when the panel opens; answering it lets the turn finish
 //
-// The fake agent turns on FAKE_ACP_PERMISSION: a prompt whose text mentions "permission"
+// The fake agent turns on FAKE_ACP_PERMISSION: a prompt whose user message mentions "permission"
 // waits 1.5s, then asks the client for a permission and only continues once answered.
 //
 //   HEADLESS=1 node scripts/verify-background-task.mjs
@@ -46,6 +46,8 @@ const context = await launchSandbox(chromium, {
     FAKE_ACP_CHUNKS: String(CHUNKS),
     FAKE_ACP_CHUNK_MS: String(CHUNK_MS),
     FAKE_ACP_TRACE: tracePath,
+    // The daemon starts a fresh agent process per turn; share the label counter across them.
+    FAKE_ACP_TURN_FILE: join(sandbox.dir, "turn-counter"),
     FAKE_ACP_PERMISSION: "1",
     FAKE_MODES: "none",
     FAKE_OPTIONS: "none",

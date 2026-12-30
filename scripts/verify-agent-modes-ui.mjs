@@ -162,11 +162,11 @@ try {
     `composer.bottom=${first.composerBottom} permission.top=${first.permTop}`,
   );
   const topGap = first.composerBottom === null ? null : first.permTop - first.composerBottom;
-  const bottomGap = first.permBottom === undefined ? null : first.viewportHeight - first.permBottom;
+  // 空会话把输入区垂直居中（见 942a5a1），底部间距不再固定，只验它紧贴输入区下沿。
   check(
-    "the footer row keeps a 6px top gap and a 12px bottom gap",
-    topGap !== null && bottomGap !== null && Math.abs(topGap - 6) <= 1 && Math.abs(bottomGap - 12) <= 1,
-    `top=${topGap}px bottom=${bottomGap}px`,
+    "the footer row keeps a 6px top gap below the composer",
+    topGap !== null && Math.abs(topGap - 6) <= 1,
+    `top=${topGap}px bottom=${first.viewportHeight - first.permBottom}px`,
   );
 
   if (switchTo) {

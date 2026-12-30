@@ -178,6 +178,11 @@ const INSTALL_HINT = "Send the prompt shown in the side panel to your local AI A
 // answering a borrow request really nudged the Agent, without a real host in the loop.
 const outboundLog: ExtToHost[] = [];
 (globalThis as unknown as Record<string, unknown>)["__opensiderOutbound"] = () => outboundLog.slice();
+// Counts per message type: the ring above drops old entries under chatty snapshots, so a
+// "sent exactly once" check (verify-first-connect) needs a total that never ages out.
+const outboundCounts: Record<string, number> = {};
+(globalThis as unknown as Record<string, unknown>)["__opensiderOutboundCount"] = (type: string) =>
+  outboundCounts[type] ?? 0;
 // Prompt texts the side panel sent, in their own list: the snapshot traffic above can be
 // very chatty and would push them out of `outboundLog` before the verify script reads it.
 const promptLog: Array<{ text: string; interrupt: boolean }> = [];
@@ -590,6 +595,7 @@ function connectNative(force = false): void {
 }
 
 function sendNative(msg: ExtToHost): void {
+  outboundCounts[msg.type] = (outboundCounts[msg.type] ?? 0) + 1;
   outboundLog.push(msg);
   if (outboundLog.length > 12) outboundLog.shift();
   if (msg.type === "prompt" && typeof msg.text === "string") {

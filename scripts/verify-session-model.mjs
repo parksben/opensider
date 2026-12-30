@@ -105,7 +105,9 @@ try {
   });
 
   const panel = await context.newPage();
-  await panel.setViewportSize({ width: 420, height: 820 });
+  // Wide enough that pinning the 248px drawer still leaves the composer usable.
+  const viewport = { width: 900, height: 820 };
+  await panel.setViewportSize(viewport);
   await panel.goto(`chrome-extension://${sandbox.extensionId}/src/sidepanel/index.html`);
   await panel.bringToFront();
 
@@ -118,13 +120,40 @@ try {
     await modelButton.click();
     await panel.locator(`[data-model-id="${id}"]`).click({ timeout: 5_000 });
   };
+  // All conversations execute in the connector daemon now, so the engine learns the chosen
+  // model when that conversation's turn runs (agentrun applies `modelId` before prompting).
+  const sendPrompt = async (text) => {
+    const composer = panel.locator('[contenteditable="true"]');
+    await composer.click();
+    await panel.keyboard.type(text);
+    await panel.keyboard.press("Enter");
+  };
+  const modelAppliedSince = (modelId, since) =>
+    trace().some(
+      (entry) =>
+        entry.event === "set_config_option" &&
+        entry.configId === "model" &&
+        entry.value === modelId &&
+        (entry.at ?? 0) >= since,
+    );
+  const turnEndedSince = (since) =>
+    trace().some((entry) => entry.event === "end" && entry.stopReason === "end_turn" && (entry.at ?? 0) >= since);
   const switchTo = async (sessionId, label) => {
     // The auto-hide drawer stays hidden until pinned; pin it once so session rows stay on
     // screen for the rest of the switch checks.
     const row = panel.locator(`[data-session-id="${sessionId}"]`);
-    if (!(await row.first().isVisible().catch(() => false))) {
+    // The hidden overlay is only translated off-screen (opacity-0), and Playwright still calls
+    // that "visible" — check the geometry to tell it apart from the pinned drawer.
+    const onScreen = async () => {
+      const box = await row.first().boundingBox().catch(() => null);
+      return Boolean(box && box.width > 0 && box.x >= 0 && box.x < viewport.width);
+    };
+    if (!(await onScreen())) {
       await panel.getByRole("button", { name: "Pin sidebar", exact: true }).click({ timeout: 5_000 });
       await row.first().waitFor({ state: "visible", timeout: 5_000 });
+      for (let i = 0; i < 20 && !(await onScreen()); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
     }
     await panel.locator(`[data-session-id="${sessionId}"] button`, { hasText: label }).first().click({ timeout: 5_000 });
   };
@@ -140,15 +169,20 @@ try {
   const defaulted = await waitFor(async () => (await title()) === MODEL_A_NAME, true);
   ok("a conversation without a pick falls back to the agent's default", defaulted.ok, await title());
 
-  // 3. …and then picks its own model.
+  // 3. …and then picks its own model; running it hands that model to the engine.
   await pickModel(MODEL_B);
   const pickedB = await waitFor(async () => (await title()) === MODEL_B_NAME, true);
   ok("conversation 2 keeps its own model", pickedB.ok, await title());
-  const tracedB = await waitFor(
-    () => trace().some((entry) => entry.event === "set_config_option" && entry.value === MODEL_B && entry.sessionId === "verify-m2"),
-    true,
+  const beforeB = Date.now();
+  await sendPrompt("second chat prompt");
+  const tracedB = await waitFor(() => modelAppliedSince(MODEL_B, beforeB), true);
+  ok(
+    "the engine was told about conversation 2's model",
+    tracedB.ok,
+    JSON.stringify(trace().filter((entry) => entry.event === "set_config_option" && entry.configId === "model").slice(-2)),
   );
-  ok("the engine was told about conversation 2's model", tracedB.ok, JSON.stringify(trace().at(-1) ?? {}));
+  const endedB = await waitFor(() => turnEndedSince(beforeB), true);
+  ok("conversation 2's turn finished", endedB.ok);
 
   // 4. Back to conversation 1: its own pick is what the trigger shows, and the engine is
   // moved back to it (not left on conversation 2's model).
@@ -156,22 +190,15 @@ try {
   await switchTo("s1", "First chat");
   const back = await waitFor(async () => (await title()) === MODEL_A_NAME, true);
   ok("switching back restores conversation 1's own model", back.ok, await title());
-  const tracedBack = await waitFor(
-    () =>
-      trace().some(
-        (entry) =>
-          entry.event === "set_config_option" &&
-          entry.value === MODEL_A &&
-          entry.sessionId === "verify-m1" &&
-          (entry.at ?? 0) >= beforeBack,
-      ),
-    true,
-  );
+  await sendPrompt("first chat prompt");
+  const tracedBack = await waitFor(() => modelAppliedSince(MODEL_A, beforeBack), true);
   ok(
-    "the engine is moved back for conversation 1 too",
+    "conversation 1 is moved back to its model too",
     tracedBack.ok,
-    JSON.stringify(trace().filter((entry) => entry.event === "set_config_option").slice(-4)),
+    JSON.stringify(trace().filter((entry) => entry.event === "set_config_option" && entry.configId === "model").slice(-2)),
   );
+  const endedBack = await waitFor(() => turnEndedSince(beforeBack), true);
+  ok("conversation 1's turn finished", endedBack.ok);
 
   // 5. And conversation 2 still remembers its own pick.
   await switchTo("s2", "Second chat");

@@ -3,7 +3,9 @@
 // shows the selected model's effort option and sends the selected value to the connector
 // daemon, while the fake ACP agent advertises OpenCode's model-dependent option shape.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import net from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -24,8 +26,14 @@ const check = (name, ok, detail = "") => checkRaw(name, ok, detail, results);
 
 // The host would otherwise try to install/start the real connector background service
 // when Feishu is enabled. Give it a tiny fake IPC daemon inside the sandbox instead.
-const socketPath = join(sandbox.home, ".opensider", "connectors", "daemon.sock");
+// Mirror ConnectorDaemonSocketPath(): deep home directories fall back to a short alias.
+const defaultSocket = join(sandbox.home, ".opensider", "connectors", "daemon.sock");
+const socketPath =
+  defaultSocket.length <= 96
+    ? defaultSocket
+    : join(tmpdir(), `osd-${createHash("sha256").update(defaultSocket).digest("hex").slice(0, 16)}.sock`);
 mkdirSync(dirname(socketPath), { recursive: true });
+mkdirSync(join(sandbox.home, ".opensider", "connectors"), { recursive: true });
 const daemonRequests = [];
 const ipcServer = net.createServer((socket) => {
   let buffer = "";
