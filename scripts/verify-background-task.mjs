@@ -159,6 +159,9 @@ try {
     await page.goto(`chrome-extension://${extensionId}/src/sidepanel/index.html`);
     await page.waitForFunction(() => document.body.innerText.trim().length > 0, undefined, { timeout: 20_000 });
     await page.locator('[contenteditable="true"]').waitFor({ state: "visible", timeout: 60_000 });
+    // The composer renders while the handshake is still running; wait for the model pill so
+    // the prompt is not typed into a still-connecting composer.
+    await page.locator('button[title="Auto"]').first().waitFor({ state: "visible", timeout: 60_000 });
     return page;
   };
   const send = async (page, text) => {

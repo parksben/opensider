@@ -105,6 +105,10 @@ try {
     }
   }
   ok("the sidepanel connected to the fake agent", true);
+  // The composer is visible before the handshake finishes; wait for the model pill (whose
+  // title is the engine's current model name, locale-independent) so the first prompt is
+  // not typed into a still-connecting composer.
+  await panel.locator('button[title="Auto"]').first().waitFor({ state: "visible", timeout: 60_000 });
 
   const send = async (text) => {
     await composer.click();
