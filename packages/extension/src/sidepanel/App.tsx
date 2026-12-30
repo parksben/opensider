@@ -4792,11 +4792,13 @@ export function App() {
       selectedProviderRef.current = provider;
       setSelectedProviderId(provider);
       loadProviderCache(provider);
-      const model = modelForSession(session, provider, selectedModelByProviderRef.current);
-      if (model) {
-        selectedModelRef.current = model;
-        setSelectedModelId(model);
-      }
+    }
+    // Even under the same agent each conversation owns its model pick; without this the
+    // trigger kept showing the last conversation's model after switching back.
+    const model = modelForSession(session, provider, selectedModelByProviderRef.current);
+    if (model && model !== selectedModelRef.current) {
+      selectedModelRef.current = model;
+      setSelectedModelId(model);
     }
     if (session.feishuMain) return;
     if (runningIdsRef.current.has(id)) {
