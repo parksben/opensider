@@ -882,3 +882,7 @@ Publish the single conversation runtime (panel and Feishu conversations execute 
 
 - A conversation turn must not be aborted because of wall-clock duration. The timeout only cancels a turn after 5 minutes without new streamed output, tool activity or interaction progress, so long-running tasks with continuous output can finish.
 - Waiting for a user's permission, question or plan answer pauses the idle timeout until the interaction resolves.
+
+## Release 0.11.6
+
+Publish cross-end queue mirroring (Feishu entries shown in the panel queue list), the idle-based turn timeout, and the pinned option / per-conversation model fixes; build locally for six platforms and reinstall locally.
