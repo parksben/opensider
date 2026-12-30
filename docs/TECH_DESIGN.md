@@ -1676,3 +1676,7 @@ Publish the single conversation runtime (panel and Feishu conversations execute 
 - `feishu.updateQueued`, `feishu.dropQueued` and `feishu.reorderQueued` edit, drop and reorder queued tasks for the panel queue list; `feishu.queuedSnapshot` returns the current queue per session for `connectors.state`.
 - `feishu.mainCancel` keeps its default drop-queue semantics: Stop cancels the active turn, drops the pending queue (now including panel-queued tasks) and broadcasts `feishu.queuedCleared` so the panel's queue list clears in sync.
 
+## Idle-based execution timeout
+
+- `agentrun.Run` replaces the fixed 15-minute `context.WithTimeout` with an idle watchdog: a child context is cancelled only after `DefaultIdleTimeout` (5 minutes; `Options.Timeout` overrides it in tests) passes with no activity. Every ACP `session/update` (message/thought chunks, tool calls, plan/option updates) and every permission/question/plan request resets the timer.
+- Pending interactive prompts hold `activeInteractions` while the user answers; the watchdog treats that period as activity, so waiting on an interaction card never times out a turn. The timer is touched again right before `session/prompt` is sent, and a timeout is still reported as `execution timed out` while parent cancellation reports `context.Canceled`.

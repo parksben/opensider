@@ -878,3 +878,7 @@ Publish the single conversation runtime (panel and Feishu conversations execute 
 - Queued entries can be sent now, reordered and removed from the panel queue list; editing is offered for panel-originated entries only. The daemon queue stays authoritative and a reopened panel restores the queue list from it.
 - Any change touching the conversation pipeline must complete the full conversation lifecycle verification before a release: queueing, send now, stop, restore checkpoint, edit-resend, cross-end panel/Feishu interrupt and continue flows, panel reload and archive/state restore.
 
+## Idle-based execution timeout (2026-12-30)
+
+- A conversation turn must not be aborted because of wall-clock duration. The timeout only cancels a turn after 5 minutes without new streamed output, tool activity or interaction progress, so long-running tasks with continuous output can finish.
+- Waiting for a user's permission, question or plan answer pauses the idle timeout until the interaction resolves.

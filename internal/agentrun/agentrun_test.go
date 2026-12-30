@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/parksben/opensider/internal/detect"
 )
@@ -128,6 +130,46 @@ func TestRunAutoPermissionPolicySkipsInteractiveHook(t *testing.T) {
 	}
 }
 
+func TestRunIdleTimeoutAllowsLongStreamingTurns(t *testing.T) {
+	t.Setenv("AGENTRUN_FAKE_ACP", "1")
+	t.Setenv("AGENTRUN_FAKE_STREAM_COUNT", "6")
+	t.Setenv("AGENTRUN_FAKE_STREAM_MS", "100")
+	agent := &detect.ResolvedAgent{
+		Profile: detect.AgentProfile{ID: "fake", Name: "Fake"},
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestAgentrunFakeACPHelper$"},
+	}
+	started := time.Now()
+	result := Run(context.Background(), Options{Agent: agent, Prompt: "hello", Timeout: 350 * time.Millisecond})
+	if result.Err != nil {
+		t.Fatalf("a streaming turn must not hit the idle timeout: %v", result.Err)
+	}
+	if elapsed := time.Since(started); elapsed < 500*time.Millisecond {
+		t.Fatalf("expected a turn longer than the idle timeout, took %s", elapsed)
+	}
+	if result.FinalText != strings.Repeat("x", 6) {
+		t.Fatalf("unexpected streamed text: %q", result.FinalText)
+	}
+}
+
+func TestRunIdleTimeoutCancelsSilentTurn(t *testing.T) {
+	t.Setenv("AGENTRUN_FAKE_ACP", "1")
+	t.Setenv("AGENTRUN_FAKE_SILENT", "1")
+	agent := &detect.ResolvedAgent{
+		Profile: detect.AgentProfile{ID: "fake", Name: "Fake"},
+		Command: os.Args[0],
+		Args:    []string{"-test.run=^TestAgentrunFakeACPHelper$"},
+	}
+	started := time.Now()
+	result := Run(context.Background(), Options{Agent: agent, Prompt: "hello", Timeout: 200 * time.Millisecond})
+	if result.Err == nil || result.Err.Error() != "execution timed out" {
+		t.Fatalf("expected an idle timeout, got %v", result.Err)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("idle timeout fired too late: %s", elapsed)
+	}
+}
+
 func TestAgentrunFakeACPHelper(t *testing.T) {
 	if os.Getenv("AGENTRUN_FAKE_ACP") != "1" {
 		t.Skip("helper process for TestRunIgnoresSessionLoadReplayInFinalText")
@@ -179,6 +221,20 @@ func TestAgentrunFakeACPHelper(t *testing.T) {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
+	silentPrompt := false
+	chunkText := func(text string) map[string]any {
+		return map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "session/update",
+			"params": map[string]any{
+				"sessionId": "existing-session",
+				"update": map[string]any{
+					"sessionUpdate": "agent_message_chunk",
+					"content":       map[string]any{"type": "text", "text": text},
+				},
+			},
+		}
+	}
 	for scanner.Scan() {
 		var msg map[string]any
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
@@ -224,7 +280,28 @@ func TestAgentrunFakeACPHelper(t *testing.T) {
 				effort = value
 			}
 			reply(map[string]any{"configOptions": configOptions()})
+		case "session/cancel":
+			if silentPrompt {
+				os.Exit(0)
+			}
 		case "session/prompt":
+			if os.Getenv("AGENTRUN_FAKE_SILENT") == "1" {
+				write(chunkText("PARTIAL"))
+				silentPrompt = true
+				continue
+			}
+			if raw := os.Getenv("AGENTRUN_FAKE_STREAM_COUNT"); raw != "" {
+				count, _ := strconv.Atoi(raw)
+				ms, _ := strconv.Atoi(os.Getenv("AGENTRUN_FAKE_STREAM_MS"))
+				for i := 0; i < count; i++ {
+					write(chunkText("x"))
+					if ms > 0 {
+						time.Sleep(time.Duration(ms) * time.Millisecond)
+					}
+				}
+				reply(map[string]any{"stopReason": "end_turn"})
+				continue
+			}
 			if os.Getenv("AGENTRUN_FAKE_PERMISSION") == "1" {
 				write(map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{"sessionId": "new-session", "options": []any{map[string]any{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}}}})
 				if !scanner.Scan() {

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parksben/opensider/internal/acp"
@@ -19,14 +20,16 @@ import (
 type InteractionHook func(ctx context.Context, kind string, params map[string]any) (any, error)
 
 type Options struct {
-	ProviderID       string
-	Agent            *detect.ResolvedAgent
-	Cwd              string
-	SessionID        string
-	ModelID          string
-	OptionValues     map[string]string
-	Env              map[string]string
-	Prompt           string
+	ProviderID   string
+	Agent        *detect.ResolvedAgent
+	Cwd          string
+	SessionID    string
+	ModelID      string
+	OptionValues map[string]string
+	Env          map[string]string
+	Prompt       string
+	// Timeout is the maximum silence (no streamed output or tool activity) allowed before
+	// the turn is cancelled. Zero uses DefaultIdleTimeout.
 	Timeout          time.Duration
 	Interactive      InteractionHook
 	PermissionPolicy string
@@ -230,6 +233,10 @@ func resolveAgent(providerID string, explicit *detect.ResolvedAgent) (*detect.Re
 	return nil, fmt.Errorf("could not find an ACP CLI for %s", providerID)
 }
 
+// DefaultIdleTimeout is how long a turn may stay silent before it is cancelled. Long turns
+// with continuous streamed output or tool activity are never cut off by wall-clock time.
+const DefaultIdleTimeout = 5 * time.Minute
+
 func Run(parent context.Context, opts Options) Result {
 	result := Result{}
 	agent, err := resolveAgent(opts.ProviderID, opts.Agent)
@@ -242,12 +249,50 @@ func Run(parent context.Context, opts Options) Result {
 		cwd = "."
 	}
 	recorder := &tailRecorder{seenTools: map[string]bool{}}
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = 15 * time.Minute
+	idleTimeout := opts.Timeout
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultIdleTimeout
 	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	var timedOut atomic.Bool
+	var lastActivity atomic.Int64
+	var activeInteractions atomic.Int32
+	touch := func() { lastActivity.Store(time.Now().UnixNano()) }
+	touch()
+	// Only a silent gap cancels the turn: every streamed update, tool call and interaction
+	// request resets the idle timer, and a pending user interaction pauses it entirely.
+	watchStop := make(chan struct{})
+	defer close(watchStop)
+	go func() {
+		interval := idleTimeout / 4
+		if interval > 15*time.Second {
+			interval = 15 * time.Second
+		}
+		if interval < 20*time.Millisecond {
+			interval = 20 * time.Millisecond
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchStop:
+				return
+			case <-parent.Done():
+				return
+			case <-ticker.C:
+				if activeInteractions.Load() > 0 {
+					touch()
+					continue
+				}
+				if time.Since(time.Unix(0, lastActivity.Load())) >= idleTimeout {
+					timedOut.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 
 	var client *acp.Client
 	var hookMu sync.Mutex
@@ -260,6 +305,7 @@ func Run(parent context.Context, opts Options) Result {
 	}
 	handlers := acp.Handlers{
 		OnUpdate: func(update map[string]any, sessionID string) {
+			touch()
 			switch str(update["sessionUpdate"]) {
 			case "agent_message_chunk":
 				recorder.appendText(extractChunkText(update["content"]))
@@ -271,6 +317,7 @@ func Run(parent context.Context, opts Options) Result {
 			}
 		},
 		OnPermission: func(id int, params map[string]any, sessionID string) {
+			touch()
 			if opts.Interactive == nil || opts.PermissionPolicy == "auto" || opts.PermissionPolicy == "unattended" ||
 				(opts.PermissionPolicy == "workspace" && workspaceWritePermission(params)) {
 				if optionID := autoAllowOptionID(params); optionID != "" {
@@ -280,8 +327,11 @@ func Run(parent context.Context, opts Options) Result {
 				}
 				return
 			}
+			activeInteractions.Add(1)
 			go func() {
+				defer activeInteractions.Add(-1)
 				value, err := opts.Interactive(ctx, "permission", params)
+				touch()
 				if err != nil || value == nil {
 					respond(id, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
 					return
@@ -293,6 +343,7 @@ func Run(parent context.Context, opts Options) Result {
 			if id == nil {
 				return
 			}
+			touch()
 			if opts.Interactive != nil && (method == "cursor/ask_question" || method == "cursor/create_plan") {
 				if opts.PermissionPolicy == "unattended" {
 					if value, ok := autoCursorResult(method, params); ok {
@@ -305,8 +356,11 @@ func Run(parent context.Context, opts Options) Result {
 					kind = "plan"
 				}
 				rid := *id
+				activeInteractions.Add(1)
 				go func() {
+					defer activeInteractions.Add(-1)
 					value, err := opts.Interactive(ctx, kind, params)
+					touch()
 					if err != nil || value == nil {
 						respond(rid, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
 						return
@@ -401,6 +455,7 @@ func Run(parent context.Context, opts Options) Result {
 		}
 	}
 	recorder.start()
+	touch()
 	type promptResult struct {
 		stop string
 		err  error
@@ -417,7 +472,7 @@ func Run(parent context.Context, opts Options) Result {
 		case <-done:
 		case <-time.After(5 * time.Second):
 		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if timedOut.Load() || errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(parent.Err(), context.DeadlineExceeded) {
 			result.Err = errors.New("execution timed out")
 		} else {
 			result.Err = ctx.Err()
