@@ -237,6 +237,10 @@ func (h *Host) adoptPinnedOptions(values map[string]map[string]string, providerI
 	h.mu.Unlock()
 	for _, runtime := range runtimes {
 		runtime.client.SetPinnedOptionsByModel(pinned)
+		// Reconnecting with remembered values (panel sends them with agent.connect) should
+		// make the live session reflect them right away, not wait for the next model switch.
+		h.applyPinnedOptions(runtime)
+		h.refreshAgentOptions(runtime)
 	}
 }
 
