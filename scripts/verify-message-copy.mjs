@@ -128,7 +128,14 @@ try {
   ok("the attachment comes back as a chip", pasted.includes(ATTACHMENT), pasted);
 
   // 4. Pasting something else must not drag the old attachment along: the carry only
-  //    comes back for the exact text that was copied.
+  //    comes back for the exact text that was copied. The composer keeps its draft in
+  //    localStorage across panels, so clear it before opening the third panel.
+  await second.panel.close();
+  await first.panel.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("opensiderComposerDraft")) localStorage.removeItem(key);
+    }
+  });
   const third = await openPanel();
   await third.panel.evaluate(() => navigator.clipboard.writeText("unrelated clipboard text"));
   await third.composer.click();

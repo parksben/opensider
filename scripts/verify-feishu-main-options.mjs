@@ -85,9 +85,11 @@ writeFileSync(
 const context = await chromium.launchPersistentContext(sandbox.profile, {
   headless: process.env.HEADLESS !== "0",
   executablePath: cachedChromium(),
+  bypassCSP: true,
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
   env: {
     ...process.env,
+    NODE_OPTIONS: "",
     HOME: sandbox.home,
     FAKE_MODES: "both",
     FAKE_OPTIONS: "opencode",

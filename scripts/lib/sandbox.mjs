@@ -153,7 +153,9 @@ export async function launchSandbox(chromium, { dist, sandbox, env = {} }) {
     // evaluates through eval in the page world, which that CSP rejects.
     bypassCSP: true,
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
-    env: { ...process.env, ...env },
+    // An endpoint-injected NODE_OPTIONS preload can stall the fake agent's node startup;
+    // keep the sandbox processes clean.
+    env: { ...process.env, NODE_OPTIONS: "", ...env },
   });
 }
 

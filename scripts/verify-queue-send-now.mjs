@@ -207,16 +207,21 @@ try {
   const streamed = (text.match(/T1\.\d+/g) ?? []).length;
   ok("the interrupted first turn stopped before completion", streamed < CHUNKS, `${streamed}/${CHUNKS} chunks`);
 
-  // 7. The daemon should have logged the panel prompt carrying interrupt=true.
-  let logged = false;
+  // 7. The daemon should have logged the immediate-send interrupt (a new prompt carries
+  // interrupt=true; a promoted queued message logs the promotion).
+  let daemonLog = "";
   try {
-    logged = execFileSync("grep", ["-r", "panel prompt", join(sandbox.home, ".opensider")], {
+    daemonLog = execFileSync("grep", ["-r", "connectors:", join(sandbox.home, ".opensider")], {
       encoding: "utf8",
-    }).includes("interrupt=true");
+    });
   } catch {
-    logged = false;
+    daemonLog = "";
   }
-  ok("the daemon logged the immediate-send interrupt", logged);
+  ok(
+    "the daemon logged the immediate-send interrupt",
+    daemonLog.includes("interrupt=true") || daemonLog.includes("send now promoted"),
+    daemonLog.split("\n").filter((line) => line.includes("connectors:")).slice(-3).join(" | "),
+  );
 
   const failed = results.filter((result) => !result.ok);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
