@@ -853,3 +853,8 @@ Publish verified conversation branch isolation, ordered UI/Feishu history and ac
 - Daemon queue state must self-heal: a task panic or an orphaned running flag must not wedge a session queue. Every exit path clears running and a watchdog recovers stuck queues.
 - The daemon journal revision is authoritative: the panel stops bumping its local revision optimistically on edit-resend and checkpoint restore, and adopts the revision returned by the daemon.
 - Both plugins (browser and VS Code) ship the fix as patch releases.
+
+## Release 0.11.4
+
+Publish the Feishu/UI concurrency hotfix that keeps daemon cancel and panel prompts responsive under in-flight turns, via local multi-platform builds; install macOS arm64 locally.
+
