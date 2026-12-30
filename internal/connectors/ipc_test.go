@@ -8,8 +8,12 @@ import (
 )
 
 func TestIPCServerServesRequestsConcurrently(t *testing.T) {
-	// t.TempDir() paths are too long for a unix socket address on macOS.
-	home, err := os.MkdirTemp("", "osd-ipc-")
+	// TempDir paths are too long for a unix socket address on macOS; keep the base short.
+	base := os.TempDir()
+	if info, statErr := os.Stat("/tmp"); statErr == nil && info.IsDir() {
+		base = "/tmp"
+	}
+	home, err := os.MkdirTemp(base, "o-")
 	if err != nil {
 		t.Fatal(err)
 	}
