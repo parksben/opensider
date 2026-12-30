@@ -1472,7 +1472,7 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		h.resolveSessionCommand(msg)
 		return nil
 	case "session.config":
-		h.updateDesiredFromMsg(msg)
+		h.applyDesiredConfigToPrepared(h.updateDesiredFromMsg(msg))
 		return nil
 	case "hello":
 		h.sendHello()

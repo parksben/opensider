@@ -278,6 +278,32 @@ func (h *Host) updateDesiredFromMsg(msg map[string]any) *sessionConfigEntry {
 	return entry
 }
 
+// applyDesiredConfigToPrepared makes the Host-side metadata session follow the selected
+// conversation's model. Engines like OpenCode advertise reasoning effort per model; without
+// switching this prepared session the composer loses the effort control until the user
+// re-picks a model.
+func (h *Host) applyDesiredConfigToPrepared(entry *sessionConfigEntry) {
+	if entry == nil || strings.TrimSpace(entry.ProviderID) == "" || models.IsUnsetModel(entry.ModelID) {
+		return
+	}
+	providerID := strings.TrimSpace(entry.ProviderID)
+	h.mu.Lock()
+	p := h.stateForLocked(providerID)
+	if p == nil || p.agentModelID == entry.ModelID {
+		h.mu.Unlock()
+		return
+	}
+	p.pendingModelID = entry.ModelID
+	p.catalog.CurrentID = entry.ModelID
+	if h.activeProvider == providerID {
+		h.pendingModelID = entry.ModelID
+		h.catalog.CurrentID = entry.ModelID
+	}
+	h.mu.Unlock()
+	h.applyVirtualModel(entry.ModelID, providerID)
+	h.sendModelsFor(providerID)
+}
+
 func (h *Host) syncFeishuSessionConfig(entry *sessionConfigEntry) {
 	if entry == nil || entry.SessionID == "" {
 		return
