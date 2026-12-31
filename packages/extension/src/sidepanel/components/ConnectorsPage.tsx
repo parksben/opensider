@@ -18,7 +18,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { automationText } from "../automation-copy";
 import { connectorErrorDetail, connectorErrorText } from "../connector-errors";
 import { connectorSiteField, normalizeGitLabBaseUrl, normalizeMeegleHost } from "../connector-site";
@@ -26,7 +26,7 @@ import type { ConnectorSiteField } from "../connector-site";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { FeishuIcon, FigmaIcon, GitHubIcon, GitLabIcon, MeegleIcon } from "./brand-icons";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ConfirmPopover } from "./ConfirmPopover";
 import { FullscreenTextarea } from "./FullscreenTextarea";
 import { IconButton } from "./IconButton";
 import { ModalShell } from "./ModalShell";
@@ -134,6 +134,7 @@ export function ConnectorsPage({
   const [creatingCustom, setCreatingCustom] = useState(false);
   const [editingCustom, setEditingCustom] = useState<ConnectorView>();
   const [deleting, setDeleting] = useState<ConnectorView>();
+  const deleteAnchorRef = useRef<HTMLElement | null>(null);
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState<string>();
   const [sitePrompt, setSitePrompt] = useState<{ view: ConnectorView; name: string }>();
@@ -261,15 +262,11 @@ export function ConnectorsPage({
                     key={view.id}
                     data-connector-card={view.id}
                     data-connector-disabled={view.configured && !view.enabled ? "true" : undefined}
-                    className={`group/connector flex items-center rounded-xl cs-edge bg-[var(--panel)] px-3 py-2.5 transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] ${
+                    className={`group/connector flex items-center rounded-xl cs-edge bg-[var(--panel)] px-3 py-2.5 transition-colors hover:bg-[var(--hover)] ${
                       view.configured && !view.enabled ? "opacity-75" : ""
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={openView}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
+                    <div data-card-content className="flex min-w-0 flex-1 items-center gap-3 text-left">
                       <ConnectorIcon
                         id={view.id}
                         icon={view.icon}
@@ -295,7 +292,7 @@ export function ConnectorsPage({
                           {description}
                         </span>
                       </span>
-                    </button>
+                    </div>
                     <div className="flex shrink-0 items-center">
                       <div data-card-actions className="mx-6 hidden shrink-0 items-center gap-0 group-hover/connector:flex">
                         <IconButton
@@ -308,7 +305,10 @@ export function ConnectorsPage({
                         {view.kind === "custom" ? (
                           <IconButton
                             label={t(locale, "connectorsDelete")}
-                            onClick={() => setDeleting(view)}
+                            onClick={(event) => {
+                              deleteAnchorRef.current = event.currentTarget;
+                              setDeleting(view);
+                            }}
                             className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--bad)] hover:text-[var(--bad)]"
                           >
                             <Trash2 size={13} />
@@ -398,17 +398,17 @@ export function ConnectorsPage({
           onCommand={onCommand}
         />
       ) : null}
-      {deleting ? (
-        <ConfirmDialog
-          locale={locale}
-          title={t(locale, "connectorsDelete")}
-          message={deleting.name}
-          cancelLabel={t(locale, "connectorsCancel")}
-          confirmLabel={t(locale, "connectorsDelete")}
-          onCancel={() => setDeleting(undefined)}
-          onConfirm={() => void removeCustom()}
-        />
-      ) : null}
+      <ConfirmPopover
+        open={Boolean(deleting)}
+        title={deleting ? `${t(locale, "connectorsDelete")} · ${deleting.name}` : t(locale, "connectorsDelete")}
+        description={deleting ? t(locale, "connectorsDeleteConfirmDetail") : undefined}
+        confirmLabel={t(locale, "connectorsDelete")}
+        cancelLabel={t(locale, "connectorsCancel")}
+        ignoreRef={deleteAnchorRef}
+        getAnchorRect={() => deleteAnchorRef.current?.getBoundingClientRect()}
+        onCancel={() => setDeleting(undefined)}
+        onConfirm={() => void removeCustom()}
+      />
       {sitePrompt ? (
         <ConnectorSiteDialog
           locale={locale}

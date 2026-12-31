@@ -410,7 +410,7 @@ export function CronHistoryPage({
             className={`block transition-all duration-100 ${
               draggingSplit
                 ? "w-[3px] bg-[var(--brass)]"
-                : "w-px bg-[var(--line)] group-hover:bg-[var(--brass)] group-focus-visible:bg-[var(--brass)]"
+                : "w-[0.5px] bg-[var(--line)] group-hover:bg-[var(--brass)] group-focus-visible:bg-[var(--brass)]"
             }`}
           />
         </div>

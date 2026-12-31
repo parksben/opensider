@@ -226,7 +226,7 @@ try {
   await customActions.getByRole("button", { name: "Edit" }).waitFor({ state: "visible", timeout: 5_000 });
   ok("custom connector shows edit and delete on hover", (await customActions.getByRole("button").count()) === 2);
   const connectorGeometry = await activeConnector.evaluate((card) => {
-    const content = card.querySelector(":scope > button").getBoundingClientRect();
+    const content = card.querySelector("[data-card-content]").getBoundingClientRect();
     const actions = card.querySelector("[data-card-actions]");
     const actionRect = actions.getBoundingClientRect();
     const buttons = [...actions.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
@@ -256,6 +256,27 @@ try {
     return value;
   });
   ok("connector delete icon uses the danger color", deleteColor === badColor, `${deleteColor} vs ${badColor}`);
+  const customDelete = customActions.getByRole("button", { name: "Delete" });
+  const customDeleteBox = await customDelete.boundingBox();
+  await customDelete.click();
+  const deletePopover = panel.locator('[role="dialog"][aria-modal="false"]');
+  await deletePopover.waitFor({ state: "visible", timeout: 5_000 });
+  const deletePopoverText = await deletePopover.innerText();
+  const deletePopoverBox = await deletePopover.boundingBox();
+  const deletePopoverTitle = await deletePopover.getAttribute("aria-label");
+  ok(
+    "custom connector delete uses the adjacent confirmation popover with explicit consequences",
+    deletePopoverTitle === "Delete · Static Deploy" &&
+      deletePopoverText.includes("saved credentials") &&
+      deletePopoverText.includes("cannot be undone") &&
+      Boolean(customDeleteBox && deletePopoverBox && deletePopoverBox.y > customDeleteBox.y - 4),
+    `${deletePopoverTitle} ${JSON.stringify(deletePopoverBox)} vs ${JSON.stringify(customDeleteBox)}`,
+  );
+  await panel.keyboard.press("Escape");
+  await deletePopover.waitFor({ state: "hidden", timeout: 5_000 });
+  await activeConnector.locator("[data-card-content]").click();
+  await panel.waitForTimeout(150);
+  ok("clicking a connector card does not open edit or detail", (await panel.getByRole("dialog").count()) === 0);
   const builtinCard = panel.locator('[data-connector-card="github"]');
   await builtinCard.hover();
   await builtinCard.locator("[data-card-actions]").getByRole("button", { name: "Edit" }).waitFor({ state: "visible", timeout: 5_000 });
@@ -304,6 +325,9 @@ try {
   });
   ok("quick hover shows edit and delete with no gap between buttons", (await quickCard.locator("[data-card-actions]").getByRole("button").count()) === 2 && Math.abs(quickGeometry.buttons[1].left - quickGeometry.buttons[0].right) < 1, JSON.stringify(quickGeometry));
   ok("quick content → actions → switch gaps are 24px", Math.abs(quickGeometry.actionsLeft - quickGeometry.contentRight - 24) < 1 && Math.abs(quickGeometry.controlLeft - quickGeometry.actionsRight - 24) < 1, JSON.stringify(quickGeometry));
+  await quickCard.locator("[data-card-content]").click();
+  await panel.waitForTimeout(150);
+  ok("clicking a quick command card does not open edit", (await panel.getByRole("dialog").count()) === 0);
 
   // 5. Scheduled task list: disabled treatment, hover-only actions without layout shift.
   await panel.getByRole("button", { name: "Scheduled tasks" }).click();
@@ -369,8 +393,17 @@ try {
   const separatorBox = await separator.boundingBox();
   const totalWidth = await detail.evaluate(() => document.querySelector('section[aria-label="Run history"]').parentElement.getBoundingClientRect().width);
   if (separatorBox) {
+    const splitLine = separator.locator("span");
+    const lineWidth = () => splitLine.evaluate((node) => node.getBoundingClientRect().width);
+    const restLineWidth = await lineWidth();
     await detail.mouse.move(separatorBox.x + separatorBox.width / 2, separatorBox.y + separatorBox.height / 2);
+    await detail.waitForTimeout(150);
+    const hoverLineWidth = await lineWidth();
+    ok("run-history divider is 0.5px at rest and on hover", Math.abs(restLineWidth - 0.5) < 0.1 && Math.abs(hoverLineWidth - 0.5) < 0.1, `${restLineWidth} / ${hoverLineWidth}`);
     await detail.mouse.down();
+    await detail.waitForTimeout(150);
+    const dragLineWidth = await lineWidth();
+    ok("run-history divider highlight expands to 3px while dragging", Math.abs(dragLineWidth - 3) < 0.5, `${dragLineWidth}`);
     await detail.mouse.move(separatorBox.x + totalWidth + 200, separatorBox.y + separatorBox.height / 2, { steps: 5 });
     await detail.mouse.up();
     const maxWidth = await historySection.evaluate((node) => node.getBoundingClientRect().width);

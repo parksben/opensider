@@ -76,6 +76,8 @@ function hostStatusHint(locale: Locale, hostReady: boolean) {
 
 const cardClass =
   "group/card flex cursor-default flex-col gap-1.5 rounded-xl cs-edge bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:bg-[var(--hover)] active:bg-[var(--hover-strong)] focus:outline-none focus-visible:[--cs-edge-color:var(--brass)]";
+const quickCardClass =
+  "group/card flex cursor-default flex-col gap-1.5 rounded-xl cs-edge bg-[var(--panel)] px-3.5 py-3 text-left transition-colors hover:bg-[var(--hover)]";
 
 const iconActionClass =
   "flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50";
@@ -458,17 +460,7 @@ export function QuickListPage({
                 <div
                   key={item.id}
                   data-quick-card={item.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onOpen(item.id)}
-                  onKeyDown={(event) => {
-                    if (event.target !== event.currentTarget) return;
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      onOpen(item.id);
-                    }
-                  }}
-                  className={`${cardClass} ${item.enabled ? "" : "opacity-75"}`}
+                  className={`${quickCardClass} ${item.enabled ? "" : "opacity-75"}`}
                 >
                   <div data-quick-row className="flex min-w-0 items-center">
                     <div data-card-content className="flex min-w-0 flex-1 items-center gap-2">

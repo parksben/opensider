@@ -1744,3 +1744,12 @@ Publish the Agent session-switching tools (mode/permission support end to end), 
 - `FeishuBinding` gains `lastCompletedAt` (Unix ms). The daemon `finishTask` persists the turn completion timestamp on the matching group binding and broadcasts `feishu.binding`, so panels keep a fresh completion time without waiting for a state refresh. `SortedBindings` (used by `bindingsSlice` and Host `connectors.state`) sorts snapshots by `lastCompletedAt` descending, then `updatedAt`, `createdAt`, and `chatId` ascending, removing Go map iteration randomness.
 - Panel `feishu.binding` handlers replace an existing binding in place instead of removing and appending it. `FeishuGroupsPage` freezes its display order on load using `lastCompletedAt` and the latest assistant journal message timestamp for that session (descending, with deterministic tie-breaks); later bindings updates keep existing positions, new chats append, and search filters over the frozen order. The pure helper lives in `feishu-groups-order.ts` with unit tests.
 - `Header.detailHeader` makes the Back control optional; the button renders only when `onBack` is provided. The independent automation detail tab passes only the title, while the detached panel full-screen detail keeps `onBack` and its Back button.
+
+## Connector delete popover and run-history splitter width
+
+- `ConnectorsPage` replaces `ConfirmDialog` with `ConfirmPopover`, keeping an anchor ref for the hover action delete button and passing the connector title via the same `Delete · {name}` popover header and `connectorsDeleteConfirmDetail` description pattern used by scheduled tasks.
+- `AutomationHistoryPage` renders the split-resize indicator at `w-[0.5px]` in both default and hover/focus states, expanding to `w-[3px]` only while `draggingSplit` is active.
+
+## Non-clickable connector and quick-command cards
+
+- `ConnectorsPage` renders the card content as a non-interactive `div[data-card-content]` instead of a clickable button; the explicit hover Edit action and primary Configure/one-click buttons remain the only entry points. `QuickListPage` drops the card role, tab index and click/key handlers, keeping the hover Edit action as the edit entry point and using a non-interactive card class without an active press state.
