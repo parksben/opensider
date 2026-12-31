@@ -450,19 +450,34 @@ try {
   const deliveryVisible = (await cronDialog.getByText("Message delivery", { exact: true }).count()) > 0;
   if (feishuEnabled) {
     ok("Feishu enabled shows the message delivery form", deliveryVisible);
+    const deliveryBelowPrompt = await cronDialog.evaluate((dialog) => {
+      const prompt = dialog.querySelector("textarea");
+      const label = [...dialog.querySelectorAll("span")].find((span) => span.textContent?.trim() === "Message delivery");
+      return Boolean(prompt && label && label.getBoundingClientRect().top > prompt.getBoundingClientRect().bottom);
+    });
+    ok("message delivery is the last form field", deliveryBelowPrompt);
     const botBox = cronDialog.getByRole("checkbox", { name: "Bot" });
     const groupsBox = cronDialog.getByRole("checkbox", { name: "Group chats" });
     ok("the bot notification is checked by default", await botBox.isChecked());
     ok("group chats are unchecked by default", !(await groupsBox.isChecked()));
     await groupsBox.check();
+    const groupTrigger = cronDialog.getByRole("combobox", { name: "Group chats" });
+    await groupTrigger.waitFor({ state: "visible", timeout: 5_000 });
+    ok(
+      "checking group chats shows a compact dropdown trigger",
+      (await groupTrigger.count()) === 1 &&
+        (await cronDialog.getByRole("checkbox", { name: "Ops Group" }).count()) === 0,
+    );
+    await groupTrigger.click();
     const opsBox = cronDialog.getByRole("checkbox", { name: "Ops Group" });
     const designBox = cronDialog.getByRole("checkbox", { name: "Design Group" });
     ok(
-      "checking group chats lists the bot's groups",
+      "opening the group dropdown lists the bot's groups",
       (await opsBox.count()) === 1 && (await designBox.count()) === 1,
     );
     await opsBox.check();
     await designBox.check();
+    await groupTrigger.click();
     await cronDialog.getByRole("button", { name: "Save" }).click();
     await cronDialog.waitFor({ state: "hidden", timeout: 10_000 });
     const savedCrons = JSON.parse(readFileSync(join(sandbox.home, ".opensider", "automation", "crons.json"), "utf8"));
@@ -477,11 +492,20 @@ try {
     await cronCard.hover();
     await cronCard.locator("[data-card-actions]").getByRole("button", { name: "Edit" }).click();
     await cronDialog.waitFor({ state: "visible", timeout: 10_000 });
+    const reopenedTrigger = cronDialog.getByRole("combobox", { name: "Group chats" });
+    const reopenedTriggerText = await reopenedTrigger.innerText();
     ok(
       "reopening keeps the saved notification selection",
       (await cronDialog.getByRole("checkbox", { name: "Bot" }).isChecked()) &&
         (await cronDialog.getByRole("checkbox", { name: "Group chats" }).isChecked()) &&
-        (await cronDialog.getByRole("checkbox", { name: "Ops Group" }).isChecked()) &&
+        reopenedTriggerText.includes("Ops Group") &&
+        reopenedTriggerText.includes("Design Group") &&
+        (await cronDialog.getByRole("checkbox", { name: "Ops Group" }).count()) === 0,
+    );
+    await reopenedTrigger.click();
+    ok(
+      "reopened dropdown shows the saved group checks",
+      (await cronDialog.getByRole("checkbox", { name: "Ops Group" }).isChecked()) &&
         (await cronDialog.getByRole("checkbox", { name: "Design Group" }).isChecked()),
     );
     await panel.keyboard.press("Escape");
