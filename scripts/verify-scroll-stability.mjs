@@ -318,6 +318,37 @@ try {
 
   const samples = await panel.evaluate(() => window.__scrollSamples ?? []);
   const events = await panel.evaluate(() => window.__scrollEvents ?? []);
+
+  // Composer chrome: the border stays 1px (not the 0.5px hairline) and the composer layer
+  // must paint above the transcript's bottom fade mask when that mask is showing.
+  await panel.mouse.move(210, 400);
+  await panel.mouse.wheel(0, -160);
+  await sleep(120);
+  const composerChrome = await panel.evaluate(() => {
+    const composer = document.querySelector(".cs-composer");
+    const layer = document.querySelector(".cs-composer-layer");
+    const viewport = document.querySelector(".cs-thread-viewport");
+    const fade = getComputedStyle(viewport, "::after");
+    return {
+      boxShadow: getComputedStyle(composer).boxShadow,
+      layerZ: getComputedStyle(layer).zIndex,
+      fadeZ: fade.zIndex,
+      fadeBottom: viewport.dataset.fadeBottom,
+      fadeOpacity: fade.opacity,
+    };
+  });
+  ok("the composer border stays 1px in the focused state", /0px 0px 0px 1px inset/.test(composerChrome.boxShadow), composerChrome.boxShadow);
+  ok(
+    "the transcript bottom fade shows without painting over the composer layer",
+    composerChrome.fadeBottom === "true" && composerChrome.fadeOpacity === "1" && Number(composerChrome.layerZ) > Number(composerChrome.fadeZ),
+    JSON.stringify(composerChrome),
+  );
+  const composerIdleShadow = await panel.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return getComputedStyle(document.querySelector(".cs-composer")).boxShadow;
+  });
+  ok("the composer border stays 1px in the idle state", /0px 0px 0px 1px inset/.test(composerIdleShadow), composerIdleShadow);
+
   const running = samples.filter((sample) => sample.running);
   ok("the sampler saw the turns run", running.length > 150, `frames with a running turn: ${running.length} of ${samples.length}`);
 

@@ -297,9 +297,11 @@ try {
     return {
       rowTop: row.top,
       rowBottom: row.bottom,
+      height: card.getBoundingClientRect().height,
       contentRight: content.right,
       controlLeft: control.left,
       actionsVisible: actions.getClientRects().length > 0,
+      contentCenterOffset: Math.abs((content.top + content.bottom) / 2 - (row.top + row.bottom) / 2),
       controlCenterOffset: Math.abs((control.top + control.bottom) / 2 - (row.top + row.bottom) / 2),
     };
   });
@@ -309,25 +311,56 @@ try {
   await quickCard.hover();
   await quickCard.locator("[data-card-actions]").getByRole("button", { name: "Edit" }).waitFor({ state: "visible", timeout: 5_000 });
   const quickGeometry = await quickCard.evaluate((card) => {
+    const row = card.querySelector("[data-quick-row]").getBoundingClientRect();
     const content = card.querySelector("[data-card-content]").getBoundingClientRect();
     const actions = card.querySelector("[data-card-actions]");
     const actionRect = actions.getBoundingClientRect();
     const control = card.querySelector("[data-card-control]").getBoundingClientRect();
     const buttons = [...actions.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
     return {
+      height: card.getBoundingClientRect().height,
       contentRight: content.right,
       actionsLeft: actionRect.left,
       actionsRight: actionRect.right,
       controlLeft: control.left,
       buttons,
+      contentCenterOffset: Math.abs((content.top + content.bottom) / 2 - (row.top + row.bottom) / 2),
       rowCenterOffset: Math.abs((control.top + control.bottom) / 2 - (content.top + content.bottom) / 2),
     };
   });
   ok("quick hover shows edit and delete with no gap between buttons", (await quickCard.locator("[data-card-actions]").getByRole("button").count()) === 2 && Math.abs(quickGeometry.buttons[1].left - quickGeometry.buttons[0].right) < 1, JSON.stringify(quickGeometry));
   ok("quick content → actions → switch gaps are 24px", Math.abs(quickGeometry.actionsLeft - quickGeometry.contentRight - 24) < 1 && Math.abs(quickGeometry.controlLeft - quickGeometry.actionsRight - 24) < 1, JSON.stringify(quickGeometry));
+  ok("quick card height does not change on hover", Math.abs(quickGeometry.height - quickGeometryBefore.height) < 1, `${quickGeometryBefore.height} -> ${quickGeometry.height}`);
+  ok("quick content stays vertically centered before and after hover", quickGeometryBefore.contentCenterOffset < 1 && quickGeometry.contentCenterOffset < 1, `${quickGeometryBefore.contentCenterOffset} / ${quickGeometry.contentCenterOffset}`);
   await quickCard.locator("[data-card-content]").click();
   await panel.waitForTimeout(150);
   ok("clicking a quick command card does not open edit", (await panel.getByRole("dialog").count()) === 0);
+  const quickOff = panel.locator('[data-quick-card="quick-off"]');
+  const quickOffBefore = await quickOff.evaluate((card) => {
+    const row = card.querySelector("[data-quick-row]").getBoundingClientRect();
+    const content = card.querySelector("[data-card-content]").getBoundingClientRect();
+    const actions = card.querySelector("[data-card-actions]");
+    return {
+      height: card.getBoundingClientRect().height,
+      actionsVisible: actions.getClientRects().length > 0,
+      contentCenterOffset: Math.abs((content.top + content.bottom) / 2 - (row.top + row.bottom) / 2),
+    };
+  });
+  ok("quick card without last-used time is stable before hover", !quickOffBefore.actionsVisible && quickOffBefore.contentCenterOffset < 1, JSON.stringify(quickOffBefore));
+  await quickOff.hover();
+  await quickOff.locator("[data-card-actions]").getByRole("button", { name: "Edit" }).waitFor({ state: "visible", timeout: 5_000 });
+  const quickOffAfter = await quickOff.evaluate((card) => {
+    const row = card.querySelector("[data-quick-row]").getBoundingClientRect();
+    const content = card.querySelector("[data-card-content]").getBoundingClientRect();
+    const actions = card.querySelector("[data-card-actions]");
+    return {
+      height: card.getBoundingClientRect().height,
+      actionsVisible: actions.getClientRects().length > 0,
+      contentCenterOffset: Math.abs((content.top + content.bottom) / 2 - (row.top + row.bottom) / 2),
+    };
+  });
+  ok("quick card without last-used time keeps its height on hover", quickOffAfter.actionsVisible && Math.abs(quickOffAfter.height - quickOffBefore.height) < 1, `${JSON.stringify(quickOffBefore)} -> ${JSON.stringify(quickOffAfter)}`);
+  ok("quick card content without last-used time stays vertically centered", quickOffAfter.contentCenterOffset < 1, JSON.stringify(quickOffAfter));
 
   // 5. Scheduled task list: disabled treatment, hover-only actions without layout shift.
   await panel.getByRole("button", { name: "Scheduled tasks" }).click();

@@ -914,7 +914,7 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - All list pages (Agents, Connectors, Scheduled tasks, Quick commands) use the same disabled language as the Agents page: a disabled card is slightly faded/grayscale as a whole.
 - Clickable elements share a neutral hover state (lighter neutral gray) and active state (slightly heavier neutral gray) with no color hue. Session rows keep their pseudo-element implementation rather than switching to a background utility.
 - Clickable elements keep the default cursor; do not show a pointer hand on hover.
-- Every 1px hairline border is rendered as a 0.5px inset box-shadow instead of a CSS border: cards, inputs, separators, menus, table cells, editor/preview chrome and selection UI included.
+- Every 1px hairline border is rendered as a 0.5px inset box-shadow instead of a CSS border: cards, inputs, separators, menus, table cells, editor/preview chrome and selection UI included. The composer input is the explicit exception: its border stays 1px in both idle and focus states.
 - Scheduled-task execution history: the two content column header bars have no bottom rule. The left history list defaults to 160px, is at least 160px, never exceeds 50% of the content width, and its drag clamping adapts to that range. Its row hover/active styling follows the session list.
 - Opening a scheduled task from the task list follows the artifact-preview/fullscreen-editor interaction model: in the browser side panel the clicked row stays selected and the detail page opens in an independent browser tab; in the detached panel window the detail opens as a full-screen page inside the window with no right menu rail (the content area sits 4px from the viewport edge).
 - Connector cards: action icon buttons have no gap between them; the action group has 24px spacing to the content and to the switch, and buttons exist only while the card is hovered (removed from layout and margins otherwise, while the switch keeps at least 24px from the content). Built-in connectors also expose the edit button, never show a delete button, and delete icons use the danger color.
@@ -961,3 +961,10 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 
 - While a turn is live, the stage below the user message must only grow: every new streamed chunk, thought block, tool card or step replacement may raise its height, but a later shorter step must not shrink it or move history and the user message back down. The pending “Thinking” placeholder and the live assistant message share a monotonic minimum height for that turn.
 - When the turn ends, the live minimum height is released once so the message settles to its actual folded height. Finished turns are no longer kept staged until the next user message; opening historical conversations never adds a live stage.
+
+
+## Composer border, fade overlap, and quick-card hover stability
+
+- The composer input border stays 1px (idle and focus) rather than using the 0.5px hairline treatment; the running progress border keeps its existing conic treatment.
+- The transcript's bottom fade mask must never paint over the composer: when message content scrolls and the bottom fade is visible, the composer's top border must remain visible.
+- Quick-command list cards must not change height on hover or when their hover-only edit/delete actions appear. The content block, action buttons and switch stay vertically centered in the row; cards without a last-used timestamp keep the same minimum row height whether or not an action button is present.

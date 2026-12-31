@@ -462,7 +462,7 @@ export function QuickListPage({
                   data-quick-card={item.id}
                   className={`${quickCardClass} ${item.enabled ? "" : "opacity-75"}`}
                 >
-                  <div data-quick-row className="flex min-w-0 items-center">
+                  <div data-quick-row className="flex min-h-7 min-w-0 items-center">
                     <div data-card-content className="flex min-w-0 flex-1 items-center gap-2">
                       <Zap size={14} className="shrink-0 text-[var(--brass)]" />
                       <span className="flex min-w-0 flex-1 flex-col">

@@ -387,6 +387,11 @@ mark.cs-at-match {
   initial-value: 0deg;
 }
 
+/* Keep the sticky composer layer above the transcript fade masks (z-index: 5). */
+.cs-composer-layer {
+  z-index: 6;
+}
+
 /* Sticky creates a stacking context; raise the context, not just its menus. */
 .cs-composer-layer:has([aria-expanded="true"]) {
   z-index: 40;
@@ -395,12 +400,12 @@ mark.cs-at-match {
 .cs-composer {
   --cs-spin: 0deg;
   position: relative;
-  box-shadow: inset 0 0 0 0.5px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
   transition: box-shadow 160ms ease;
 }
 
 .cs-composer:focus-within:not(.is-running) {
-  box-shadow: inset 0 0 0 0.5px var(--line-focus);
+  box-shadow: inset 0 0 0 1px var(--line-focus);
 }
 
 .cs-composer::before {
