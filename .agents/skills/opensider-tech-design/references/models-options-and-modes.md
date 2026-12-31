@@ -251,3 +251,11 @@ Host 是通用 ACP Client + 数据驱动 `AgentProfile`（启动命令、鉴权�
 - daemon panel-origin 请求不再写入/继承/应用 policy（不写 `PanelConfigs.Policy`、不覆盖 main/binding policy，不 fallback binding/state policy），`agentrun.PermissionPolicy` 为空且 interaction hook 接收 permission/ask/plan；Feishu-origin 任务继续从 binding/state 继承 Policy、使用 `--permission` 与 `SessionConfigSkill`（panel-origin 任务不输出 --permission 指引）。
 - Host `currentPolicy` / `providerState.policy` 默认空；`connectAgent` 空 policy 清空旧值；`attachClient`/`startProbeClient` 仅在非空时 `SetPolicy`；`applySessionDesiredToRuntime` 不把持久化 `entry.Policy` 应用到 Host 探测/面板 runtime；Host `sessionConfigPromptPreamble` 与通用 `connectors.SessionSkill` 去掉 `--permission` 指引；协议字段和 `sessions switch --permission` 解析保留兼容。
 - Feishu-origin 任务、automation unattended、utility 隐藏通道、title 生成保持既有显式 policy 行为。
+
+## 模型目录刷新策略（2026-12-31）
+
+- 协议新增 panel→Host `models.refresh`（`providerId?`、`force?`）。Host 在 providerState 上维护 `modelsRefreshActive` / `modelsRefreshQueued` / `modelsRefreshedAt`：请求按 provider 合并并发，自动刷新受 15s TTL 约束，显式 `force` 绕过 TTL；连接切换/重连通过 `connectSeq` 丢弃过期结果，不触碰当前 runtime 或用户状态。
+- 刷新来源：profile 配置了 `ListModels`（Cursor / OpenCode）时优先跑 CLI list 命令（新进程读取最新配置）；没有 list 命令或返回空时通过 `startProbeClient` 启动短生命 ACP probe client，`Initialize + session/new` 读取最新 `configOptions` / `session.models` 后立即停止。Copilot 空目录继续走 fallback。
+- `models.ReconcileCatalog(previous, fresh)`：fresh 非空时以 fresh 的成员关系与顺序为准；同 ID 在 fresh 名字为空或退化为 ID 时保留 previous 的更友好展示名；`CurrentID` 优先保留 previous 中仍在 fresh 的值，否则用 fresh.CurrentID / 首项；fresh 为空返回 previous，避免失败清空。刷新结果写回 providerState 并 `sendModelsFor` 广播。
+- 侧栏 `ModelSelect` 打开时调用 `ChatPane.onRefreshModels`（`menu`：force，750ms 去重）；App 在 window `focus` / 可见 `visibilitychange` 时发 `focus` 刷新（force，2s 内任意刷新/8s focus 去重，绕过 Host TTL，面板切回即更新），在 `hydrated && ready` 时发 `auto` 刷新（非 force，15s 去重）。`refreshModelsFor`、`absorbSessionOptions`、`absorbConfigUpdate` 更新目录时记录刷新时间。
+- `automation.models` 增加 `refresh?: boolean`：Host 的 `listAutomationModels` 在 refresh 时绕过 5 分钟缓存并回填最新目录；`AutomationModal` 加载模型时携带 refresh，确保定时任务表单不展示旧配置。
