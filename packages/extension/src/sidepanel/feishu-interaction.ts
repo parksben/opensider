@@ -9,6 +9,7 @@ export type FeishuInteraction = {
   summary?: string;
   options?: Array<{ ID: string; Label: string; Kind?: string }>;
   questions?: Array<{ ID: string; Prompt: string; AllowMultiple?: boolean; Options: Array<{ ID: string; Label: string }> }>;
+  expiresAt?: number;
 };
 
 export function mergeInteractions(current: Record<string, FeishuInteraction>, incoming: unknown): Record<string, FeishuInteraction> {
@@ -22,4 +23,17 @@ export function mergeInteractions(current: Record<string, FeishuInteraction>, in
     next[item.id] = item;
   }
   return next;
+}
+
+export function pendingInteractionForSession(
+  current: Record<string, FeishuInteraction>,
+  sessionId: string,
+): FeishuInteraction | undefined {
+  const pending = Object.values(current).filter(
+    (item) => item.sessionId === sessionId && !item.resolved,
+  );
+  pending.sort(
+    (a, b) => (a.expiresAt ?? Number.MAX_SAFE_INTEGER) - (b.expiresAt ?? Number.MAX_SAFE_INTEGER),
+  );
+  return pending[0];
 }

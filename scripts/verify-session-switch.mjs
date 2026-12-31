@@ -165,23 +165,49 @@ try {
 
   const beforeSecond = traceEvents().filter(modeAppliedAsPlan).length;
   await composer.click();
-  await panel.keyboard.type("check permission on the next turn");
+  await panel.keyboard.type("check permission stack on the next turn");
   await panel.keyboard.press("Enter");
   const secondPrompt = await waitFor(
     () => traceEvents().find((entry) => entry.event === "prompt" && entry.turn === 2),
     30_000,
   );
   ok("the second turn reaches the agent", Boolean(secondPrompt), JSON.stringify(secondPrompt ?? {}).slice(0, 200));
-  const allowButton = panel.getByRole("button", { name: /^Allow once$|^允许一次$/ }).first();
+  const allowButtons = () => panel.getByRole("button", { name: /^Allow once$|^允许一次$/ });
+  const allowButton = allowButtons().first();
   ok(
     "the next turn waits for the user on the permission request",
     await allowButton.waitFor({ state: "visible", timeout: 20_000 }).then(() => true).catch(() => false),
   );
-  await allowButton.click();
-  const secondPermission = await waitFor(
-    () => traceEvents().find((entry) => entry.event === "permission_outcome" && entry.turn === 2),
-    20_000,
+  const permissionTitles = () => panel.getByText(/^Run the risky tool \d$/).allInnerTexts();
+  const seenTitles = new Set();
+  for (let index = 1; index <= 3; index += 1) {
+    const title = await waitFor(async () => {
+      const titles = await permissionTitles();
+      return titles.length === 1 && !seenTitles.has(titles[0]) ? titles[0] : undefined;
+    }, 15_000);
+    ok(`pending permission ${index} is shown one at a time`, Boolean(title), `visible=${JSON.stringify(await permissionTitles())}`);
+    if (title) seenTitles.add(title);
+    ok(
+      `permission stack shows only one card (${index})`,
+      (await allowButtons().count()) === 1 && (await permissionTitles()).length === 1,
+      `buttons=${await allowButtons().count()} titles=${JSON.stringify(await permissionTitles())}`,
+    );
+    ok(
+      `no resolved permission summary is rendered (${index})`,
+      (await panel.getByText(/已选择：|Selected:/).count()) === 0,
+    );
+    await allowButtons().first().click();
+    const answered = await waitFor(
+      () => traceEvents().filter((entry) => entry.event === "permission_outcome" && entry.turn === 2).length >= index,
+      20_000,
+    );
+    ok(`permission ${index} response reaches the agent`, Boolean(answered));
+  }
+  ok(
+    "all confirmed permission cards disappear",
+    await waitFor(async () => (await allowButtons().count()) === 0 && (await panel.getByText(/Run the risky tool/).count()) === 0, 15_000),
   );
+  const secondPermission = traceEvents().find((entry) => entry.event === "permission_outcome" && entry.turn === 2);
   const permissionResult = secondPermission?.outcome?.outcome ?? secondPermission?.outcome;
   ok(
     "answering the panel card approves the permission (no policy auto-approve)",

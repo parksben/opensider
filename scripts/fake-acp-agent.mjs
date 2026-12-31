@@ -816,8 +816,15 @@ async function runPrompt(id, text) {
     // 面板——「请求到达时面板已经关了」正是要验的场景（后台任务卡在权限卡上）。
     await sleep(1500);
     trace({ event: "permission_requested", turn: label });
-    const outcome = await requestPermission("Run the risky tool");
-    trace({ event: "permission_outcome", turn: label, outcome });
+    const count = /permission stack/i.test(permissionProbe) ? 3 : 1;
+    await Promise.all(
+      Array.from({ length: count }, (_, index) =>
+        requestPermission(count === 1 ? "Run the risky tool" : `Run the risky tool ${index + 1}`).then((outcome) => {
+          trace({ event: "permission_outcome", turn: label, outcome });
+          return outcome;
+        }),
+      ),
+    );
   }
   if (firstMs > 0) {
     trace({ event: "first_chunk_delay", turn: label, ms: firstMs });

@@ -1,5 +1,5 @@
 import { acceptsReplayBranch, shouldScrollFeishuAcceptance } from "./replay-boundary";
-import { mergeInteractions, type FeishuInteraction } from "./feishu-interaction";
+import { mergeInteractions, pendingInteractionForSession, type FeishuInteraction } from "./feishu-interaction";
 import type {
   AgentInfo,
   AgentModeOption,
@@ -6017,7 +6017,8 @@ export function App() {
       setReplyingInteractions((current) => { const next = new Set(current); next.delete(item.id); return next; });
     }
   };
-  const feishuInteractionCards = Object.values(feishuInteractions).filter((item) => item.sessionId === selected.id);
+  const pendingInteraction = pendingInteractionForSession(feishuInteractions, selected.id);
+  const feishuInteractionCards = pendingInteraction ? [pendingInteraction] : [];
 
   const selectedBinding = connectorsData?.feishu.bindings.find((item) => item.sessionId === selected.id);
 
@@ -6296,11 +6297,7 @@ export function App() {
               onMoveQueued={onMoveQueued}
               hitl={
                 <>
-                {feishuInteractionCards.map((item) => item.resolved ? (
-                  <div key={item.id} className="mb-2 rounded-lg cs-edge  bg-[var(--panel-2)] px-3 py-2 text-[12px] text-[var(--muted)]">
-                    <strong>{item.title}</strong><p className="whitespace-pre-wrap">{item.summary}</p>
-                  </div>
-                ) : (
+                {feishuInteractionCards.map((item) => (
                   <div key={item.id} aria-busy={replyingInteractions.has(item.id)} className={replyingInteractions.has(item.id) ? "pointer-events-none opacity-60" : ""}>
                     <PermissionBar locale={locale}
                       permission={item.kind === "permission" ? { id: 0, title: item.intro || item.title, options: (item.options ?? []).map((option) => ({ optionId: option.ID, name: option.Label, kind: option.Kind || "allow_once" })) } : undefined}

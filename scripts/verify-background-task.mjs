@@ -237,6 +237,18 @@ try {
   await panel.getByRole("button", { name: "Allow once" }).click();
   const answered = await waitTrace((entry) => entry.event === "permission_answered", 10_000);
   ok("answering the card reaches the agent", Boolean(answered), JSON.stringify(answered ?? {}));
+  ok(
+    "the answered permission card disappears immediately",
+    await panel
+      .getByRole("button", { name: "Allow once" })
+      .waitFor({ state: "detached", timeout: 5_000 })
+      .then(() => true)
+      .catch(() => false),
+  );
+  ok(
+    "no resolved permission summary is left behind",
+    (await panel.getByText(/已选择：|Selected:/).count()) === 0,
+  );
   const thirdFinished = await waitBody(panel, `T3.${CHUNKS - 1}`, 30_000);
   ok(
     "the turn finishes after the answer",
