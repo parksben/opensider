@@ -266,6 +266,12 @@ func normalizeState(state *State) {
 		state.Quicks = []QuickCommand{}
 	}
 	for i := range state.Crons {
+		if state.Crons[i].Notify == nil {
+			state.Crons[i].Notify = &CronNotificationConfig{Bot: true}
+		} else {
+			normalized := state.Crons[i].NotifyConfig()
+			state.Crons[i].Notify = &normalized
+		}
 		if state.Crons[i].Runs == nil {
 			state.Crons[i].Runs = []RunSummary{}
 		}
@@ -468,6 +474,9 @@ func SaveCron(input CronJob, binary string) (CronJob, error) {
 				input.SessionAgent = ""
 				input.Memory = existing.Memory
 				input.HistoryChars = existing.HistoryChars
+			}
+			if input.Notify == nil && existing.Notify != nil {
+				input.Notify = cloneCronNotification(existing.Notify)
 			}
 			input.Runs = existing.Runs
 			input.RunCount = existing.RunCount

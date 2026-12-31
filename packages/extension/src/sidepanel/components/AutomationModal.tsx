@@ -42,6 +42,8 @@ export type AutomationMeta = {
   currentProviderId?: string;
   defaults?: { providerId?: string; modelId?: string };
   workspace?: string;
+  feishuEnabled?: boolean;
+  feishuGroups?: Array<{ chatId: string; name: string }>;
 };
 
 export type AutomationRequester = (
@@ -62,6 +64,9 @@ type CronFormState = {
   providerId: string;
   modelId: string;
   workspace: string;
+  notifyBot: boolean;
+  notifyGroups: boolean;
+  notifyGroupIds: string[];
 };
 
 type QuickFormState = { name: string; content: string };
@@ -227,6 +232,9 @@ function CronFormModal({
         providerId,
         modelId: recentModel || recentModelFor(providerId, meta),
         workspace: meta.workspace || "",
+        notifyBot: true,
+        notifyGroups: false,
+        notifyGroupIds: [],
       };
     }
     const cron = job.cron || buildRegularCron(DEFAULT_REGULAR_SCHEDULE);
@@ -253,6 +261,9 @@ function CronFormModal({
       providerId,
       modelId,
       workspace: job.workspace || meta.workspace || "",
+      notifyBot: job.notify?.bot !== false,
+      notifyGroups: job.notify?.groups === true,
+      notifyGroupIds: job.notify?.groupChatIds ?? [],
     };
   });
   const [modelOptions, setModelOptions] = useState<AgentModel[]>([]);
@@ -405,6 +416,11 @@ function CronFormModal({
       providerId: form.providerId,
       modelId: form.modelId.trim(),
       workspace: form.workspace.trim(),
+      notify: {
+        bot: form.notifyBot,
+        groups: form.notifyGroups,
+        groupChatIds: form.notifyGroups ? form.notifyGroupIds : [],
+      },
     };
     setSaving(true);
     setError(undefined);
@@ -653,6 +669,71 @@ function CronFormModal({
             ) : null}
           </Field>
         </div>
+        {meta.feishuEnabled ? (
+          <div className="flex flex-col gap-1.5 rounded-lg cs-edge bg-[var(--panel-2)] px-2.5 py-2">
+            <span className="text-[11px] text-[var(--muted)]">{text.messageDelivery}</span>
+            <label className="flex items-center gap-2 text-[12px] text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={form.notifyBot}
+                onChange={(event) => setForm((current) => ({ ...current, notifyBot: event.target.checked }))}
+                className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
+              />
+              <span>{text.notifyBot}</span>
+            </label>
+            <label className="flex items-center gap-2 text-[12px] text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={form.notifyGroups}
+                onChange={(event) => setForm((current) => ({ ...current, notifyGroups: event.target.checked }))}
+                className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
+              />
+              <span>{text.notifyGroupChats}</span>
+            </label>
+            {form.notifyGroups ? (
+              (() => {
+                const options: Array<{ chatId: string; name: string }> = [];
+                const seen = new Set<string>();
+                for (const group of meta.feishuGroups ?? []) {
+                  const chatId = String(group.chatId || "").trim();
+                  if (!chatId || seen.has(chatId)) continue;
+                  seen.add(chatId);
+                  options.push({ chatId, name: String(group.name || "").trim() || chatId });
+                }
+                for (const chatId of form.notifyGroupIds) {
+                  if (!chatId || seen.has(chatId)) continue;
+                  seen.add(chatId);
+                  options.push({ chatId, name: chatId });
+                }
+                if (options.length === 0) {
+                  return <p className="m-0 pl-5 text-[11px] text-[var(--muted)]">{text.notifyNoGroups}</p>;
+                }
+                return (
+                  <div className="flex max-h-28 flex-col gap-1 overflow-y-auto pl-5">
+                    {options.map((group) => (
+                      <label key={group.chatId} className="flex items-center gap-2 text-[12px] text-[var(--muted)]">
+                        <input
+                          type="checkbox"
+                          checked={form.notifyGroupIds.includes(group.chatId)}
+                          onChange={(event) =>
+                            setForm((current) => {
+                              const next = new Set(current.notifyGroupIds);
+                              if (event.target.checked) next.add(group.chatId);
+                              else next.delete(group.chatId);
+                              return { ...current, notifyGroupIds: [...next] };
+                            })
+                          }
+                          className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
+                        />
+                        <span className="min-w-0 truncate" title={group.name}>{group.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                );
+              })()
+            ) : null}
+          </div>
+        ) : null}
         <Field label={text.prompt}>
           <FullscreenTextarea
             locale={locale}

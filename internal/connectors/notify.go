@@ -11,13 +11,15 @@ import (
 // Feishu card. Schedule is already rendered as human-readable copy by the
 // automation package so connectors stays free of automation internals.
 type CronNotification struct {
-	TaskName  string
-	OK        bool
-	Summary   string
-	ErrorText string
-	Schedule  string
-	StartedAt int64
-	Duration  int64
+	TaskName     string
+	OK           bool
+	Summary      string
+	ErrorText    string
+	Schedule     string
+	StartedAt    int64
+	Duration     int64
+	DisableBot   bool
+	GroupChatIDs []string
 }
 
 // BuildCronResultCard builds the Feishu card for one scheduled-task run.
@@ -52,7 +54,9 @@ func BuildCronResultCard(notice CronNotification) map[string]any {
 	return BuildMarkdownCard("⏰ "+name, text)
 }
 
-// NotifyCronResult sends a private Feishu notification for a scheduled task run when Feishu is enabled.
+// NotifyCronResult sends a Feishu notification for a scheduled task run when Feishu is enabled.
+// The private bot notification keeps the existing main-journal notification; selected groups
+// receive the same result card without polluting the main session journal.
 func NotifyCronResult(notice CronNotification) error {
 	store := NewStore()
 	connector, err := store.Get(IDFeishu)
@@ -60,13 +64,13 @@ func NotifyCronResult(notice CronNotification) error {
 		return nil
 	}
 	profile := strings.TrimSpace(connector.Config["profile"])
-	owner := strings.TrimSpace(connector.Config["ownerOpenId"])
+	if profile == "" {
+		return nil
+	}
 	state, _ := LoadFeishuState()
+	owner := strings.TrimSpace(connector.Config["ownerOpenId"])
 	if owner == "" && state != nil {
 		owner = strings.TrimSpace(state.OwnerOpenID)
-	}
-	if profile == "" || owner == "" {
-		return nil
 	}
 	name := strings.TrimSpace(notice.TaskName)
 	if name == "" {
@@ -87,29 +91,61 @@ func NotifyCronResult(notice CronNotification) error {
 		body = string(runes[:800]) + "…"
 	}
 	card := BuildCronResultCard(notice)
+	groups := uniqueGroupChatIDs(notice.GroupChatIDs)
+	if notice.DisableBot && len(groups) == 0 {
+		return nil
+	}
+	var firstErr error
 	chatID := ""
 	if state != nil {
 		chatID = state.MainChatID
 	}
-	if _, err := SendCard(profile, chatID, owner, card, newID("cron-")); err != nil {
-		return err
+	botSent := false
+	if !notice.DisableBot && owner != "" {
+		if _, sendErr := SendCard(profile, chatID, owner, card, newID("cron-")); sendErr != nil {
+			firstErr = sendErr
+		} else {
+			botSent = true
+			message := JournalMessage{
+				ID:        newID("cron-msg-"),
+				Role:      "assistant",
+				Text:      "定时任务「" + name + "」执行" + status + "：" + body,
+				Source:    "notification",
+				CreatedAt: time.Now().Format(time.RFC3339),
+			}
+			_ = AppendJournal(FeishuMainSessionID, JournalEvent{
+				Type:      "message",
+				ID:        message.ID,
+				Role:      message.Role,
+				Text:      message.Text,
+				Source:    message.Source,
+				CreatedAt: message.CreatedAt,
+			})
+		}
 	}
-	message := JournalMessage{
-		ID:        newID("cron-msg-"),
-		Role:      "assistant",
-		Text:      "定时任务「" + name + "」执行" + status + "：" + body,
-		Source:    "notification",
-		CreatedAt: time.Now().Format(time.RFC3339),
+	for _, groupChatID := range groups {
+		if botSent && groupChatID == chatID {
+			continue
+		}
+		if _, sendErr := SendCard(profile, groupChatID, "", card, newID("cron-group-")); sendErr != nil && firstErr == nil {
+			firstErr = sendErr
+		}
 	}
-	_ = AppendJournal(FeishuMainSessionID, JournalEvent{
-		Type:      "message",
-		ID:        message.ID,
-		Role:      message.Role,
-		Text:      message.Text,
-		Source:    message.Source,
-		CreatedAt: message.CreatedAt,
-	})
-	return nil
+	return firstErr
+}
+
+func uniqueGroupChatIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 func formatCronStart(ms int64) string {

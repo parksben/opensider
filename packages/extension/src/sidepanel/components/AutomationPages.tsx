@@ -353,13 +353,6 @@ export function CronListPage({
                     <p className="m-0 truncate text-[11px] text-[var(--bad)]" title={actionError}>
                       {actionError}
                     </p>
-                  ) : job.lastError ? (
-                    <p
-                      className="m-0 truncate text-[11px] text-[var(--bad)]"
-                      title={localizeAutomationError(job.lastError, locale)}
-                    >
-                      {localizeAutomationError(job.lastError, locale)}
-                    </p>
                   ) : null}
                 </div>
               );

@@ -19,30 +19,38 @@ const (
 	MaxMemoryChars  = 24000
 )
 
+// CronNotificationConfig controls where a scheduled-task result is pushed.
+type CronNotificationConfig struct {
+	Bot          bool     `json:"bot"`
+	Groups       bool     `json:"groups,omitempty"`
+	GroupChatIDs []string `json:"groupChatIds,omitempty"`
+}
+
 // CronJob is one user-managed scheduled task.
 type CronJob struct {
-	ID            string       `json:"id"`
-	Name          string       `json:"name"`
-	Prompt        string       `json:"prompt"`
-	ScheduleKind  string       `json:"scheduleKind"`
-	Cron          string       `json:"cron,omitempty"`
-	RunAt         int64        `json:"runAt,omitempty"`
-	Enabled       bool         `json:"enabled"`
-	ProviderID    string       `json:"providerId"`
-	ModelID       string       `json:"modelId,omitempty"`
-	Workspace     string       `json:"workspace,omitempty"`
-	CreatedAt     int64        `json:"createdAt"`
-	UpdatedAt     int64        `json:"updatedAt"`
-	SessionID     string       `json:"sessionId,omitempty"`
-	SessionAgent  string       `json:"sessionProvider,omitempty"`
-	Memory        string       `json:"memory,omitempty"`
-	HistoryChars  int64        `json:"historyChars,omitempty"`
-	RunCount      int          `json:"runCount"`
-	LastRunAt     int64        `json:"lastRunAt,omitempty"`
-	LastRunStatus string       `json:"lastRunStatus,omitempty"`
-	LastError     string       `json:"lastError,omitempty"`
-	NextRunAt     int64        `json:"nextRunAt,omitempty"`
-	Runs          []RunSummary `json:"runs"`
+	ID            string                  `json:"id"`
+	Name          string                  `json:"name"`
+	Prompt        string                  `json:"prompt"`
+	ScheduleKind  string                  `json:"scheduleKind"`
+	Cron          string                  `json:"cron,omitempty"`
+	RunAt         int64                   `json:"runAt,omitempty"`
+	Enabled       bool                    `json:"enabled"`
+	ProviderID    string                  `json:"providerId"`
+	ModelID       string                  `json:"modelId,omitempty"`
+	Workspace     string                  `json:"workspace,omitempty"`
+	CreatedAt     int64                   `json:"createdAt"`
+	UpdatedAt     int64                   `json:"updatedAt"`
+	SessionID     string                  `json:"sessionId,omitempty"`
+	SessionAgent  string                  `json:"sessionProvider,omitempty"`
+	Memory        string                  `json:"memory,omitempty"`
+	HistoryChars  int64                   `json:"historyChars,omitempty"`
+	RunCount      int                     `json:"runCount"`
+	LastRunAt     int64                   `json:"lastRunAt,omitempty"`
+	LastRunStatus string                  `json:"lastRunStatus,omitempty"`
+	LastError     string                  `json:"lastError,omitempty"`
+	NextRunAt     int64                   `json:"nextRunAt,omitempty"`
+	Notify        *CronNotificationConfig `json:"notify,omitempty"`
+	Runs          []RunSummary            `json:"runs"`
 }
 
 // RunSummary is the lightweight run entry stored on a job.
@@ -123,6 +131,12 @@ func ValidateCronJob(job *CronJob, nowMs int64) error {
 	job.ProviderID = strings.TrimSpace(job.ProviderID)
 	job.ModelID = strings.TrimSpace(job.ModelID)
 	job.Workspace = strings.TrimSpace(job.Workspace)
+	if job.Notify == nil {
+		job.Notify = &CronNotificationConfig{Bot: true}
+	} else {
+		normalized := job.NotifyConfig()
+		job.Notify = &normalized
+	}
 	if job.Name == "" {
 		return fmt.Errorf("name is required")
 	}
@@ -155,6 +169,43 @@ func ValidateCronJob(job *CronJob, nowMs int64) error {
 		return fmt.Errorf("invalid schedule kind")
 	}
 	return nil
+}
+
+func normalizeGroupChatIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// NotifyConfig returns the effective notification settings for this job. Jobs written
+// before notification settings existed default to bot-only delivery.
+func (j CronJob) NotifyConfig() CronNotificationConfig {
+	if j.Notify == nil {
+		return CronNotificationConfig{Bot: true}
+	}
+	cfg := *j.Notify
+	cfg.GroupChatIDs = normalizeGroupChatIDs(cfg.GroupChatIDs)
+	if !cfg.Groups {
+		cfg.GroupChatIDs = nil
+	}
+	return cfg
+}
+
+func cloneCronNotification(cfg *CronNotificationConfig) *CronNotificationConfig {
+	if cfg == nil {
+		return nil
+	}
+	copy := *cfg
+	copy.GroupChatIDs = append([]string(nil), cfg.GroupChatIDs...)
+	return &copy
 }
 
 // ValidateQuick validates and normalizes a quick command against the other existing entries.

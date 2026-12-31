@@ -12,16 +12,17 @@ import (
 )
 
 type automationCronInput struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Prompt       string `json:"prompt"`
-	ScheduleKind string `json:"scheduleKind"`
-	Cron         string `json:"cron"`
-	RunAt        int64  `json:"runAt"`
-	Enabled      bool   `json:"enabled"`
-	ProviderID   string `json:"providerId"`
-	ModelID      string `json:"modelId"`
-	Workspace    string `json:"workspace"`
+	ID           string                             `json:"id"`
+	Name         string                             `json:"name"`
+	Prompt       string                             `json:"prompt"`
+	ScheduleKind string                             `json:"scheduleKind"`
+	Cron         string                             `json:"cron"`
+	RunAt        int64                              `json:"runAt"`
+	Enabled      bool                               `json:"enabled"`
+	ProviderID   string                             `json:"providerId"`
+	ModelID      string                             `json:"modelId"`
+	Workspace    string                             `json:"workspace"`
+	Notify       *automation.CronNotificationConfig `json:"notify,omitempty"`
 }
 
 type automationQuickInput struct {
@@ -180,6 +181,7 @@ func (h *Host) handleAutomationCronSave(msg map[string]any) {
 		ID: input.ID, Name: input.Name, Prompt: input.Prompt, ScheduleKind: input.ScheduleKind,
 		Cron: input.Cron, RunAt: input.RunAt, Enabled: input.Enabled,
 		ProviderID: input.ProviderID, ModelID: input.ModelID, Workspace: input.Workspace,
+		Notify: input.Notify,
 	}
 	if job.Workspace == "" {
 		job.Workspace = paths.WorkspaceDir()

@@ -450,3 +450,81 @@ func TestDescribeJobSchedule(t *testing.T) {
 		}
 	}
 }
+
+func TestCronJobNotifyConfigDefaultsAndNormalizes(t *testing.T) {
+	job := CronJob{
+		Name: "notify", Prompt: "hello", ScheduleKind: ScheduleKindCron, Cron: "0 9 * * *",
+		ProviderID: "fake",
+	}
+	if err := ValidateCronJob(&job, 0); err != nil {
+		t.Fatal(err)
+	}
+	if job.Notify == nil || !job.Notify.Bot || job.Notify.Groups || len(job.Notify.GroupChatIDs) != 0 {
+		t.Fatalf("legacy job must default to bot-only delivery: %#v", job.Notify)
+	}
+
+	job.Notify = &CronNotificationConfig{
+		Bot: false, Groups: true, GroupChatIDs: []string{" oc_g1 ", "oc_g1", "", "oc_g2"},
+	}
+	if err := ValidateCronJob(&job, 0); err != nil {
+		t.Fatal(err)
+	}
+	cfg := job.NotifyConfig()
+	if cfg.Bot || !cfg.Groups {
+		t.Fatalf("unexpected notify flags: %#v", cfg)
+	}
+	if len(cfg.GroupChatIDs) != 2 || cfg.GroupChatIDs[0] != "oc_g1" || cfg.GroupChatIDs[1] != "oc_g2" {
+		t.Fatalf("group chat ids must be trimmed and deduped: %#v", cfg.GroupChatIDs)
+	}
+
+	job.Notify.Groups = false
+	if err := ValidateCronJob(&job, 0); err != nil {
+		t.Fatal(err)
+	}
+	cfg = job.NotifyConfig()
+	if len(cfg.GroupChatIDs) != 0 {
+		t.Fatalf("disabled group delivery must clear group ids: %#v", cfg)
+	}
+}
+
+func TestSaveCronPreservesNotifyAndMigratesLegacyJobs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `[{"id":"legacy","name":"Legacy","prompt":"hello","scheduleKind":"cron","cron":"0 9 * * *","enabled":false,"providerId":"fake","createdAt":1,"updatedAt":1,"runs":[]}]`
+	if err := os.WriteFile(CronsPath(), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizeState(&state)
+	if len(state.Crons) != 1 || state.Crons[0].Notify == nil || !state.Crons[0].Notify.Bot {
+		t.Fatalf("legacy job without notify must default to bot delivery: %#v", state.Crons)
+	}
+
+	saved, err := SaveCron(CronJob{
+		Name: "Cool", Prompt: "hello", ScheduleKind: ScheduleKindCron, Cron: "0 9 * * *",
+		ProviderID: "fake", Notify: &CronNotificationConfig{Bot: false, Groups: true, GroupChatIDs: []string{"oc_g1"}},
+	}, "/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Notify == nil || saved.Notify.Bot || !saved.Notify.Groups || len(saved.Notify.GroupChatIDs) != 1 {
+		t.Fatalf("saved notify = %#v", saved.Notify)
+	}
+	updated, err := SaveCron(CronJob{
+		ID: saved.ID, Name: "Cool updated", Prompt: "hello", ScheduleKind: ScheduleKindCron, Cron: "0 9 * * *",
+		ProviderID: "fake",
+	}, "/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Notify == nil || updated.Notify.Bot || !updated.Notify.Groups || len(updated.Notify.GroupChatIDs) != 1 || updated.Notify.GroupChatIDs[0] != "oc_g1" {
+		t.Fatalf("update without notify must preserve existing settings: %#v", updated.Notify)
+	}
+}

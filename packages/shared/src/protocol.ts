@@ -847,6 +847,12 @@ export type AutomationRunSummary = {
   finalText?: string;
 };
 
+export type AutomationNotifyConfig = {
+  bot?: boolean;
+  groups?: boolean;
+  groupChatIds?: string[];
+};
+
 export type AutomationCronJob = {
   id: string;
   name: string;
@@ -865,6 +871,7 @@ export type AutomationCronJob = {
   lastRunStatus?: string;
   lastError?: string;
   nextRunAt?: number;
+  notify?: AutomationNotifyConfig;
   runs?: AutomationRunSummary[];
 };
 
@@ -879,6 +886,7 @@ export type AutomationCronJobInput = {
   providerId: string;
   modelId?: string;
   workspace?: string;
+  notify?: AutomationNotifyConfig;
 };
 
 export type AutomationQuickCommand = {

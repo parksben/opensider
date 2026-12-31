@@ -1138,3 +1138,71 @@ func TestCustomConnectorExpandedIconsAndLegacySelection(t *testing.T) {
 		t.Fatalf("invalid icon fallback=%q", invalid.Icon)
 	}
 }
+
+func TestNotifyCronResultGroupFanoutWithoutBotOrJournal(t *testing.T) {
+	setupTestHome(t)
+	logPath, _ := installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{OwnerOpenID: "ou_owner", MainChatID: "oc_main", Bindings: map[string]*FeishuBinding{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := NotifyCronResult(CronNotification{
+		TaskName: "群推送", OK: true, Summary: "done", Schedule: "每天 09:00",
+		DisableBot: true, GroupChatIDs: []string{"oc_g1", "oc_g2", "oc_g1", " "},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(logPath)
+	sent := string(raw)
+	if strings.Contains(sent, "oc_main") || strings.Contains(sent, "--user-id") {
+		t.Fatalf("bot-disabled run must not send to the main chat/owner:\n%s", sent)
+	}
+	if strings.Count(sent, "+messages-send") != 2 || !strings.Contains(sent, "--chat-id oc_g1") || !strings.Contains(sent, "--chat-id oc_g2") {
+		t.Fatalf("expected one card per unique selected group:\n%s", sent)
+	}
+	events, err := ReadJournal(FeishuMainSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("group-only delivery must not write the main journal: %#v", events)
+	}
+}
+
+func TestNotifyCronResultRespectsDisabledDelivery(t *testing.T) {
+	setupTestHome(t)
+	logPath, _ := installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{OwnerOpenID: "ou_owner", MainChatID: "oc_main", Bindings: map[string]*FeishuBinding{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := NotifyCronResult(CronNotification{
+		TaskName: "静默", OK: true, Summary: "done", DisableBot: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(logPath); err == nil && strings.TrimSpace(string(raw)) != "" {
+		t.Fatalf("disabled delivery must not send anything:\n%s", string(raw))
+	}
+	events, err := ReadJournal(FeishuMainSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("disabled delivery must not write journal: %#v", events)
+	}
+}

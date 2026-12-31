@@ -705,14 +705,17 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	if snapshot.Error != "" {
 		log.Log("automation run failed: " + snapshot.Error)
 	}
+	notify := job.NotifyConfig()
 	if err := connectors.NotifyCronResult(connectors.CronNotification{
-		TaskName:  job.Name,
-		OK:        snapshot.OK,
-		Summary:   snapshot.FinalText,
-		ErrorText: snapshot.Error,
-		Schedule:  DescribeJobSchedule(*job),
-		StartedAt: snapshot.StartedAt,
-		Duration:  snapshot.DurationMs,
+		TaskName:     job.Name,
+		OK:           snapshot.OK,
+		Summary:      snapshot.FinalText,
+		ErrorText:    snapshot.Error,
+		Schedule:     DescribeJobSchedule(*job),
+		StartedAt:    snapshot.StartedAt,
+		Duration:     snapshot.DurationMs,
+		DisableBot:   !notify.Bot,
+		GroupChatIDs: notify.GroupChatIDs,
 	}); err != nil {
 		log.Log("automation Feishu notification failed: " + err.Error())
 	}

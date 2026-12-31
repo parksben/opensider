@@ -2,7 +2,7 @@
 // Verifies the UI polish pass: neutral list hover/active states, disabled card treatment,
 // default cursors, 0.5px shadow hairlines, connector/quick/cron card actions, and the
 // scheduled-task run-history page (split bounds, hairline-free headers, independent tab).
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +14,7 @@ const results = [];
 const ok = (name, value, detail) => check(name, value, detail, results);
 
 const now = Date.now();
+const feishuEnabled = process.env.VERIFY_FEISHU !== "0";
 const sandbox = createSandbox({ root, prefix: "opensider-ui-polish-", dist });
 const automationDir = join(sandbox.home, ".opensider", "automation");
 mkdirSync(join(automationDir, "runs", "cron-enabled"), { recursive: true });
@@ -31,7 +32,8 @@ writeFileSync(
       createdAt: now - 300_000,
       updatedAt: now - 300_000,
       lastRunAt: now - 60_000,
-      lastRunStatus: "ok",
+      lastRunStatus: "failed",
+      lastError: "execution timed out",
       runs: [
         {
           id: "run-1",
@@ -39,7 +41,8 @@ writeFileSync(
           startedAt: now - 60_000,
           finishedAt: now - 4_000,
           trigger: "schedule",
-          ok: true,
+          ok: false,
+          error: "execution timed out",
           durationMs: 56_000,
         },
         {
@@ -77,7 +80,8 @@ writeFileSync(
     at: now - 60_000,
     startedAt: now - 60_000,
     finishedAt: now - 4_000,
-    ok: true,
+    ok: false,
+    error: "execution timed out",
     durationMs: 56_000,
     finalText: "# Result\n\nAll good.",
   }),
@@ -119,9 +123,58 @@ writeFileSync(
         createdAt: 2,
         updatedAt: 2,
       },
+      {
+        id: "feishu",
+        kind: "builtin",
+        name: "Feishu",
+        enabled: feishuEnabled,
+        config: {
+          profile: "opensider-test",
+          appId: "cli_test",
+          authMode: "managed",
+          ownerOpenId: "ou_owner",
+          ownerName: "Owner",
+          authorized: "1",
+          permissionsOk: "1",
+        },
+        createdAt: 3,
+        updatedAt: 3,
+      },
     ],
   }),
 );
+if (feishuEnabled) {
+  const feishuDir = join(sandbox.home, ".opensider", "connectors", "state", "feishu");
+  mkdirSync(feishuDir, { recursive: true });
+  writeFileSync(
+    join(feishuDir, "state.json"),
+    JSON.stringify({
+      ownerOpenId: "ou_owner",
+      ownerName: "Owner",
+      mainChatId: "oc_main",
+      bindings: {
+        "s-g1": {
+          chatId: "oc_g1",
+          name: "Ops Group",
+          sessionId: "s-g1",
+          origin: "session",
+          providerId: "copilot",
+          createdAt: now - 20_000,
+          updatedAt: now - 20_000,
+        },
+        "s-g2": {
+          chatId: "oc_g2",
+          name: "Design Group",
+          sessionId: "s-g2",
+          origin: "session",
+          providerId: "copilot",
+          createdAt: now - 10_000,
+          updatedAt: now - 10_000,
+        },
+      },
+    }),
+  );
+}
 
 const { chromium } = loadPlaywright();
 const context = await launchSandbox(chromium, { dist, sandbox });
@@ -380,6 +433,65 @@ try {
   });
   ok("scheduled task actions show on hover without changing card layout", cronAfter.visible === "visible" && Math.abs(cronAfter.height - cronBefore.height) < 1, `${JSON.stringify(cronBefore)} → ${JSON.stringify(cronAfter)}`);
 
+  // 5b. The card hides the last error line; the detail page still shows the real error.
+  const cronCardText = await cronCard.innerText();
+  ok(
+    "scheduled task card keeps the status but hides the last error",
+    /Failed/.test(cronCardText) && !/execution timed out/i.test(cronCardText),
+    cronCardText.replace(/\s+/g, " ").slice(0, 160),
+  );
+
+  // 5c. Message delivery form: shown only when Feishu is enabled; Bot defaults checked
+  // and multiple bot group chats can be selected and persisted.
+  await cronCard.hover();
+  await cronCard.locator("[data-card-actions]").getByRole("button", { name: "Edit" }).click();
+  const cronDialog = panel.getByRole("dialog");
+  await cronDialog.waitFor({ state: "visible", timeout: 10_000 });
+  const deliveryVisible = (await cronDialog.getByText("Message delivery", { exact: true }).count()) > 0;
+  if (feishuEnabled) {
+    ok("Feishu enabled shows the message delivery form", deliveryVisible);
+    const botBox = cronDialog.getByRole("checkbox", { name: "Bot" });
+    const groupsBox = cronDialog.getByRole("checkbox", { name: "Group chats" });
+    ok("the bot notification is checked by default", await botBox.isChecked());
+    ok("group chats are unchecked by default", !(await groupsBox.isChecked()));
+    await groupsBox.check();
+    const opsBox = cronDialog.getByRole("checkbox", { name: "Ops Group" });
+    const designBox = cronDialog.getByRole("checkbox", { name: "Design Group" });
+    ok(
+      "checking group chats lists the bot's groups",
+      (await opsBox.count()) === 1 && (await designBox.count()) === 1,
+    );
+    await opsBox.check();
+    await designBox.check();
+    await cronDialog.getByRole("button", { name: "Save" }).click();
+    await cronDialog.waitFor({ state: "hidden", timeout: 10_000 });
+    const savedCrons = JSON.parse(readFileSync(join(sandbox.home, ".opensider", "automation", "crons.json"), "utf8"));
+    const savedNotify = savedCrons.find((job) => job.id === "cron-enabled")?.notify;
+    ok(
+      "saving persists bot + selected group chats",
+      savedNotify?.bot === true && savedNotify?.groups === true &&
+        Array.isArray(savedNotify?.groupChatIds) &&
+        savedNotify.groupChatIds.includes("oc_g1") && savedNotify.groupChatIds.includes("oc_g2"),
+      JSON.stringify(savedNotify),
+    );
+    await cronCard.hover();
+    await cronCard.locator("[data-card-actions]").getByRole("button", { name: "Edit" }).click();
+    await cronDialog.waitFor({ state: "visible", timeout: 10_000 });
+    ok(
+      "reopening keeps the saved notification selection",
+      (await cronDialog.getByRole("checkbox", { name: "Bot" }).isChecked()) &&
+        (await cronDialog.getByRole("checkbox", { name: "Group chats" }).isChecked()) &&
+        (await cronDialog.getByRole("checkbox", { name: "Ops Group" }).isChecked()) &&
+        (await cronDialog.getByRole("checkbox", { name: "Design Group" }).isChecked()),
+    );
+    await panel.keyboard.press("Escape");
+    await cronDialog.waitFor({ state: "hidden", timeout: 10_000 });
+  } else {
+    ok("Feishu disabled hides the message delivery form", !deliveryVisible);
+    await panel.keyboard.press("Escape");
+    await cronDialog.waitFor({ state: "hidden", timeout: 10_000 });
+  }
+
   // 6. Clicking the task opens an independent detail tab and leaves the row selected.
   const [detail] = await Promise.all([
     context.waitForEvent("page", { timeout: 15_000 }),
@@ -456,6 +568,7 @@ try {
   }
 
   ok("the detail tab loaded its run result", await detail.getByText("All good.").isVisible());
+  ok("the detail tab shows the concrete run error", await detail.getByText("Execution timed out").first().isVisible());
 
   // 7. Detached panel window: clicking a task opens the detail full-screen without the nav rail.
   const detached = await context.newPage();
