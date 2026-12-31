@@ -2819,6 +2819,7 @@ export function App() {
         const merged = mergeMissingHostSessions(sessionsRef.current, host.sessions);
         if (merged !== sessionsRef.current) {
           sessionsRef.current = merged;
+          if (loadedRef.current) loadedRef.current = { ...loadedRef.current, sessions: merged };
           setSessions(merged);
           localCacheNeedsSeedRef.current = true;
         }
@@ -5463,7 +5464,7 @@ export function App() {
     if (!hydrated || !sawAgents || !hostScannedRef.current) return;
     if (status !== "idle" && status !== "ready") return;
     if (agentNoticeShownRef.current) return;
-    if (agents.some((agent) => agent.installed && agent.platformSupported !== false)) return;
+    if (enabledAgents(agents).length > 0) return;
     agentNoticeShownRef.current = true;
     setAgentNoticeOpen(true);
   }, [hydrated, sawAgents, status, agents]);

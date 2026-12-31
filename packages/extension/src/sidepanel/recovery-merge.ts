@@ -26,11 +26,21 @@ function hostSessionHasHistory(session: HostSessionLike): boolean {
 
 /**
  * Adds sessions the host mirror carries but the local snapshot is missing (a stale or
- * partial cache after reinstall). Existing local sessions always win, so live turns
- * and fresher local edits are never rolled back.
+ * partial cache after reinstall), and upgrades a metadata-only local placeholder when
+ * the host mirror carries its transcript. Existing history-bearing local sessions always
+ * win, so live turns and fresher local edits are never rolled back.
  */
 export function mergeMissingHostSessions<T extends HostSessionLike>(current: T[], incoming: T[]): T[] {
   const ids = new Set(current.map((session) => session.id));
+  const incomingById = new Map(incoming.map((session) => [session.id, session]));
+  let upgraded = false;
+  const next = current.map((session) => {
+    if (!session.recoveryPending || hostSessionHasHistory(session)) return session;
+    const host = incomingById.get(session.id);
+    if (!host || host.archivedAt || !hostSessionHasHistory(host)) return session;
+    upgraded = true;
+    return host;
+  });
   const additions = incoming.filter(
     (session) =>
       session.id &&
@@ -38,5 +48,6 @@ export function mergeMissingHostSessions<T extends HostSessionLike>(current: T[]
       !session.archivedAt &&
       (session.recoveryPending || Boolean(session.pinnedAt) || hostSessionHasHistory(session)),
   );
-  return additions.length ? [...additions, ...current] : current;
+  if (!upgraded && additions.length === 0) return current;
+  return [...additions, ...next];
 }

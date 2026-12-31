@@ -985,5 +985,5 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 ## Session state preservation and recovery (2026-12-31)
 
 - A partial panel cache or older panel state must never delete Host-mirrored sessions. Host full and patch saves preserve existing sessions absent from the incoming state; deletion is honored only through the explicit session-deletion signal (`removedSessionIds` in the browser Host, `deletedSessions` tombstones in VS Code).
-- A local cache that contains a strict subset of Host history must yield to the richer Host mirror, and missing history-bearing sessions are merged without overwriting live local sessions or running turns.
+- A local cache that contains a strict subset of Host history must yield to the richer Host mirror, and missing history-bearing sessions are merged without overwriting live local sessions or running turns. A stale replayed mirror must not reset panel UI state (drawer pin, active tab, draft) or unarchive ordinary archived sessions when the missing history is already represented locally; only metadata-only recovery placeholders are upgraded in place from host transcripts.
 - Daemon journals remain the last-resort recovery source for bound conversations if the panel index is lost.

@@ -27,3 +27,19 @@ test('heals a partial local cache with history-bearing host sessions without rep
   assert.equal(result[2], live);
   assert.equal(mergeMissingHostSessions(result, result), result);
 });
+
+test('upgrades a metadata-only placeholder when the host mirror carries its transcript', () => {
+  const placeholder = { id: 'recovered', recoveryPending: true, archivedAt: '2026-12-31T00:00:00.000Z', messages: [] as unknown[] };
+  const host = { id: 'recovered', recoveryPending: true, messages: [{ id: 'history' }] };
+  const result = mergeMissingHostSessions([placeholder], [host]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0], host);
+  assert.equal(mergeMissingHostSessions(result, [host]), result);
+});
+
+test('does not unarchive an ordinary archived session from a stale mirror', () => {
+  const archived = { id: 'old1', archivedAt: '2026-12-31T00:00:00.000Z', messages: [] as unknown[] };
+  const staleHost = { id: 'old1', messages: [{ id: 'history' }] };
+  const result = mergeMissingHostSessions([archived], [staleHost]);
+  assert.equal(result[0], archived);
+});

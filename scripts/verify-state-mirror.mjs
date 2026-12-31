@@ -40,7 +40,10 @@ function makeState(sessionCount, savedAt, marker) {
   const sessions = [];
   for (let i = 0; i < sessionCount; i += 1) {
     sessions.push({
-      id: `s${marker}-${i}`,
+      // Keep ids stable across full-state uploads so this framing check remains about
+      // mirror transport; preserving sessions absent from a partial state is covered by
+      // internal/uistate tests.
+      id: `s-${i}`,
       title: `会话 ${i} 🙂 ${marker}`,
       acpSessionId: `acp-${marker}-${i}`,
       updatedAt: savedAt,

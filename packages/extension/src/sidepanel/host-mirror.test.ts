@@ -119,6 +119,67 @@ describe("acceptHostMirror", () => {
     );
   });
 
+  it("does not re-apply a mirror whose extra sessions are already in memory", () => {
+    const local = {
+      savedAt: "2026-11-17T09:00:10.000Z",
+      sessions: [
+        { id: "feishu-main", messages: [{ role: "user" }] },
+        { id: "recovered", acpSessionId: "acp" },
+      ],
+    } satisfies StateSnapshot;
+    const host = {
+      savedAt: "2026-11-17T09:00:10.000Z",
+      sessions: [
+        ...local.sessions,
+        { id: "important-group", messages: [{ role: "user" }, { role: "assistant" }] },
+      ],
+    } satisfies StateSnapshot;
+    // A recovery-only push already merged important-group into live memory. The slow
+    // full mirror that follows must not replace UI state (drawer pin, draft, active tab).
+    assert.equal(
+      acceptHostMirror({
+        host,
+        local,
+        memorySessions: host.sessions,
+        running: 0,
+        wroteAt: Date.parse("2026-11-17T09:00:10.000Z"),
+        dirty: false,
+      }),
+      false,
+    );
+  });
+
+  it("does not apply a mirror to upgrade a metadata-only recovery placeholder after our write", () => {
+    const local = {
+      savedAt: "2026-11-17T09:00:10.000Z",
+      sessions: [{ id: "feishu-main", messages: [{ role: "user" }] }],
+    } satisfies StateSnapshot;
+    const memory = [
+      ...local.sessions,
+      { id: "recovered", archivedAt: "2026-11-17T08:00:00.000Z", messages: [] },
+    ];
+    const host = {
+      savedAt: "2026-11-17T09:00:10.000Z",
+      sessions: [
+        ...local.sessions,
+        { id: "recovered", recoveryPending: true, messages: [{ role: "user" }, { role: "assistant" }] },
+      ],
+    } satisfies StateSnapshot;
+    // The placeholder is already known by id; mergeMissingHostSessions upgrades it
+    // without replacing ui.state (drawer pin, draft, active tab).
+    assert.equal(
+      acceptHostMirror({
+        host,
+        local,
+        memorySessions: memory,
+        running: 0,
+        wroteAt: Date.parse("2026-11-17T09:00:10.000Z"),
+        dirty: false,
+      }),
+      false,
+    );
+  });
+
   it("heals a partial local cache from a host mirror that has strictly more sessions", () => {
     const local = {
       savedAt: "2026-11-17T09:00:10.000Z",

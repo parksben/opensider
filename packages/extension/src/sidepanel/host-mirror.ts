@@ -29,24 +29,32 @@ export function hasSessionHistory(sessions: StateSnapshot["sessions"]): boolean 
 
 /**
  * True when the host snapshot contains every history-bearing session the local snapshot
- * knows about and strictly more of them. A partial/stale local cache is a strict subset
- * of the host mirror; even if the local cache was just saved (making its savedAt newer),
- * the host mirror must win or those sessions would be dropped on the next sync.
+ * knows about and also carries a history-bearing session id the local snapshot does not
+ * know at all. A partial/stale local cache is missing whole sessions from the host
+ * mirror; even if the local cache was just saved (making its savedAt newer), the host
+ * mirror must win or those sessions would be dropped on the next sync. An existing id
+ * that merely lacks history (e.g. a metadata-only recovery placeholder) is upgraded by
+ * mergeMissingHostSessions instead of replacing the whole panel state.
  */
 export function hostAddsHistory(local: StateSnapshot, host: StateSnapshot): boolean {
-  const hostIds = new Set(
+  const localIds = new Set(
+    local.sessions
+      .map((session) => session.id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const hostHistoryIds = new Set(
     host.sessions
       .filter(sessionHasHistory)
       .map((session) => session.id)
       .filter((id): id is string => Boolean(id)),
   );
   const localHistory = local.sessions.filter(sessionHasHistory);
-  const localIds = localHistory
+  const localHistoryIds = localHistory
     .map((session) => session.id)
     .filter((id): id is string => Boolean(id));
-  if (localHistory.length !== localIds.length || localIds.length === 0) return false;
-  if (hostIds.size <= localIds.length) return false;
-  return localIds.every((id) => hostIds.has(id));
+  if (localHistory.length !== localHistoryIds.length || localHistoryIds.length === 0) return false;
+  if (!localHistoryIds.every((id) => hostHistoryIds.has(id))) return false;
+  return [...hostHistoryIds].some((id) => !localIds.has(id));
 }
 
 /**
@@ -104,9 +112,11 @@ export function acceptHostMirror(input: {
   if (input.running > 0) return false;
   // 内存里还有没写出去的改动：等它写完再说，别拿旧的换掉新的。
   if (input.dirty) return false;
-  // The local snapshot is missing sessions the host still has: heal it even if our own
-  // local cache was just written and looks newer by savedAt.
-  if (hostAddsHistory(input.local, input.host)) return true;
+  // Memory is missing sessions the host still has: apply the mirror even if our own
+  // local cache was just written and looks newer by savedAt. Compare against the live
+  // memory, not the hydration snapshot — recovery-only merges may already have added
+  // those sessions, and re-applying the mirror would reset panel UI state.
+  if (hostAddsHistory({ ...input.local, sessions: input.memorySessions }, input.host)) return true;
   // 镜像不比我们自己写出去的那份新：它只可能更旧。
   const mirrorAt = Date.parse(input.host.savedAt ?? "");
   if (input.wroteAt > 0 && Number.isFinite(mirrorAt) && mirrorAt <= input.wroteAt) return false;
