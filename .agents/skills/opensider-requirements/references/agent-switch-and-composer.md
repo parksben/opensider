@@ -72,3 +72,7 @@
 
 - New and legacy-unset custom connectors default to 🌿; preserve saved emoji including 🔌. Choose icons from a categorized popup with Tools / 工具, Technology / 科技, Office / 办公, Nature / 自然, Creative / 创意, Symbols / 符号 tabs. Provide approximately 100 options, selection feedback, scroll, Escape and outside-click dismissal. Built-in icons remain unchanged.
 
+## 面板交互卡片生命周期（2026-12-31）
+
+- 面板中由 daemon 交互协调器同步的权限 / 提问 / 计划卡片，在用户确认后必须立即消失，不再渲染「已选择：…」之类的已解决摘要卡片。
+- 同一本地会话一次只展示一个未处理交互卡片；多个同时挂起的请求按先后顺序逐个展示，确认当前卡片后再露出下一条。已解决状态只用于防止旧快照复活，不参与界面展示。

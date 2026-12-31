@@ -216,3 +216,8 @@ Publish the Agent session-switching tools (mode/permission support end to end), 
 - `connectors.CronNotification` 增加零值向后兼容的 `DisableBot bool` 与 `GroupChatIDs []string`；`RunJob` 从 job notify 填充。`NotifyCronResult` 在 Feishu connector 未启用/未配置时继续静默返回；`!DisableBot` 时发送现有 robot 私聊卡片并写 main journal；对 `GroupChatIDs` 每个去重群调用 `SendCard(profile, chatID, "", card, ...)` 推送同一结果卡，单群失败不阻止其余目标，错误汇总返回后仅记日志；群推送不写 main journal。
 - `AutomationModal` 仅当 `meta.feishuEnabled`（`connectorsData.feishu.enabled`）时在**任务内容字段之后**渲染「消息推送」：使用与其它字段一致的 `Field` 标签与输入框风格的行内复选行（机器人默认勾选、群聊默认不勾选），不再使用独立灰底卡片；群聊勾选后渲染单行下拉多选控件（触发钮复用 `inputCls` + `ChevronDown`，弹层向上展开可滚动复选框列表，选项来自 `meta.feishuGroups` 即 `connectorsData.feishu.bindings` 映射，并保留已保存但当前列表缺失的 chatId）。字段隐藏时编辑保存保留 job 原 notify 配置。
 - 卡片 `AutomationPages.tsx` 删除 `job.lastError` 渲染分支，保留状态行与 `actionError`；详情页错误展示不变。
+
+## 面板交互卡片收缩（2026-12-31）
+
+- App 继续通过 `mergeInteractions` 在状态中保留已解决记录（用于阻止旧的 pending 快照把已解决卡片复活），但渲染时只选择当前会话中最早的未解决交互（按 `expiresAt` 排序，复用 `feishu-interaction.ts` 的 `pendingInteractionForSession`），不再把 resolved 状态渲染为摘要；回复返回 resolved 快照后卡片立即消失，并发挂起的后续交互逐个露出。
+- 背景：面板 origin 回合不再继承旧权限策略（`PermissionPolicy` 为空），OpenCode 等 Agent 的 `session/request_permission` 会进入 daemon 交互卡片；此前把全部 resolved 状态持续渲染为摘要，连续权限确认会堆叠多条。
