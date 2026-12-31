@@ -75,19 +75,6 @@ export function clampSessionDrawerWidth(width: number, viewportWidth?: number): 
   return Math.min(max, Math.max(SESSION_DRAWER_MIN, Math.round(width)));
 }
 
-export type AgentMode = "ask" | "workspace" | "auto" | "unattended";
-
-export function isAgentMode(value: unknown): value is AgentMode {
-  return value === "ask" || value === "workspace" || value === "auto" || value === "unattended";
-}
-
-export function isWorkspaceWritePermission(params: Record<string, unknown>): boolean {
-  const toolCall = params.toolCall as { kind?: string; title?: string } | undefined;
-  const hay = `${toolCall?.kind ?? ""} ${toolCall?.title ?? ""}`.toLowerCase();
-  if (/(execute|shell|bash|terminal|command|fetch|http|network|web_search|mcp)/.test(hay)) return false;
-  return /(edit|write|delete|move|create|patch|apply)/.test(hay);
-}
-
 export function boundAcpId(session: Session, providerId?: string): string | undefined {
   const pid = providerId || session.providerId;
   if (pid) {
@@ -113,28 +100,6 @@ export function applyProviderBinding(sessions: Session[], providerId: string): S
   }));
 }
 
-export function autoPermissionOptionId(
-  options: Array<{ optionId: string; name: string; kind?: string }>,
-): string | undefined {
-  const score = (option: { optionId: string; name: string; kind?: string }) => {
-    const text = `${option.optionId} ${option.name} ${option.kind ?? ""}`.toLowerCase();
-    if (/(reject|deny|cancel|拒绝)/.test(text)) return 0;
-    if (/(always|unrestricted|始终)/.test(text)) return 3;
-    if (/(once|allow|approve|yes|允许)/.test(text)) return 2;
-    return 1;
-  };
-  return [...options].sort((a, b) => score(b) - score(a))[0]?.optionId;
-}
-
-export function autoQuestionAnswers(
-  questions: Array<{ id: string; options: Array<{ id: string }> }>,
-): Array<{ questionId: string; selectedOptionIds: string[] }> {
-  return questions.map((question) => {
-    const first = question.options[0]?.id;
-    return { questionId: question.id, selectedOptionIds: first ? [first] : [] };
-  });
-}
-
 export type MainTab = "sessions" | "crons" | "quicks" | "agent" | "connectors" | "feishuGroups" | "settings";
 
 export function isMainTab(value: unknown): value is MainTab {
@@ -157,7 +122,6 @@ export type PersistedState = {
   selectedId: string;
   selectedModelId?: string;
   selectedModelByProvider?: Record<string, string>;
-  agentMode?: AgentMode;
   /** 用户显式选过的 Agent 模式，按 provider 分开记：模式集合是每家自己的。 */
   agentModeByProvider?: Record<string, string>;
   /** 旧版按 provider → configId 记的配置项值；读取时迁移到当前选中模型下。 */
@@ -473,7 +437,6 @@ export type LoadedState = {
   selectedId: string;
   selectedModelId: string;
   selectedModelByProvider: Record<string, string>;
-  agentMode: AgentMode;
   agentModeByProvider: Record<string, string>;
   agentOptionByModel: AgentOptionMemory;
   selectedProviderId: string;
@@ -525,7 +488,6 @@ function emptyLoaded(savedAt?: string): LoadedState {
     selectedId: "",
     selectedModelId: "",
     selectedModelByProvider: {},
-    agentMode: "ask",
     agentModeByProvider: {},
     agentOptionByModel: {},
     selectedProviderId: "",
@@ -627,7 +589,6 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     selectedId,
     selectedModelId,
     selectedModelByProvider,
-    agentMode: isAgentMode(data.agentMode) ? data.agentMode : "ask",
     agentModeByProvider,
     agentOptionByModel,
     selectedProviderId,
@@ -656,7 +617,6 @@ export function toPersistedState(state: {
   selectedId: string;
   selectedModelId: string;
   selectedModelByProvider: Record<string, string>;
-  agentMode: AgentMode;
   agentModeByProvider: Record<string, string>;
   agentOptionByModel: AgentOptionMemory;
   selectedProviderId: string;
@@ -676,8 +636,7 @@ export function toPersistedState(state: {
     selectedId: state.selectedId,
     selectedModelId: state.selectedModelId,
     selectedModelByProvider: state.selectedModelByProvider,
-    agentMode: state.agentMode,
-    agentModeByProvider: Object.keys(state.agentModeByProvider).length ? state.agentModeByProvider : undefined,
+      agentModeByProvider: Object.keys(state.agentModeByProvider).length ? state.agentModeByProvider : undefined,
     agentOptionByModel: Object.keys(state.agentOptionByModel).length ? state.agentOptionByModel : undefined,
     selectedProviderId: state.selectedProviderId || undefined,
     onboardingCompleted: state.onboardingCompleted || undefined,

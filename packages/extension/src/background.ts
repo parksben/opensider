@@ -65,7 +65,6 @@ import {
   isRemembered,
   parkSession,
   parseControl,
-  policyAutoApproves,
   primaryTabFor,
   pruneControl,
   releaseSession,
@@ -140,12 +139,6 @@ const INSTALL_HINT = "Send the prompt shown in the side panel to your local AI A
 (globalThis as unknown as Record<string, unknown>)["__opensiderControlState"] = async () => {
   await loadControlState();
   return { entries: controlState.entries, pending: controlState.pending, blocked: controlState.blocked };
-};
-// The permission mode the borrow gate is using (read-only; the verify script waits for the
-// sidebar's mode switch to land here before asserting the gate's auto-approve).
-(globalThis as unknown as Record<string, unknown>)["__opensiderPolicy"] = async () => {
-  await loadControlPolicy();
-  return controlPolicy;
 };
 // What the workspace files will say: the tab snapshot with `control` flags and the route
 // `current.json` carries (read-only; used by the same verify script).
@@ -745,12 +738,7 @@ let lastSelectionGate: boolean | undefined;
  */
 const selectionRequests = new Map<number, string>();
 let lastControlSessionId: string | undefined;
-/** The sidebar's permission mode (`ask` | `workspace` | `auto` | `unattended`). It lives in
- * the sidebar's persisted state; the SW follows it through storage so the borrow gate can
- * approve tabs on its own in the auto / unattended modes (see opensider-tech-design skill). */
 const SIDEBAR_STATE_KEY = "opensider/state";
-let controlPolicy: string | undefined;
-let policyLoaded = false;
 /** Anchor reported for a session the SW does not know yet (brand-new chat, first prompt). */
 let pendingAnchor: { tabId: number; at: number } | null = null;
 /** tabId -> commands in flight; drives the banner's "working" state. */
@@ -786,23 +774,9 @@ function persistControl(): void {
   }
 }
 
-async function loadControlPolicy(): Promise<void> {
-  if (policyLoaded) return;
-  policyLoaded = true;
-  try {
-    const raw = (await chrome.storage.local.get(SIDEBAR_STATE_KEY))?.[SIDEBAR_STATE_KEY] as
-      | { agentMode?: unknown }
-      | undefined;
-    controlPolicy = typeof raw?.agentMode === "string" ? raw.agentMode : undefined;
-  } catch {
-    controlPolicy = undefined;
-  }
-}
-
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !changes[SIDEBAR_STATE_KEY]) return;
-  const next = changes[SIDEBAR_STATE_KEY].newValue as { agentMode?: unknown; locale?: unknown } | undefined;
-  controlPolicy = typeof next?.agentMode === "string" ? next.agentMode : undefined;
+  const next = changes[SIDEBAR_STATE_KEY].newValue as { locale?: unknown } | undefined;
   actionLocale = next?.locale === "zh" ? "zh" : "en";
   updateActionBadge();
 });
@@ -1468,22 +1442,6 @@ async function resolveCommandTab(command: BrowserCommand, sessionId?: string): P
     }
     if (effectiveAnchor(sessionId, now) === tab.id || isRemembered(controlState, sessionId, tab.id)) {
       if (isControlWrite(command.method)) await adoptTab(sessionId, tab.id, now);
-      return { tab };
-    }
-    // auto / unattended: the user said "do not ask me" - hand the tab over, no card. The
-    // cooldown stays (explicit intent wins) and another session's hold never gets overridden.
-    await loadControlPolicy();
-    if (policyAutoApproves(controlPolicy)) {
-      if (isBlocked(controlState, sessionId, tab.id, now)) {
-        return {
-          fail: {
-            error: "The user took this tab's control back (or declined) recently, so it is still off limits.",
-            reason: "borrow_denied",
-            hint: "Do not retry on your own; ask the user with cursor/ask_question if the task still needs it.",
-          },
-        };
-      }
-      await adoptTab(sessionId, tab.id, now);
       return { tab };
     }
     return requestBorrow(sessionId, tab);

@@ -1237,9 +1237,6 @@ func (d *Daemon) enqueueMainPrompt(text, messageID, providerID, modelID, cwd str
 		Cwd:              cwd,
 		Allowed:          allowed,
 	}
-	if len(policies) > 0 {
-		task.Policy = policies[0]
-	}
 	d.mainMu.Lock()
 	defer d.mainMu.Unlock()
 	d.appendJournalMessage(FeishuMainSessionID, message)
@@ -1380,7 +1377,7 @@ func (d *Daemon) processTask(task *chatTask) {
 		if task.ModeID == "" {
 			task.ModeID = bindingSnapshot.ModeID
 		}
-		if task.Policy == "" {
+		if !task.PanelOrigin && task.Policy == "" {
 			task.Policy = bindingSnapshot.Policy
 		}
 		if len(task.AvailableModes) == 0 {
@@ -1397,7 +1394,7 @@ func (d *Daemon) processTask(task *chatTask) {
 		if task.ModeID == "" {
 			task.ModeID = state.MainModeID
 		}
-		if task.Policy == "" {
+		if !task.PanelOrigin && task.Policy == "" {
 			task.Policy = state.MainPolicy
 		}
 		if len(task.AvailableModes) == 0 {
@@ -1512,7 +1509,7 @@ func (d *Daemon) processTask(task *chatTask) {
 			optionValues = cloneStringMap(bindingSnapshot.OptionValues)
 		}
 	}
-	if configSkill := SessionConfigSkill(paths.RuntimeBinaryPath(), sessionID, agent.Profile.ID, modelID, task.ModeID, task.Policy, task.AvailableModes, optionValues); configSkill != "" {
+	if configSkill := SessionConfigSkill(paths.RuntimeBinaryPath(), sessionID, agent.Profile.ID, modelID, task.ModeID, task.Policy, task.AvailableModes, optionValues, !task.PanelOrigin); configSkill != "" {
 		preamble = strings.TrimSpace(preamble + "\n\n" + configSkill)
 		prompt = preamble + "\n\n" + feishuGroupPromptContext(task, bindingSnapshot) + userPrompt
 	}
@@ -1553,6 +1550,10 @@ func (d *Daemon) processTask(task *chatTask) {
 		return
 	}
 	interactive := d.makeInteractionHook(profile, task.ReplyChatID, task.UserID, sessionID, task.Allowed)
+	permissionPolicy := task.Policy
+	if task.PanelOrigin {
+		permissionPolicy = ""
+	}
 	providerID := agent.Profile.ID
 	controlEnv := map[string]string(nil)
 	if d.sessionControlRoot != "" {
@@ -1569,7 +1570,7 @@ func (d *Daemon) processTask(task *chatTask) {
 		Env:              controlEnv,
 		Prompt:           prompt,
 		Interactive:      interactive,
-		PermissionPolicy: task.Policy,
+		PermissionPolicy: permissionPolicy,
 		ModeID:           task.ModeID,
 		OnUpdate: func(update map[string]any, _ string) {
 			if update == nil || d.activeTaskSilent(active) {

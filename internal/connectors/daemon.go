@@ -835,7 +835,7 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 				return IPCMessage{Error: err.Error()}
 			}
 		}
-		if err := d.enqueueMainPrompt(payload.Text, payload.MessageID, payload.ProviderID, payload.ModelID, payload.Cwd, payload.Policy); err != nil {
+		if err := d.enqueueMainPrompt(payload.Text, payload.MessageID, payload.ProviderID, payload.ModelID, payload.Cwd); err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
 		return IPCMessage{OK: true, Data: encodeData(map[string]any{"queued": true})}

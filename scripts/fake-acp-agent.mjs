@@ -64,6 +64,9 @@
 //                              deepseek-flash (low/high/max/default). Used to verify
 //                              per-model option memory.
 //   FAKE_OPTIONS=none | unset  Advertise nothing (Copilot / OpenCode today).
+//   FAKE_PERMISSIONS=allow_all  Advertise a Copilot-style `allow_all` select in the
+//                               `permissions` category (On/Off), proving the composer's
+//                               permission control comes from the Agent itself.
 //   FAKE_OPENCODE_RESET_ON_PROMPT=low
 //                              With FAKE_OPTIONS=opencode, reset effort to low on every
 //                              prompt and emit config_option_update (simulates a turn
@@ -92,6 +95,7 @@ const modesShape = process.env.FAKE_MODES ?? "none";
 const modeUrlIds = process.env.FAKE_MODE_URL_IDS === "1";
 const modeSwitchOnPrompt = process.env.FAKE_MODE_SWITCH_ON_PROMPT ?? "";
 const optionsShape = process.env.FAKE_OPTIONS ?? "none";
+const permissionsShape = process.env.FAKE_PERMISSIONS ?? "none";
 const opencodeResetOnPrompt = process.env.FAKE_OPENCODE_RESET_ON_PROMPT ?? "";
 const opencodeLoadReset = process.env.FAKE_OPENCODE_LOAD_RESET === "1";
 const stepsMode = process.env.FAKE_ACP_STEPS === "1";
@@ -334,6 +338,23 @@ function modelConfigOption() {
   };
 }
 
+let permissionValue = "off";
+
+function permissionConfigOption() {
+  if (permissionsShape !== "allow_all") return null;
+  return {
+    id: "allow_all",
+    name: "Approval mode",
+    category: "permissions",
+    type: "select",
+    currentValue: permissionValue,
+    options: [
+      { value: "on", name: "On", description: "Run tools without asking." },
+      { value: "off", name: "Off", description: "Ask before running tools." },
+    ],
+  };
+}
+
 // 组装一次 session/new|load|fork 的返回：按形态决定广告什么。
 function sessionResult(sid) {
   const result = { sessionId: sid, models: null };
@@ -429,11 +450,24 @@ function extraConfigOptions() {
 function configOptions() {
   const mode = modeConfigOption();
   const model = modelConfigOption();
-  return [...(mode ? [mode] : []), ...(model ? [model] : []), ...extraConfigOptions()];
+  const permission = permissionConfigOption();
+  return [
+    ...(mode ? [mode] : []),
+    ...(model ? [model] : []),
+    ...extraConfigOptions(),
+    ...(permission ? [permission] : []),
+  ];
 }
 
 // 设置必须真的改状态，否则「设了没生效」这种问题在测试里看不出来。
 function setExtraOption(configId, value, type) {
+  if (configId === "allow_all" && permissionsShape === "allow_all") {
+    const next = String(value);
+    if (next !== "on" && next !== "off") return false;
+    permissionValue = next;
+    trace({ event: "set_extra_option", configId, value: next, type: type ?? "" });
+    return true;
+  }
   if (optionsShape === "opencode") {
     if (configId === "model") {
       const model = String(value);
@@ -831,6 +865,9 @@ async function handle(msg) {
     if (optionsShape === "opencode") {
       opencodeModel = opencodeModelIDs[0];
       opencodeEffort = "low";
+    }
+    if (permissionsShape === "allow_all") {
+      permissionValue = "off";
     }
     reply(id, sessionResult(sessionId));
     return;

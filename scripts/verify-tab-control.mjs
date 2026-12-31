@@ -110,7 +110,8 @@ try {
       selectedId: "verify-local-1",
       selectedModelId: "",
       selectedModelByProvider: {},
-      agentMode: "ask",
+      // Legacy persisted mode: the retired policy must never auto-grant a tab anymore.
+      agentMode: "unattended",
       selectedProviderId: "cursor",
       onboardingCompleted: true,
       sessionsOpen: false,
@@ -189,25 +190,6 @@ try {
     );
   const control = async (msg) => sw.evaluate((payload) => globalThis.__opensiderControl(payload), msg);
   const controlState = async () => sw.evaluate(() => globalThis.__opensiderControlState());
-  const policyNow = async () => sw.evaluate(() => globalThis.__opensiderPolicy());
-  // The sidebar persists its permission mode; the SW reads it from storage, so wait for the
-  // switch to land there before asserting the gate's behaviour.
-  const waitForPolicy = async (want) => {
-    const deadline = Date.now() + 8_000;
-    let last;
-    while (Date.now() < deadline) {
-      last = await policyNow();
-      if (last === want) return true;
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-    return false;
-  };
-  const setMode = async (from, to) => {
-    await statusReady();
-    // 权限 pill 的 aria-label 是「名称 — 含义」，所以只能按前缀匹配（exact 永远匹配不上）。
-    await panel.getByRole("button", { name: new RegExp(`^${from}`) }).click({ timeout: 5_000 });
-    await panel.getByRole("button", { name: new RegExp(`^${to}`) }).click({ timeout: 5_000 });
-  };
   const outbound = async () => sw.evaluate(() => globalThis.__opensiderOutbound());
   const promptsSent = async () => sw.evaluate(() => globalThis.__opensiderPrompts());  // No native host is registered in this harness, so the sidebar falls back to the bridge
   // setup screen and never renders the chat pane (where the control card lives). Re-seed the
@@ -721,78 +703,39 @@ try {
   await control({ type: "control.grant", requestId: rePending?.requestId ?? "", allow: false });
   check("denying it cools the tab down", (await controlState()).pending === null);
 
-  // 9. Permission modes: `unattended` (and `auto`) answer the gate without a card.
+  // 9. Retired permission modes: legacy `agentMode: "unattended"` in storage must not
+  // auto-approve the borrow gate anymore. Every unremembered user tab still shows a card.
   const askI = await dispatch(
     { id: `p9a-${Date.now()}`, method: "click", args: { selector: "#btn", tabId: tabI } },
     "verify-s1",
   );
   check(
-    "a fresh user tab still asks under 'ask'",
+    "a fresh user tab always asks even with legacy unattended state",
     askI?.ok === false && askI?.reason === "borrow_required",
     `reason=${askI?.reason}`,
   );
-  const cardBeforeSwitch = await waitForPane((text) => /asks to work in/.test(text));
-  check("its card is up before the mode switch", cardBeforeSwitch);
-
-  await setMode("Ask every time", "Allow all");
-  const autoAnswered = await waitFor(async () => {
-    const sent = (await promptsSent()).find((entry) => /allowed you to work in/.test(entry.text));
-    return Boolean(sent);
-  }, true);
-  check("switching to 'Allow all' answers the pending card", autoAnswered.ok);
-  const autoHeld = await waitFor(
-    async () => (await controlState()).entries.some((entry) => entry.sessionId === "verify-s1" && entry.tabId === tabI),
-    true,
-  );
-  check("the pending tab is handed over", autoHeld.ok);
-  check("the policy reached the service worker", await waitForPolicy("unattended"));
-
-  const autoWrite = await dispatch(
-    { id: `p9b-${Date.now()}`, method: "click", args: { selector: "#btn", tabId: tabG } },
-    "verify-s1",
-  );
-  check("under 'Allow all' a user tab is taken without a card", autoWrite?.ok === true, autoWrite?.error);
-  check("no card was raised for it", (await controlState()).pending === null);
-  const noCardShown = await waitFor(async () => {
-    await statusReady();
-    return !/asks to work in/.test(await panel.evaluate(() => document.body.innerText));
-  }, true);
-  check("the panel shows no borrow card either", noCardShown.ok);
-
-  const foreignAuto = await dispatch(
-    { id: `p9c-${Date.now()}`, method: "click", args: { selector: "#btn", tabId: tabG } },
-    "verify-s2",
-  );
+  const cardBefore = await waitForPane((text) => /asks to work in/.test(text));
+  check("its borrow card is up", cardBefore);
+  const statesWhilePending = await controlState();
   check(
-    "'Allow all' never overrides another session's hold",
-    foreignAuto?.ok === false && foreignAuto?.reason === "borrow_held",
-    `reason=${foreignAuto?.reason}`,
+    "the tab is not handed over before the user answers",
+    !statesWhilePending.entries.some((entry) => entry.tabId === tabI),
+    JSON.stringify(statesWhilePending.entries),
   );
-  const blockedAuto = await dispatch(
-    { id: `p9d-${Date.now()}`, method: "click", args: { selector: "#btn", tabId: tabH } },
-    "verify-s1",
-  );
-  check(
-    "'Allow all' never overrides a declined request",
-    blockedAuto?.ok === false && blockedAuto?.reason === "borrow_denied",
-    `reason=${blockedAuto?.reason}`,
-  );
+  const pendingI = statesWhilePending.pending;
+  check("the borrow request stays pending for the user", pendingI?.tabId === tabI);
+  await control({ type: "control.grant", requestId: pendingI?.requestId ?? "", allow: false });
 
-  // A policy grant is not a user approval: with the mode back on `ask`, the tab asks again.
-  // (The turn has to be running for a card to be raised at all — control is per-turn, see
-  // 7c-bis.)
   await sw.evaluate((sessionId) => globalThis.__opensiderTurnEnd(sessionId), "verify-s1");
   await sw.evaluate((sessionId) => globalThis.__opensiderTurnStart(sessionId), "verify-s1");
-  await setMode("Allow all", "Ask every time");
-  check("the policy was switched back", await waitForPolicy("ask"));
-  const reAsk = await dispatch(
-    { id: `p9e-${Date.now()}`, method: "click", args: { selector: "#btn", tabId: tabG } },
+  const declinedAgain = await dispatch(
+    { id: `p9b-${Date.now()}`, method: "click", args: { selector: "#btn", tabId: tabI } },
     "verify-s1",
   );
   check(
-    "a policy-granted tab asks again once the mode is back to 'ask'",
-    reAsk?.ok === false && reAsk?.reason === "borrow_required",
-    `reason=${reAsk?.reason}`,
+    "a declined tab stays off limits without a mode override",
+    declinedAgain?.ok === false && declinedAgain?.reason === "borrow_denied",
+    `reason=${declinedAgain?.reason}`,
   );
 
   const failed = results.filter((item) => !item.ok);

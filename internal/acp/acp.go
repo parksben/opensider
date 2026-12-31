@@ -86,7 +86,6 @@ func New(launch Launch, handlers Handlers) *Client {
 		launch:   launch,
 		handlers: handlers,
 		pending:  map[int]rpcWaiter{},
-		policy:   protocol.PolicyAsk,
 	}
 	c.nextID.Store(1)
 	return c

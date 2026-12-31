@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Verifies Agent-initiated session switching through the real `sessions config|switch` CLI:
-//   - `sessions config` reports the current mode/permission and available options
+//   - `sessions config` still reports the current mode and legacy CLI permission values
 //   - `sessions switch --mode --permission` updates a panel-only conversation's daemon state
-//   - the panel updates its mode and permission controls immediately while a turn is running
+//   - the panel updates its engine mode immediately while a turn is running; the retired
+//     four-tier policy pill never appears
 //   - the running turn finishes untouched; the next turn picks up the new engine mode and
-//     permission policy (auto-approving a permission request without a panel card)
+//     waits for the user on a permission request instead of auto-approving from policy
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -145,8 +146,9 @@ try {
     await waitFor(async () => (await panel.getByRole("button", { name: /^Plan —/ }).count()) > 0, 8_000),
   );
   ok(
-    "the panel shows the new permission mode immediately",
-    await waitFor(async () => (await panel.locator('button[aria-label^="Auto-run tools —"]').count()) > 0, 8_000),
+    "the retired permission policy pill never appears in the panel",
+    (await panel.locator('button[aria-label^="Auto-run tools —"]').count()) === 0 &&
+      (await panel.locator('button[aria-label^="Ask every time —"]').count()) === 0,
   );
 
   const beforeEnd = traceEvents();
@@ -170,13 +172,19 @@ try {
     30_000,
   );
   ok("the second turn reaches the agent", Boolean(secondPrompt), JSON.stringify(secondPrompt ?? {}).slice(0, 200));
+  const allowButton = panel.getByRole("button", { name: /^Allow once$|^允许一次$/ }).first();
+  ok(
+    "the next turn waits for the user on the permission request",
+    await allowButton.waitFor({ state: "visible", timeout: 20_000 }).then(() => true).catch(() => false),
+  );
+  await allowButton.click();
   const secondPermission = await waitFor(
     () => traceEvents().find((entry) => entry.event === "permission_outcome" && entry.turn === 2),
     20_000,
   );
   const permissionResult = secondPermission?.outcome?.outcome ?? secondPermission?.outcome;
   ok(
-    "the next turn auto-approves permissions under the switched policy",
+    "answering the panel card approves the permission (no policy auto-approve)",
     permissionResult?.outcome === "selected" && permissionResult?.optionId === "allow-once",
     JSON.stringify(secondPermission ?? {}),
   );

@@ -1,5 +1,5 @@
 import type { AgentInfo, AgentModeOption, AgentModel, AgentOption, AgentProgress, AttachmentItem, AutomationQuickCommand, ContextUsage as ContextUsageValue, CurrentPage, FsPickMode, SkillItem } from "@shared";
-import { ArrowDown, AtSign, Bot, BrainCircuit, Check, ChevronDown, ChevronRight, Copy, Clock3, File, FileDown, Folder, FolderPen, GitFork, Hash, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, RotateCcw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
+import { ArrowDown, AtSign, Bot, BrainCircuit, Check, ChevronDown, ChevronRight, Copy, Clock3, File, FileDown, Folder, GitFork, Hash, Lightbulb, LoaderCircle, MousePointer2, Paperclip, Plus, RefreshCw, RotateCcw, Send, Slash, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ChatMessage, ChatPart, TodoItem } from "../chat-types";
@@ -31,7 +31,7 @@ import {
   type DropPlan,
   type DroppedFile,
 } from "../file-drop";
-import { stripEnvPrompt, textOf, type AgentMode } from "../persist";
+import { stripEnvPrompt, textOf } from "../persist";
 import { readComposerDraft, writeComposerDraft } from "../composer-draft";
 import { detectDesktopOs } from "../platform";
 import { isPanelWindow } from "../panel-host";
@@ -39,6 +39,7 @@ import { useRipple } from "../useRipple";
 import type { QueuedMessage } from "../queued-message";
 import { AttachMenu } from "./AttachMenu";
 import { AgentModeSelect } from "./AgentModeSelect";
+import { PermissionOptionSelect } from "./PermissionOptionSelect";
 import { AgentSelect } from "./AgentSelect";
 import { SendModeSelect } from "./SendModeSelect";
 import { AtMenu } from "./AtMenu";
@@ -101,8 +102,6 @@ export function ChatPane({
   onCancelElementPick,
   onPreviewImage,
   onModel,
-  agentMode,
-  onAgentMode,
   agentModes,
   agentModeId,
   onAgentModeId,
@@ -201,8 +200,6 @@ export function ChatPane({
   onCancelElementPick: () => void;
   onPreviewImage: (path: string) => Promise<string>;
   onModel: (modelId: string) => void;
-  agentMode: AgentMode;
-  onAgentMode: (mode: AgentMode) => void;
   /** 该 Agent 自己广告的会话模式（plan / build / ask…）；少于两项时控件不出现。 */
   agentModes?: AgentModeOption[];
   agentModeId?: string;
@@ -240,6 +237,7 @@ export function ChatPane({
 
   const thoughtLevel = (agentOptions ?? []).find((option) => option.category === "thought_level");
   const modelConfigOptions = (agentOptions ?? []).filter((option) => option.category === "model_config");
+  const permissionOption = (agentOptions ?? []).find((option) => option.category === "permissions");
   const [draft, setDraft] = useState(() => readComposerDraft()?.text ?? "");
   const [attachments, setAttachments] = useState<AttachmentItem[]>(() => readComposerDraft()?.attachments ?? []);
   const [pickingFiles, setPickingFiles] = useState(false);
@@ -1244,8 +1242,12 @@ export function ChatPane({
                 iconOnly={iconOnly === true}
                 onMode={onAgentModeId ?? (() => undefined)}
               />
-              <ModeSelect locale={locale} mode={agentMode} iconOnly={iconOnly === true} onMode={onAgentMode} />
-              {/* 运行中「引导 / 队列」紧跟权限档右边（同一簇、同样 gap-0），不单独占右侧。 */}
+              <PermissionOptionSelect
+                option={permissionOption}
+                iconOnly={iconOnly === true}
+                onValue={(configId, value) => onAgentOption?.(configId, value)}
+              />
+              {/* 运行中「引导 / 队列」紧跟权限下拉右边（同一簇、同样 gap-0），不单独占右侧。 */}
               {isRunning && steerAvailable ? (
                 <SendModeSelect
                   locale={locale}
@@ -1578,112 +1580,6 @@ function AttachmentChips({
           </span>
         );
       })}
-    </div>
-  );
-}
-
-function ModeSelect({
-  locale,
-  mode,
-  iconOnly,
-  onMode,
-}: {
-  locale: Locale;
-  mode: AgentMode;
-  iconOnly: boolean;
-  onMode: (mode: AgentMode) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const { ripples, spawn, done } = useRipple();
-  const current =
-    mode === "unattended"
-      ? { icon: Unlock, name: t(locale, "modeUnattended"), hint: t(locale, "modeUnattendedHint") }
-      : mode === "auto"
-        ? { icon: Zap, name: t(locale, "modeAuto"), hint: t(locale, "modeAutoHint") }
-        : mode === "workspace"
-          ? { icon: FolderPen, name: t(locale, "modeWorkspace"), hint: t(locale, "modeWorkspaceHint") }
-          : { icon: Shield, name: t(locale, "modeAsk"), hint: t(locale, "modeAskHint") };
-  const CurrentIcon = current.icon;
-  // 窄宽度只留图标，所以 tooltip 必须自带含义（「名称 — 含义」）。
-  const tip = `${current.name} — ${current.hint}`;
-  const options: Array<{ id: AgentMode; icon: typeof Shield; name: string; hint: string }> = [
-    { id: "ask", icon: Shield, name: t(locale, "modeAsk"), hint: t(locale, "modeAskHint") },
-    { id: "workspace", icon: FolderPen, name: t(locale, "modeWorkspace"), hint: t(locale, "modeWorkspaceHint") },
-    { id: "auto", icon: Zap, name: t(locale, "modeAuto"), hint: t(locale, "modeAutoHint") },
-    { id: "unattended", icon: Unlock, name: t(locale, "modeUnattended"), hint: t(locale, "modeUnattendedHint") },
-  ];
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  return (
-    // 不参与撑开：两个下拉与左侧三个图标钮紧挨成一组居左，多余空间留给右侧的
-    // 模型选择 / 发送（所以不要 flex-1，否则会被拉宽推到中间）。
-    <div ref={rootRef} className={`relative min-w-0 shrink ${iconOnly ? "" : "min-w-[5rem] max-w-full"}`}>
-      <button
-        type="button"
-        title={tip}
-        aria-label={tip}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        onPointerDown={(event) => spawn(event)}
-        // 内边距对称 px-2，与模式钮一致；收起态（只画图标）必须是**正圆**：h-7 配 w-7、
-        // 不加内边距、图标居中——否则宽 30 高 28 的“圆”在 hover 时会露出椭圆底。
-        className={`relative flex h-7 items-center gap-1 overflow-hidden whitespace-nowrap rounded-full text-[11px] hover:bg-[var(--hover)] ${
-          iconOnly ? "w-7 justify-center px-0" : "max-w-full min-w-0 px-2"
-        } ${mode === "ask" ? "text-[var(--muted)]" : "text-[var(--brass)]"}`}
-      >
-        <CurrentIcon size={COMPOSER_ICON_PX} className="shrink-0" />
-        {iconOnly ? null : <span className="min-w-0 truncate">{current.name}</span>}
-        {ripples.map((ripple) => (
-          <span
-            key={ripple.id}
-            className="cs-ripple"
-            style={{ left: ripple.x, top: ripple.y, width: ripple.size, height: ripple.size }}
-            onAnimationEnd={() => done(ripple.id)}
-          />
-        ))}
-      </button>
-      {open ? (
-        <div className="absolute bottom-full left-0 z-[80] mb-1.5 w-64 overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] py-1 shadow-xl">
-          {options.map((option) => {
-            const Icon = option.icon;
-            const active = option.id === mode;
-            return (
-              <RippleButton
-                key={option.id}
-                onClick={() => {
-                  onMode(option.id);
-                  setOpen(false);
-                }}
-                className={`flex w-full flex-col items-start gap-0.5 px-2.5 py-1.5 text-left ${
-                  active ? "bg-[var(--hover-strong)]" : ""
-                }`}
-              >
-                <span className={`flex items-center gap-1.5 text-[12px] ${active ? "text-[var(--text)]" : "text-[var(--muted)]"}`}>
-                  <Icon size={COMPOSER_ICON_PX} />
-                  {option.name}
-                </span>
-                <span className="pl-[22px] text-[11px] leading-snug text-[var(--muted)]">{option.hint}</span>
-              </RippleButton>
-            );
-          })}
-        </div>
-      ) : null}
     </div>
   );
 }

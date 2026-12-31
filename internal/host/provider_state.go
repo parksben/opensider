@@ -46,7 +46,6 @@ func newProviderState(id string) *providerState {
 		id:            id,
 		catalog:       models.Catalog{ModelConfigID: "model"},
 		modelOptions:  map[string][]sessioncfg.Option{},
-		policy:        protocol.PolicyAsk,
 		pinnedOptions: map[string]map[string]string{},
 	}
 }

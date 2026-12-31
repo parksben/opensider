@@ -460,7 +460,11 @@ func (d *Daemon) applyQueuedSessionConfig(sessionID, providerID, modelID string,
 		task.ModelID = modelID
 		task.OptionValues = cloneStringMap(optionValues)
 		task.ModeID = modeID
-		task.Policy = policy
+		if task.PanelOrigin {
+			task.Policy = ""
+		} else {
+			task.Policy = policy
+		}
 		if len(availableModes) > 0 {
 			task.AvailableModes = cloneStringSlice(availableModes)
 		}
@@ -477,7 +481,11 @@ func (d *Daemon) applyQueuedSessionExecution(sessionID, modeID, policy string) {
 			continue
 		}
 		task.ModeID = modeID
-		task.Policy = policy
+		if task.PanelOrigin {
+			task.Policy = ""
+		} else {
+			task.Policy = policy
+		}
 	}
 }
 

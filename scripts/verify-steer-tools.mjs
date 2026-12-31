@@ -67,7 +67,7 @@ try {
   await panel.goto(`chrome-extension://${sandbox.extensionId}/src/sidepanel/index.html`);
   const composer = panel.locator('[contenteditable="true"]');
   await composer.waitFor({ state: "visible", timeout: 60_000 });
-  await panel.getByText("Ask every time").first().waitFor({ timeout: 90_000 });
+  await panel.locator('button[aria-label="Model"]').first().waitFor({ state: "visible", timeout: 90_000 });
 
   await panel.locator('button[title^="Switch agent"]').click();
   await panel.getByRole("button", { name: "Hermes", exact: true }).click();

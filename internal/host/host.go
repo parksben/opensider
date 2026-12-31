@@ -169,7 +169,6 @@ func Run() {
 	h := &Host{
 		providers:          map[string]*providerState{},
 		rpcClients:         map[int]*acp.Client{},
-		currentPolicy:      protocol.PolicyAsk,
 		hostState:          "starting",
 		catalog:            models.Catalog{ModelConfigID: "model"},
 		pageCommandTimers:  map[string]*time.Timer{},
@@ -675,10 +674,8 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	h.mu.Lock()
 	h.loadActiveLocked(providerID)
 	p := h.stateForLocked(providerID)
-	if policy != "" {
-		p.policy = policy
-		h.currentPolicy = policy
-	}
+	p.policy = policy
+	h.currentPolicy = policy
 	// Already initialized for this provider: reactivate it without disturbing other
 	// providers' runtimes (a running session on another Agent must never be killed).
 	existingRuntime := false
@@ -1134,7 +1131,9 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 	if runtime.utility {
 		policy = utilityPolicy
 	}
-	client.SetPolicy(policy)
+	if policy != "" {
+		client.SetPolicy(policy)
+	}
 	if !runtime.utility {
 		// 用户记住的模式 / 配置项选择要跟着新进程走，否则新会话会回到引擎默认值。
 		client.SetPinnedMode(pinned)

@@ -147,10 +147,6 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 			panel.ModeID = mode
 			changedPanel = true
 		}
-		if policy := strings.TrimSpace(req.Policy); policy != "" && panel.Policy != policy {
-			panel.Policy = policy
-			changedPanel = true
-		}
 		if modes := cloneStringSlice(req.AvailableModes); len(modes) > 0 && !sameStringSlice(panel.AvailableModes, modes) {
 			panel.AvailableModes = modes
 			changedPanel = true
@@ -169,13 +165,11 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 			state.MainModelID = req.ModelID
 			state.MainOptionValues = req.OptionValues
 			state.MainModeID = req.ModeID
-			state.MainPolicy = req.Policy
 		} else {
 			binding.ProviderID = req.ProviderID
 			binding.ModelID = req.ModelID
 			binding.OptionValues = req.OptionValues
 			binding.ModeID = req.ModeID
-			binding.Policy = req.Policy
 		}
 		if err := SaveFeishuState(state); err != nil {
 			return nil, err
@@ -293,9 +287,6 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 			if req.ModelID != "" {
 				promoted.ModelID = req.ModelID
 			}
-			if req.Policy != "" {
-				promoted.Policy = req.Policy
-			}
 			if req.ModeID != "" {
 				promoted.ModeID = req.ModeID
 			}
@@ -313,7 +304,7 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	if state.OwnerOpenID != "" {
 		allowed = map[string]bool{state.OwnerOpenID: true}
 	}
-	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Channel: req.Channel, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, Policy: req.Policy, ModeID: req.ModeID, AvailableModes: cloneStringSlice(req.AvailableModes), Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: allowed}
+	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Channel: req.Channel, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, ModeID: req.ModeID, AvailableModes: cloneStringSlice(req.AvailableModes), Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: allowed}
 	queued := q.running
 	if req.Interrupt && !req.Reset {
 		q.items = append([]*chatTask{task}, q.items...)

@@ -113,6 +113,38 @@ func TestRunAppliesOptionValuesAfterModel(t *testing.T) {
 	}
 }
 
+func TestRunEmptyPermissionPolicyUsesInteractiveHookWithoutTouchingACPConfig(t *testing.T) {
+	tracePath := filepath.Join(t.TempDir(), "trace.jsonl")
+	t.Setenv("AGENTRUN_FAKE_ACP", "1")
+	t.Setenv("AGENTRUN_FAKE_PERMISSION", "1")
+	t.Setenv("AGENTRUN_FAKE_ALLOW_ALL", "1")
+	t.Setenv("AGENTRUN_FAKE_TRACE", tracePath)
+	agent := &detect.ResolvedAgent{Profile: detect.AgentProfile{ID: "copilot", Name: "Copilot"}, Command: os.Args[0], Args: []string{"-test.run=^TestAgentrunFakeACPHelper$"}}
+	called := ""
+	result := Run(context.Background(), Options{
+		ProviderID: "copilot",
+		Agent:      agent,
+		Prompt:     "hello",
+		Interactive: func(_ context.Context, kind string, _ map[string]any) (any, error) {
+			called = kind
+			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "allow"}}, nil
+		},
+	})
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if called != "permission" {
+		t.Fatalf("interactive hook called with %q, want permission", called)
+	}
+	if result.FinalText != "NEW REPLY" {
+		t.Fatalf("result=%+v", result)
+	}
+	raw, _ := os.ReadFile(tracePath)
+	if strings.Contains(string(raw), "allow_all") {
+		t.Fatalf("empty policy must not push ACP permission config: %s", string(raw))
+	}
+}
+
 func TestRunAutoPermissionPolicySkipsInteractiveHook(t *testing.T) {
 	t.Setenv("AGENTRUN_FAKE_ACP", "1")
 	t.Setenv("AGENTRUN_FAKE_PERMISSION", "1")
@@ -214,6 +246,15 @@ func TestAgentrunFakeACPHelper(t *testing.T) {
 				"options": []any{
 					map[string]any{"value": "low", "name": "Low"},
 					map[string]any{"value": "max", "name": "Max"},
+				},
+			})
+		}
+		if os.Getenv("AGENTRUN_FAKE_ALLOW_ALL") == "1" {
+			options = append(options, map[string]any{
+				"id": "allow_all", "name": "Allow All", "category": "permissions", "type": "select", "currentValue": "on",
+				"options": []any{
+					map[string]any{"value": "on", "name": "On"},
+					map[string]any{"value": "off", "name": "Off"},
 				},
 			})
 		}

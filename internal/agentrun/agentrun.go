@@ -394,7 +394,9 @@ func Run(parent context.Context, opts Options) Result {
 	if opts.PermissionPolicy == "auto" || opts.PermissionPolicy == "unattended" {
 		client.SetPolicy(protocol.AgentPolicy(opts.PermissionPolicy))
 	} else if opts.Interactive != nil {
-		client.SetPolicy(protocol.PolicyAsk)
+		if opts.PermissionPolicy != "" {
+			client.SetPolicy(protocol.PolicyAsk)
+		}
 	} else {
 		client.SetPolicy(protocol.PolicyUnattended)
 	}

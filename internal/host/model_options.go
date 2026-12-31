@@ -255,7 +255,9 @@ func (h *Host) startProbeClient(providerID string) (*acp.Client, error) {
 		Auth:    agent.Profile.Auth,
 		Profile: agent.Profile,
 	}, acp.Handlers{})
-	client.SetPolicy(policy)
+	if policy != "" {
+		client.SetPolicy(policy)
+	}
 	client.SetPinnedMode(pinnedMode)
 	client.SetPinnedOptionsByModel(pinnedOptions)
 	if err := client.Start(); err != nil {

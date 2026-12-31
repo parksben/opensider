@@ -339,8 +339,6 @@ function Panel({
       onCancelElementPick={noop}
       onPreviewImage={async () => ""}
       onModel={noop}
-      agentMode="ask"
-      onAgentMode={noop}
       agentModes={AGENT_MODES}
       agentModeId="agent"
       onAgentModeId={noop}

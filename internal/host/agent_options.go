@@ -60,8 +60,9 @@ func (h *Host) sendAgentOptionsPayload(providerID string, options []sessioncfg.O
 	h.send(msg)
 }
 
-// pushableOptions 去掉已有专属通道的类别，其余原样交给侧栏。侧栏只渲染它认识的两类
-// （`thought_level` / `model_config`），不认识的类别照收不画——以后要加一类，Host 不用改。
+// pushableOptions 去掉已有专属通道的类别，其余原样交给侧栏。侧栏渲染 `thought_level` /
+// `model_config`，并原样展示 `permissions` 类别的 ACP 权限选项；不认识的类别照收不画——以后
+// 要加一类，Host 不用改。
 func pushableOptions(options []sessioncfg.Option) []sessioncfg.Option {
 	out := make([]sessioncfg.Option, 0, len(options))
 	for _, option := range options {

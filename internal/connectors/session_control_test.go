@@ -285,10 +285,24 @@ func TestResolveCommandSessionUsesDaemonToolTrail(t *testing.T) {
 }
 
 func TestSessionConfigSkillExposesModeAndPermissionTools(t *testing.T) {
-	skill := SessionConfigSkill("/tmp/opensider", "s-1", "opencode", "model-a", "plan", "ask", []string{"plan", "build"}, map[string]string{"effort": "max"})
+	skill := SessionConfigSkill("/tmp/opensider", "s-1", "opencode", "model-a", "plan", "ask", []string{"plan", "build"}, map[string]string{"effort": "max"}, true)
 	for _, want := range []string{"--mode <mode-id>", "--permission <ask|workspace|auto|unattended>", "Available modes: plan, build", "Permission values", "plan"} {
 		if !strings.Contains(skill, want) {
 			t.Fatalf("SessionConfigSkill missing %q:\n%s", want, skill)
+		}
+	}
+}
+
+func TestSessionConfigSkillOmitsLegacyPermissionForPanelSessions(t *testing.T) {
+	skill := SessionConfigSkill("/tmp/opensider", "s-1", "opencode", "model-a", "plan", "auto", []string{"plan", "build"}, nil, false)
+	for _, unwanted := range []string{"--permission", "Permission values", "Permission:"} {
+		if strings.Contains(skill, unwanted) {
+			t.Fatalf("panel SessionConfigSkill should not expose %q:\n%s", unwanted, skill)
+		}
+	}
+	for _, want := range []string{"--mode <mode-id>", "Available modes: plan, build"} {
+		if !strings.Contains(skill, want) {
+			t.Fatalf("panel SessionConfigSkill missing %q:\n%s", want, skill)
 		}
 	}
 }

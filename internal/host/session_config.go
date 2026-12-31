@@ -407,9 +407,6 @@ func (h *Host) applySessionDesiredToRuntime(runtime *acpRuntime, entry *sessionC
 			log.Log("session desired mode " + entry.ModeID + " skipped: " + err.Error())
 		}
 	}
-	if normalized, ok := protocol.NormalizeAgentPolicy(entry.Policy); ok {
-		runtime.client.SetPolicy(normalized)
-	}
 	h.refreshAgentOptions(runtime)
 	h.refreshAgentModes(runtime)
 }
@@ -739,9 +736,6 @@ func (h *Host) sessionConfigPromptPreamble(localSessionID string) string {
 	if modeID != "" {
 		fmt.Fprintf(&b, "- Mode: `%s`\n", modeID)
 	}
-	if entry != nil && strings.TrimSpace(entry.Policy) != "" {
-		fmt.Fprintf(&b, "- Permission: `%s`\n", strings.TrimSpace(entry.Policy))
-	}
 	if entry != nil && len(entry.AvailableModes) > 0 {
 		fmt.Fprintf(&b, "- Available modes: `%s`\n", strings.Join(entry.AvailableModes, "`, `"))
 	}
@@ -758,8 +752,7 @@ func (h *Host) sessionConfigPromptPreamble(localSessionID string) string {
 		fmt.Fprintf(&b, "- Session options: %s\n", strings.Join(parts, ", "))
 	}
 	fmt.Fprintf(&b, "- Inspect current configuration: `%s sessions config %s`\n", cli, id)
-	fmt.Fprintf(&b, "- Permission values: `ask`, `workspace`, `auto`, `unattended`\n")
-	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch %s [--agent <id>] [--model <id>] [--effort <value>] [--mode <mode-id>] [--permission <ask|workspace|auto|unattended>]`\n", cli, id)
-	b.WriteString("When the user asks to switch Agent, model, effort, agent mode, or permission mode for this conversation, run the switch command for the current session id above. For `--mode` use the engine's own workflow mode id (for example `build`, `plan`, `agent`, `ask`); for `--permission` use one of `ask`, `workspace`, `auto`, `unattended`. After a successful switch, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Do not switch other sessions.")
+	fmt.Fprintf(&b, "- Request a switch for the next turn: `%s sessions switch %s [--agent <id>] [--model <id>] [--effort <value>] [--mode <mode-id>]`\n", cli, id)
+	b.WriteString("When the user asks to switch Agent, model, effort, or agent mode for this conversation, run the switch command for the current session id above. For `--mode` use the engine's own workflow mode id (for example `build`, `plan`, `agent`, `ask`). After a successful switch, briefly tell the user what changed and that it takes effect on the next turn; do not claim the current turn already uses it. Do not switch other sessions.")
 	return strings.TrimSpace(b.String())
 }

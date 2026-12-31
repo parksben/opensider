@@ -141,7 +141,7 @@ try {
   const greeted = await waitFor((msg) => msg.type === "status", 20_000);
   check("the bridge answers", Boolean(greeted), greeted ? `state=${greeted.state}` : `stderr: ${stderr.slice(-200)}`);
 
-  send({ type: "agent.connect", providerId: agentId, policy: "ask" });
+  send({ type: "agent.connect", providerId: agentId });
   const ready = await waitFor((msg) => msg.type === "status" && msg.state === "ready", 40_000);
   check("the agent connects", Boolean(ready), ready ? "" : `stderr: ${stderr.slice(-300)}`);
 
@@ -211,18 +211,17 @@ try {
       `current=${modes.currentId}`,
     );
 
-    // Regression guard for the reported bug: with policy=ask nothing may be pushed, so the
-    // agent must not have received any set_* call yet.
+    // Regression guard: no panel policy is sent, so nothing may be pushed and the engine's
+    // own default must stay untouched (Agent-advertised permissions are handled via options).
     if (agentId === "copilot") {
       check(
-        "policy=ask pushes nothing (OpenCode would have gone to plan)",
+        "connecting without a policy pushes nothing (OpenCode would have gone to plan)",
         setEvents().length === 0,
         setEvents().map((entry) => entry.event).join("|"),
       );
     } else {
-      // 真 CLI：没有 trace 可看，就断言「当前值仍是引擎自己的默认」，而不是被我们改过。
       check(
-        "policy=ask leaves the engine's own default alone",
+        "connecting without a policy leaves the engine's own default alone",
         modes.currentId === "build" || modes.currentId === "agent",
         `current=${modes.currentId}`,
       );
@@ -427,7 +426,6 @@ try {
     send({
       type: "agent.connect",
       providerId: agentId,
-      policy: "ask",
       optionValuesByModel: { "deepseek/deepseek-flash": { effort: "max" } },
     });
     await waitFor((msg) => msg.type === "status" && msg.state === "ready", 40_000);
@@ -607,7 +605,7 @@ try {
   // configId 一律不发（换了引擎或引擎换了版本，记忆就会失效）。
   if (optShape === "claude" && stubRun) {
     const before = optionSets().length;
-    send({ type: "agent.connect", providerId: agentId, policy: "ask", optionValues: { effort: "low", bogus: "a" } });
+    send({ type: "agent.connect", providerId: agentId, optionValues: { effort: "low", bogus: "a" } });
     const applied = await waitFor(
       (msg) => msg.type === "agentOptions" && (msg.options ?? []).find((o) => o.id === "effort")?.current === "low",
       40_000,

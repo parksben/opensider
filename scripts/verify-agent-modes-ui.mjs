@@ -20,6 +20,7 @@
 //      race under test, so the check would pass against the broken build.
 //   2. The seeded agent must be one that really connects here: the sandbox stub (`copilot`),
 //      not a real CLI that may be signed out.
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -37,8 +38,10 @@ const switchTo = process.env.SWITCH_TO ?? "";
 const switchLabel = process.env.SWITCH_LABEL ?? "OpenCode";
 // 默认让假引擎广告 Claude 那一套（effort + fast），这样配置项那条链也一起被验到。
 const optionShape = process.env.FAKE_OPTIONS ?? "claude";
+const permissionsShape = process.env.FAKE_PERMISSIONS ?? "allow_all";
 
 const sandbox = createSandbox({ root, prefix: "opensider-modes-ui-", dist });
+const tracePath = join(sandbox.home, "fake-acp-trace.jsonl");
 const context = await chromium.launchPersistentContext(sandbox.profile, {
   headless: process.env.HEADLESS !== "0",
   executablePath: cachedChromium(),
@@ -50,6 +53,8 @@ const context = await chromium.launchPersistentContext(sandbox.profile, {
     HOME: sandbox.home,
     FAKE_MODES: process.env.FAKE_MODES ?? "both",
     FAKE_OPTIONS: optionShape,
+    FAKE_PERMISSIONS: permissionsShape,
+    FAKE_ACP_TRACE: tracePath,
   },
 });
 
@@ -100,7 +105,6 @@ try {
       selectedId: "m1",
       selectedModelId: "",
       selectedModelByProvider: {},
-      agentMode: "ask",
       selectedProviderId: seedProvider,
       onboardingCompleted: true,
       sessionsOpen: false,
@@ -114,25 +118,25 @@ try {
   await panel.goto(`chrome-extension://${ourId}/src/sidepanel/index.html`);
   await panel.waitForFunction(() => document.body.innerText.trim().length > 0, undefined, { timeout: 20_000 });
 
-  // The mode pill sits immediately left of the permission pill; locate it by geometry so the
-  // check does not depend on which engine is connected.
+  // The engine mode pill and the ACP permissions pill (if the Agent advertises one) sit in
+  // the footer row below the composer. Locate them by their aria-label prefixes so the
+  // geometry checks do not depend on which engine is connected.
   const modePill = () =>
     panel.evaluate(() => {
       const buttons = [...document.querySelectorAll("button")];
-      const perm = buttons.find((b) => /Ask every time|默认权限|Allow all|允许一切操作/.test(b.textContent || ""));
-      if (!perm) return { label: null };
-      const permRect = perm.getBoundingClientRect();
-      const left = buttons
-        .map((b) => ({ text: (b.textContent || "").trim(), rect: b.getBoundingClientRect() }))
-        .filter((entry) => entry.text && Math.abs(entry.rect.top - permRect.top) < 6 && entry.rect.right <= permRect.left + 1)
-        .pop();
+      const mode = buttons.find((b) => /^(?:Agent|Plan|Ask) — /.test(b.getAttribute("aria-label") || ""));
+      const perm = buttons.find((b) => (b.getAttribute("aria-label") || "").startsWith("Approval mode — "));
+      if (!mode) return { label: null };
+      const modeRect = mode.getBoundingClientRect();
+      const permRect = perm?.getBoundingClientRect();
       const composer = document.querySelector(".cs-composer")?.getBoundingClientRect();
       return {
-        label: left ? left.text : null,
-        gap: left ? Number((permRect.left - left.rect.right).toFixed(1)) : null,
+        label: (mode.textContent || "").trim() || mode.getAttribute("title") || mode.getAttribute("aria-label"),
+        gap: permRect ? Number((permRect.left - modeRect.right).toFixed(1)) : null,
         composerBottom: composer ? Number(composer.bottom.toFixed(1)) : null,
-        permTop: Number(permRect.top.toFixed(1)),
-        permBottom: Number((permRect.top + permRect.height).toFixed(1)),
+        modeTop: Number(modeRect.top.toFixed(1)),
+        permTop: permRect ? Number(permRect.top.toFixed(1)) : null,
+        permBottom: permRect ? Number((permRect.top + permRect.height).toFixed(1)) : null,
         viewportHeight: window.innerHeight,
       };
     });
@@ -158,16 +162,24 @@ try {
   );
   check(
     "the mode and permission pills sit outside the composer",
-    first.composerBottom !== null && first.permTop >= first.composerBottom - 1,
-    `composer.bottom=${first.composerBottom} permission.top=${first.permTop}`,
+    first.composerBottom !== null && first.modeTop >= first.composerBottom - 1
+      && (permissionsShape === "none" || (first.permTop !== null && first.permTop >= first.composerBottom - 1)),
+    `composer.bottom=${first.composerBottom} mode.top=${first.modeTop} permission.top=${first.permTop}`,
   );
-  const topGap = first.composerBottom === null ? null : first.permTop - first.composerBottom;
+  const topGap = first.composerBottom === null ? null : first.modeTop - first.composerBottom;
   // 空会话把输入区垂直居中（见 942a5a1），底部间距不再固定，只验它紧贴输入区下沿。
   check(
     "the footer row keeps a 6px top gap below the composer",
     topGap !== null && Math.abs(topGap - 6) <= 1,
-    `top=${topGap}px bottom=${first.viewportHeight - first.permBottom}px`,
+    `top=${topGap}px bottom=${first.viewportHeight - (first.permBottom ?? first.modeTop)}px`,
   );
+  if (permissionsShape !== "none") {
+    check(
+      "the ACP permissions pill sits immediately right of the mode pill",
+      first.gap !== null && Math.abs(first.gap) <= 1,
+      `gap=${first.gap}px`,
+    );
+  }
 
   // 输入框里的能力入口不能消失：Agent 选择、模型选择、引擎模式与权限档都要在场且可切。
   await panel.getByRole("button", { name: "Switch agent" }).click({ timeout: 10_000 });
@@ -201,31 +213,58 @@ try {
     }
   }
 
-  const askPill = panel.locator('button[aria-label^="Ask every time —"]').first();
-  if ((await askPill.count()) > 0) {
-    await askPill.click({ timeout: 5_000 });
-    await panel
-      .locator("div.absolute.bottom-full button")
-      .filter({ hasText: "Allow workspace edits" })
-      .first()
-      .click({ timeout: 5_000 });
-    const moved = await waitFor(
-      () => panel.locator('button[aria-label^="Allow workspace edits —"]').count(),
-      8_000,
-      1,
-    );
-    check("switching the permission mode updates the pill", moved === 1, `count=${moved}`);
-    if (moved === 1) {
-      await panel.locator('button[aria-label^="Allow workspace edits —"]').first().click({ timeout: 5_000 });
+  // The retired four-tier permission menu must be gone: no hardcoded labels remain.
+  const legacyLabels = await panel.evaluate(() => {
+    const pattern = /Ask every time|允许文件修改|Auto-run tools|允许工具调用|Allow all|允许一切操作/;
+    return [...document.querySelectorAll("button")].filter((button) =>
+      pattern.test(`${button.textContent || ""} ${button.getAttribute("aria-label") || ""}`),
+    ).length;
+  });
+  check("the legacy four-tier permission menu is gone", legacyLabels === 0, `matches=${legacyLabels}`);
+
+  const permissionPill = panel.locator('button[aria-label^="Approval mode — "]').first();
+  if (permissionsShape !== "none") {
+    const initialPermission = await waitFor(() => permissionPill.count(), 20_000, 1);
+    check("the ACP permissions option is advertised with Agent-provided labels", initialPermission === 1, `count=${initialPermission}`);
+    const initialLabel = await permissionPill.getAttribute("aria-label").catch(() => null);
+    check("the permission pill starts from the Agent's current value", initialLabel === "Approval mode — Off", `label=${initialLabel}`);
+    if (initialPermission === 1) {
+      await permissionPill.click({ timeout: 5_000 });
+      const menuText = await panel.locator("div.absolute.bottom-full").filter({ hasText: "Approval mode" }).innerText().catch(() => "");
+      check(
+        "the permission menu lists the Agent's own values",
+        menuText.includes("On") && menuText.includes("Off"),
+        menuText.replace(/\s+/g, " ").slice(0, 120),
+      );
       await panel
         .locator("div.absolute.bottom-full button")
-        .filter({ hasText: "Ask every time" })
+        .filter({ hasText: /^On/ })
         .first()
         .click({ timeout: 5_000 });
-      await waitFor(() => panel.locator('button[aria-label^="Ask every time —"]').count(), 8_000, 1);
+      const moved = await waitFor(() => panel.locator('button[aria-label^="Approval mode — On"]').count(), 8_000, 1);
+      check("picking an ACP permission value updates the pill", moved === 1, `count=${moved}`);
+      let trace = "";
+      try {
+        trace = readFileSync(tracePath, "utf8");
+      } catch {
+        trace = "";
+      }
+      const applied = trace
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return null;
+          }
+        })
+        .some((entry) => entry?.event === "set_config_option" && entry.configId === "allow_all" && entry.value === "on");
+      check("selecting it sends session/set_config_option to the Agent", applied);
     }
   } else {
-    check("switching the permission mode updates the pill", false, "no permission pill");
+    const absent = await waitFor(() => permissionPill.count(), 8_000, 0).catch(() => -1);
+    check("no permissions option advertised -> no permission pill", absent === 0, `count=${absent}`);
   }
 
   if (switchTo) {
@@ -349,8 +388,9 @@ try {
     });
     check(
       "the icon-only dropdowns are perfect circles",
-      round.length === 2 &&
-        round.every((item) => Math.abs(item.width - item.height) <= 1 && item.radius >= item.height / 2 - 1),
+      round.length === (permissionsShape === "none" ? 1 : 2) &&
+        round.every((item) => Math.abs(item.width - item.height) <= 1 && item.radius >= item.height / 2 - 1) &&
+        (permissionsShape === "none" || round.some((item) => item.title.startsWith("Approval"))),
       JSON.stringify(round),
     );
     await panel.setViewportSize({ width: 900, height: 620 });

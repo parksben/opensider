@@ -76,7 +76,7 @@ try {
   await panel.goto(`chrome-extension://${sandbox.extensionId}/src/sidepanel/index.html`);
   const composer = panel.locator('[contenteditable="true"]');
   await composer.waitFor({ state: "visible", timeout: 60_000 });
-  await panel.getByText("Ask every time").first().waitFor({ timeout: 90_000 });
+  await panel.locator('button[aria-label="Model"]').first().waitFor({ state: "visible", timeout: 90_000 });
 
   // 切到 Hermes（caps.steer=true），底部才会出现「引导 / 队列」胶囊。
   await panel.locator('button[title^="Switch agent"]').click();

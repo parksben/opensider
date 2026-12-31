@@ -127,9 +127,14 @@ func TestSessionConfigSwitchAppliesNextTurnAndKeepsContextFields(t *testing.T) {
 		t.Fatalf("config did not report new provider: %#v", data)
 	}
 	preamble := h.sessionConfigPromptPreamble("s-1")
-	for _, want := range []string{"Current session id: `s-1`", "sessions config s-1", "sessions switch s-1", agentB, "Permission values", "--permission"} {
+	for _, want := range []string{"Current session id: `s-1`", "sessions config s-1", "sessions switch s-1", agentB} {
 		if !strings.Contains(preamble, want) {
 			t.Fatalf("preamble missing %q:\n%s", want, preamble)
+		}
+	}
+	for _, unwanted := range []string{"Permission values", "--permission", "Permission:"} {
+		if strings.Contains(preamble, unwanted) {
+			t.Fatalf("preamble should not expose legacy permission %q:\n%s", unwanted, preamble)
 		}
 	}
 }
@@ -180,9 +185,14 @@ func TestSessionConfigSwitchSupportsModePermissionAndAvailableModes(t *testing.T
 		t.Fatalf("config response missing availablePermissions: %#v", data)
 	}
 	preamble := h.sessionConfigPromptPreamble("s-modes")
-	for _, want := range []string{"Mode: `build`", "Permission: `auto`", "Available modes: `plan`, `build`"} {
+	for _, want := range []string{"Mode: `build`", "Available modes: `plan`, `build`"} {
 		if !strings.Contains(preamble, want) {
 			t.Fatalf("preamble missing %q:\n%s", want, preamble)
+		}
+	}
+	for _, unwanted := range []string{"Permission: `auto`", "Permission values", "--permission"} {
+		if strings.Contains(preamble, unwanted) {
+			t.Fatalf("preamble should not expose legacy permission %q:\n%s", unwanted, preamble)
 		}
 	}
 	bad := h.handleSessionConfigCommand(sessionctl.Command{ID: "cmd-bad", Action: "switch", Args: map[string]any{"id": "s-modes", "permission": "always"}})

@@ -155,6 +155,11 @@ func (c *Client) applySessionModes() {
 		}
 		return
 	}
+	// No explicit policy (interactive panel sessions): leave the Agent's own mode and
+	// permission config options alone. The user chooses them via the ACP options UI.
+	if policy == "" {
+		return
+	}
 	push := modes.Plan(policy, agentID, target, has, sessioncfg.Parse(configOptions), pinned)
 	if push.ModeID != "" && push.ModeID != target.Current {
 		if err := c.SetSessionMode(push.ModeID); err != nil {
