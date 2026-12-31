@@ -950,3 +950,9 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 ## Non-clickable connector and quick-command cards
 
 - Connector and quick-command list cards are not clickable: clicking the card body no longer opens editing or detail views. Editing, configuration and other actions stay behind their explicit buttons (including the hover Edit action).
+
+## Feishu event consumer lifecycle and consecutive queued messages
+
+- Consecutive Feishu group messages sent while a turn is running must both enter the daemon's conversation queue in order (and appear in the panel queue), rather than the second message being lost.
+- Feishu event consumers must never outlive their daemon: shutdown, restart or Feishu reload stops the child `lark-cli event consume` process trees and waits for them; stale consumers left by a crashed daemon are cleaned up before new consumers start.
+- Sandboxed verification hosts must not install or replace the user's OS daemon service; they run a sandbox-local daemon with the sandbox home.

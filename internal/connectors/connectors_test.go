@@ -22,6 +22,7 @@ func setupTestHome(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("OPENSIDER_SECRET_BACKEND", "file")
+	t.Setenv("OPENSIDER_DISABLE_DAEMON_SERVICE", "1")
 	t.Setenv("NVM_DIR", filepath.Join(home, ".nvm"))
 	t.Setenv("FNM_DIR", filepath.Join(home, ".fnm"))
 	return home

@@ -109,7 +109,7 @@ export function createSandbox({ root, prefix, dist, hostVersion }) {
 
   // The host runs with the sandbox home so none of the user's OpenSider state is touched.
   const launcher = join(sandbox, "launch-host.sh");
-  writeFileSync(launcher, `#!/bin/sh\nexport HOME="${home}"\nexec "${hostBin}"\n`);
+  writeFileSync(launcher, `#!/bin/sh\nexport HOME="${home}"\nexport OPENSIDER_DISABLE_DAEMON_SERVICE=1\nexec "${hostBin}"\n`);
   chmodSync(launcher, 0o755);
 
   const extensionId = extensionIdFromDist(dist);

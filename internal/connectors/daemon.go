@@ -89,6 +89,7 @@ type Daemon struct {
 	profile        string
 	feishuEnabled  bool
 	consumerCancel context.CancelFunc
+	consumerDone   chan struct{}
 	ready          map[string]bool
 	statusErr      string
 	bot            BotIdentity
@@ -144,6 +145,7 @@ func RunDaemon() int {
 	d := NewDaemon()
 	d.lockRelease = release
 	defer release()
+	cleanupStaleConsumerProcesses()
 	d.sessionControlRoot = connectorSessionControlDir()
 	if err := sessionctl.WatchAt(d.ctx, d.sessionControlRoot, func(cmd sessionctl.Command) {
 		go d.handleSessionControlCommand(cmd)
@@ -159,10 +161,37 @@ func RunDaemon() int {
 	d.restartFeishu()
 	d.broadcastStatus()
 	go d.queueWatchdog(d.ctx)
+	var parentExit <-chan struct{}
+	if raw := strings.TrimSpace(os.Getenv("OPENSIDER_DAEMON_PARENT_PID")); raw != "" {
+		var parentPID int
+		if _, err := fmt.Sscanf(raw, "%d", &parentPID); err == nil && parentPID > 0 {
+			ch := make(chan struct{})
+			parentExit = ch
+			go func() {
+				ticker := time.NewTicker(time.Second)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-d.ctx.Done():
+						return
+					case <-ticker.C:
+						if !processAlive(parentPID) {
+							close(ch)
+							return
+						}
+					}
+				}
+			}()
+		}
+	}
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	<-sigCh
+	select {
+	case <-sigCh:
+	case <-parentExit:
+	}
 	d.cancel()
+	d.stopFeishuConsumers()
 	d.cleanupPending()
 	server.Close()
 	return 0
@@ -208,12 +237,27 @@ func processAlive(pid int) bool {
 	return errors.Is(err, syscall.EPERM)
 }
 
-func (d *Daemon) restartFeishu() {
+func (d *Daemon) stopFeishuConsumers() {
 	d.mu.Lock()
-	if d.consumerCancel != nil {
-		d.consumerCancel()
-		d.consumerCancel = nil
+	cancel := d.consumerCancel
+	done := d.consumerDone
+	d.consumerCancel = nil
+	d.consumerDone = nil
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(6 * time.Second):
+		}
+	}
+}
+
+func (d *Daemon) restartFeishu() {
+	d.stopFeishuConsumers()
+	d.mu.Lock()
 	d.ready = map[string]bool{}
 	d.statusErr = ""
 	d.mu.Unlock()
@@ -225,15 +269,19 @@ func (d *Daemon) restartFeishu() {
 	if enabled {
 		profile = strings.TrimSpace(connector.Config["profile"])
 	}
+	ctx, cancel := context.WithCancel(d.ctx)
+	done := make(chan struct{})
 	d.mu.Lock()
 	d.profile = profile
 	d.feishuEnabled = enabled
 	if !enabled || profile == "" {
 		d.mu.Unlock()
+		cancel()
+		close(done)
 		return
 	}
-	ctx, cancel := context.WithCancel(d.ctx)
 	d.consumerCancel = cancel
+	d.consumerDone = done
 	d.mu.Unlock()
 
 	d.groupMu.Lock()
@@ -258,9 +306,19 @@ func (d *Daemon) restartFeishu() {
 		d.broadcastStatus()
 	}()
 	keys := append(append([]string(nil), FeishuRequiredEvents...), FeishuCardCallback)
+	var consumers sync.WaitGroup
 	for _, key := range keys {
-		go d.consumerLoop(ctx, profile, key)
+		key := key
+		consumers.Add(1)
+		go func() {
+			defer consumers.Done()
+			d.consumerLoop(ctx, profile, key)
+		}()
 	}
+	go func() {
+		consumers.Wait()
+		close(done)
+	}()
 	go d.groupPollLoop(ctx, profile)
 	go d.ensureMainWelcome(ctx, profile)
 }
@@ -341,6 +399,7 @@ func (d *Daemon) runConsumer(ctx context.Context, profile, key string) error {
 	args := []string{"--profile", profile, "event", "consume", key, "--as", "bot", "--timeout", "7200s"}
 	cmd := exec.Command(binary, args...)
 	cmd.Env = mergedEnv(larkEnv(nil))
+	prepareConsumerProcess(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -356,16 +415,21 @@ func (d *Daemon) runConsumer(ctx context.Context, profile, key string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	pid := cmd.Process.Pid
+	registerConsumerProcess(pid, profile)
+	defer unregisterConsumerProcess(pid)
 	exited := make(chan struct{})
 	go func() {
-		<-ctx.Done()
-		_ = stdin.Close()
 		select {
-		case <-exited:
-		case <-time.After(5 * time.Second):
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
+		case <-ctx.Done():
+			_ = stdin.Close()
+			terminateConsumerProcess(pid)
+			select {
+			case <-exited:
+			case <-time.After(800 * time.Millisecond):
+				killConsumerProcess(pid)
 			}
+		case <-exited:
 		}
 	}()
 	ready := make(chan struct{})
@@ -406,15 +470,16 @@ func (d *Daemon) runConsumer(ctx context.Context, profile, key string) error {
 	}()
 	waitErr := cmd.Wait()
 	close(exited)
+	killConsumerProcess(pid)
+	if ctx.Err() != nil {
+		return nil
+	}
 	select {
 	case <-ready:
 	default:
 		if waitErr != nil {
 			return waitErr
 		}
-	}
-	if ctx.Err() != nil {
-		return nil
 	}
 	return waitErr
 }
@@ -1215,7 +1280,12 @@ func startDetachedDaemon(binary string) error {
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.Env = mergedEnv(nil)
+	extraEnv := map[string]string{}
+	if strings.TrimSpace(os.Getenv("OPENSIDER_DISABLE_DAEMON_SERVICE")) == "1" {
+		extraEnv["OPENSIDER_DAEMON_PARENT_PID"] = fmt.Sprintf("%d", os.Getpid())
+	}
+	cmd.Env = mergedEnv(extraEnv)
+	detachProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -1233,9 +1303,15 @@ func startDetachedDaemon(binary string) error {
 
 // EnsureServiceAndDaemon installs the OS background service (best-effort) and ensures it is running.
 func EnsureServiceAndDaemon(binary string) error {
+	serviceDisabled := strings.TrimSpace(os.Getenv("OPENSIDER_DISABLE_DAEMON_SERVICE")) == "1"
+	if serviceDisabled && strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
+		return errors.New("connector daemon binary is unavailable")
+	}
 	binary = daemonBinaryPath(binary)
-	if err := InstallDaemonService(binary); err != nil {
-		log.Log("connectors: install service failed: " + err.Error())
+	if !serviceDisabled {
+		if err := InstallDaemonService(binary); err != nil {
+			log.Log("connectors: install service failed: " + err.Error())
+		}
 	}
 	if client, err := DialIPC(); err == nil {
 		client.Close()
