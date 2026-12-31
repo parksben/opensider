@@ -40,7 +40,7 @@ export function loadPlaywright() {
 
 /** Playwright's already-cached Chromium build, if there is one. */
 export function cachedChromium() {
-  // 排障用：直接指定一个浏览器可执行文件（见 docs/DEVELOPMENT.md 的验证脚本说明）。
+  // 排障用：直接指定一个浏览器可执行文件（见 opensider-development skill 的验证脚本说明）。
   if (process.env.PLAYWRIGHT_CHROMIUM) return process.env.PLAYWRIGHT_CHROMIUM;
   const cache = join(homedir(), "Library", "Caches", "ms-playwright");
   if (!existsSync(cache)) return undefined;

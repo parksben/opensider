@@ -148,7 +148,7 @@ def fan_path(i: int) -> str:
 # ---------------------------------------------------------------- 卡片标记
 #
 # 四家标记都用各品牌官方矢量，不手抄 path、不改形状，只换填充色。
-# 上游文件整份存 scripts/brand/（来源与商标说明见 docs/TECH_DESIGN.md）。
+# 上游文件整份存 scripts/brand/（来源与商标说明见 opensider-tech-design skill）。
 
 MARK_SIZE = 26.0  # 标记目标高度；行高 54，上下各留约 14 的呼吸
 CODEX_GRAD_ID = "codex-mark"  # banner 里给 Codex 渐变用的 id（不沿用上游那个）

@@ -1,7 +1,7 @@
 // Package release 查 GitHub 上最新 Release 的 tag 并缓存到本机。
 //
 // 侧栏拿它和本地版本比较，决定要不要提示用户更新；更新动作不在这里做——那由
-// 用户自己的 AI Agent 按仓库里的 skill 执行（见 docs/TECH_DESIGN.md）。
+// 用户自己的 AI Agent 按仓库里的 skill 执行（见 opensider-tech-design skill）。
 package release
 
 import (

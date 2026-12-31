@@ -720,7 +720,7 @@ type UnsavedProbe = {
 
 // --- Agent tab control (borrow / take-back) --------------------------------------------
 //
-// Routing is decoupled from the user's focus (see docs/TECH_DESIGN.md «Agent 标签接管»):
+// Routing is decoupled from the user's focus (see opensider-tech-design skill «Agent 标签接管»):
 // a session works in the tabs it holds — its anchor, taken over on the first write, or the
 // tabs it opened itself. Any other user tab needs an explicit grant from the side panel.
 
@@ -747,7 +747,7 @@ const selectionRequests = new Map<number, string>();
 let lastControlSessionId: string | undefined;
 /** The sidebar's permission mode (`ask` | `workspace` | `auto` | `unattended`). It lives in
  * the sidebar's persisted state; the SW follows it through storage so the borrow gate can
- * approve tabs on its own in the auto / unattended modes (see docs/TECH_DESIGN.md). */
+ * approve tabs on its own in the auto / unattended modes (see opensider-tech-design skill). */
 const SIDEBAR_STATE_KEY = "opensider/state";
 let controlPolicy: string | undefined;
 let policyLoaded = false;

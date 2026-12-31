@@ -4,7 +4,7 @@
  * persistence (`chrome.storage.session`) and the side effects (title badge,
  * `autoDiscardable`, banner broadcasts).
  *
- * Rules encoded here (see docs/TECH_DESIGN.md «Agent 标签接管»):
+ * Rules encoded here (see opensider-tech-design skill «Agent 标签接管»):
  *   - a tab belongs to at most one session at a time (`entries`)
  *   - a session's *anchor* is the tab the user was looking at when they sent the
  *     message; writing there takes the tab over automatically
@@ -266,7 +266,7 @@ export function isRemembered(state: ControlSnapshot, sessionId: string, tabId: n
  * Permission modes under which the borrow gate hands a tab over without a card (the user
  * said "do not ask me"): `auto` (tool calls run straight away) and `unattended` (nothing is
  * confirmed). Explicit intent still wins — a cooldown or another conversation's hold is
- * never overridden (see docs/TECH_DESIGN.md «档位放行»).
+ * never overridden (see opensider-tech-design skill «档位放行»).
  */
 export function policyAutoApproves(policy: string | undefined): boolean {
   return policy === "auto" || policy === "unattended";

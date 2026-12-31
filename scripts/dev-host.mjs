@@ -2,7 +2,7 @@
 // 开发用：编出 Host 二进制、把扩展构建产物拷到用户目录，再登记本机桥接。
 //
 // 用户侧没有这条路径 —— 用户的安装 / 更新由「一段提示词 + skills/opensider 里的
-// skill」驱动（见 docs/TECH_DESIGN.md）。这里只是把同一批文件在开发机上摆好，
+// skill」驱动（见 opensider-tech-design skill）。这里只是把同一批文件在开发机上摆好，
 // 免去每次手敲 go build / cp / opensider install。
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";

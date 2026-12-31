@@ -183,7 +183,7 @@ func SaveUploaded(name, dir, encoded string) ([]protocol.AttachmentItem, error) 
 	}
 	items := make([]protocol.AttachmentItem, 0, 2)
 	// A dropped folder is attached as the folder itself (the files inside are only how the
-	// content gets here — see docs/TECH_DESIGN.md), so every response for a `dir` upload
+	// content gets here — see opensider-tech-design skill), so every response for a `dir` upload
 	// carries the folder item: the second drop of the same folder must still be able to
 	// attach it (the side panel dedupes by path, so repeats are harmless).
 	if dir != "" {
