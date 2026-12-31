@@ -3,6 +3,7 @@ package models
 import (
 	"testing"
 
+	"github.com/parksben/opensider/internal/protocol"
 	"github.com/parksben/opensider/internal/sessioncfg"
 )
 
@@ -92,5 +93,64 @@ func TestListCLIModelsUnknownKindIsEmpty(t *testing.T) {
 	catalog := ListCLIModels("/bin/true", "")
 	if len(catalog.Models) != 0 {
 		t.Fatalf("unknown kind must not invent models: %#v", catalog.Models)
+	}
+}
+
+func TestReconcileCatalogUsesFreshMembershipAndKeepsRichMetadata(t *testing.T) {
+	previous := Catalog{
+		Models: []protocol.AgentModel{
+			{ID: "alpha/one", Name: "Alpha/One Pretty"},
+			{ID: "alpha/two", Name: "Alpha/Two"},
+			{ID: "alpha/current", Name: "Alpha/Current"},
+		},
+		CurrentID:     "alpha/current",
+		ModelConfigID: "model",
+	}
+	fresh := Catalog{
+		Models: []protocol.AgentModel{
+			{ID: "alpha/one", Name: "alpha/one"},
+			{ID: "beta/three", Name: "beta/three"},
+			{ID: "alpha/current", Name: "alpha/current"},
+		},
+		CurrentID:     "beta/three",
+		ModelConfigID: "model",
+	}
+	out := ReconcileCatalog(previous, fresh)
+	if len(out.Models) != 3 {
+		t.Fatalf("want 3 fresh models, got %#v", out.Models)
+	}
+	if out.Models[0].ID != "alpha/one" || out.Models[0].Name != "Alpha/One Pretty" {
+		t.Fatalf("rich previous name was not preserved: %#v", out.Models[0])
+	}
+	if out.Models[1].ID != "beta/three" || out.Models[1].Name != "beta/three" {
+		t.Fatalf("new model missing or malformed: %#v", out.Models[1])
+	}
+	for _, model := range out.Models {
+		if model.ID == "alpha/two" {
+			t.Fatalf("removed model survived refresh: %#v", out.Models)
+		}
+	}
+	if out.CurrentID != "alpha/current" {
+		t.Fatalf("current model should survive when still present, got %q", out.CurrentID)
+	}
+}
+
+func TestReconcileCatalogFallsBackWhenCurrentRemovedAndKeepsPreviousOnEmpty(t *testing.T) {
+	previous := Catalog{
+		Models:        []protocol.AgentModel{{ID: "old", Name: "Old"}, {ID: "gone", Name: "Gone"}},
+		CurrentID:     "gone",
+		ModelConfigID: "model",
+	}
+	fresh := Catalog{
+		Models:        []protocol.AgentModel{{ID: "old", Name: "old"}, {ID: "new", Name: "Fresh New"}},
+		CurrentID:     "new",
+		ModelConfigID: "model",
+	}
+	out := ReconcileCatalog(previous, fresh)
+	if out.CurrentID != "new" || out.Models[0].Name != "Old" || out.Models[1].Name != "Fresh New" {
+		t.Fatalf("unexpected reconcile result: %#v", out)
+	}
+	if got := ReconcileCatalog(previous, Catalog{ModelConfigID: "model"}); got.CurrentID != previous.CurrentID || len(got.Models) != len(previous.Models) {
+		t.Fatalf("empty fresh snapshot must keep previous catalog: %#v", got)
 	}
 }

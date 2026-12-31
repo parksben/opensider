@@ -376,7 +376,7 @@ function CronFormModal({
         return nextModel === current.modelId ? current : { ...current, modelId: nextModel };
       });
     };
-    request({ type: "automation.models", providerId }, 50_000)
+    request({ type: "automation.models", providerId, refresh: true }, 50_000)
       .then((reply) => {
         if (cancelled) return;
         if (reply.type === "host.unsupported") {

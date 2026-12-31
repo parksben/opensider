@@ -433,6 +433,7 @@ export function App() {
   }>());
   const localeRef = useRef(locale);
   const modelsRef = useRef<AgentModel[]>([]);
+  const modelsRefreshAtRef = useRef<Record<string, { menu?: number; auto?: number; focus?: number }>>({});
   const selectedModelRef = useRef(selectedModelId);
   const selectedModelByProviderRef = useRef(selectedModelByProvider);
   const agentModesRef = useRef<AgentModeOption[]>([]);
@@ -546,6 +547,22 @@ export function App() {
   selectedProviderRef.current = selectedProviderId;
   onboardingRef.current = onboardingCompleted;
   connectorsDataRef.current = connectorsData;
+
+  const requestModelsRefresh = useCallback((mode: "menu" | "auto" | "focus") => {
+    if (!hydratedRef.current || statusRef.current !== "ready") return;
+    const providerId = selectedProviderRef.current;
+    if (!providerId) return;
+    const now = Date.now();
+    const entry = modelsRefreshAtRef.current[providerId] ?? {};
+    if (mode === "focus") {
+      const lastAny = Math.max(entry.menu ?? 0, entry.auto ?? 0, entry.focus ?? 0);
+      if (now - lastAny < 2_000) return;
+    }
+    const gap = mode === "menu" ? 750 : mode === "focus" ? 8_000 : 15_000;
+    if (now - (entry[mode] ?? 0) < gap) return;
+    modelsRefreshAtRef.current[providerId] = { ...entry, [mode]: now };
+    sendRef.current({ type: "models.refresh", providerId, force: mode !== "auto" });
+  }, []);
 
   const currentOptionModelId = () => {
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
@@ -694,6 +711,25 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [hydrated, hostMirrorReady]);
+
+  useEffect(() => {
+    if (!hydrated || status !== "ready") return;
+    requestModelsRefresh("auto");
+  }, [hydrated, status, selectedProviderId, requestModelsRefresh]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return;
+      requestModelsRefresh("focus");
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [hydrated, requestModelsRefresh]);
 
   useEffect(
     () => () => {
@@ -6192,6 +6228,7 @@ export function App() {
               pickingElement={pickingElement}
               models={models}
               modelId={selectedModelId}
+              onRefreshModels={() => requestModelsRefresh("menu")}
               showModelPicker={status === "ready" && models.length > 0}
               agents={selectableAgents}
               selectedProviderId={selectedProviderId}

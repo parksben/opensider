@@ -88,6 +88,12 @@ const ignoreCancelMs = Number(process.env.FAKE_ACP_IGNORE_CANCEL_MS ?? 0);
 const initMs = Number(process.env.FAKE_ACP_INIT_MS ?? 0);
 const firstMs = Number(process.env.FAKE_ACP_FIRST_MS ?? 0);
 const permissionMode = process.env.FAKE_ACP_PERMISSION === "1";
+// Dynamic model catalogs for scripts/verify-model-refresh.mjs: the CLI `models`
+// subcommand prints this file verbatim, and session configOptions read this JSON array
+// as the model option values (names + values). Tests rewrite the file between requests to
+// simulate an Agent CLI's model configuration changing while the Host is already connected.
+const modelsFile = process.env.FAKE_ACP_MODELS_FILE ?? "";
+const modelConfigFile = process.env.FAKE_MODEL_CONFIG_FILE ?? "";
 const tracePath = process.env.FAKE_ACP_TRACE ?? "";
 // 默认只 trace 前 200 字符（够看开头）；要断言整段提示词时设 FAKE_ACP_TRACE_FULL=1。
 const traceFull = process.env.FAKE_ACP_TRACE_FULL === "1";
@@ -122,6 +128,10 @@ const usagePayload = usageParts.length >= 2 && usageParts.every((item, index) =>
 // 20s timeout and only then falls back, which made every panel handshake in these tests
 // take ~28s - right at the edge of the scripts' waits, so they failed at random.
 if (process.argv.includes("models")) {
+  if (modelsFile && existsSync(modelsFile)) {
+    process.stdout.write(readFileSync(modelsFile, "utf8"));
+    process.exit(0);
+  }
   process.stdout.write(
     ["auto - Auto (current)", "claude-sonnet-4 - Claude Sonnet 4", "gpt-5 - GPT-5"].join("\n") + "\n",
   );
@@ -323,7 +333,36 @@ const opencodeEffortValues = [
   { value: "default", name: "Default" },
 ];
 
+function dynamicModelConfigOption() {
+  if (!modelConfigFile || !existsSync(modelConfigFile)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(modelConfigFile, "utf8"));
+    if (!Array.isArray(raw)) return null;
+    const values = raw
+      .map((item) => {
+        if (typeof item === "string") return { value: item, name: item };
+        const value = String(item?.value ?? item?.id ?? "");
+        const name = String(item?.name ?? value);
+        return { value, name };
+      })
+      .filter((item) => item.value);
+    if (values.length === 0) return null;
+    return {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: values[0].value,
+      options: values,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function modelConfigOption() {
+  const dynamic = dynamicModelConfigOption();
+  if (dynamic) return dynamic;
   if (optionsShape !== "opencode") return null;
   return {
     id: "model",

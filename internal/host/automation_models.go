@@ -22,14 +22,15 @@ var (
 	automationModelsCache = map[string]automationModelCacheEntry{}
 )
 
-func listAutomationModels(providerID string) ([]protocol.AgentModel, error) {
+func listAutomationModels(providerID string, refresh bool) ([]protocol.AgentModel, error) {
 	providerID = strings.TrimSpace(providerID)
 	if providerID == "" {
 		return []protocol.AgentModel{}, fmt.Errorf("agent is required")
 	}
 	now := time.Now()
 	automationModelsMu.Lock()
-	if entry, ok := automationModelsCache[providerID]; ok && now.Before(entry.expires) {
+	entry, hasEntry := automationModelsCache[providerID]
+	if !refresh && hasEntry && now.Before(entry.expires) {
 		found := append([]protocol.AgentModel{}, entry.models...)
 		automationModelsMu.Unlock()
 		return found, nil
@@ -37,7 +38,13 @@ func listAutomationModels(providerID string) ([]protocol.AgentModel, error) {
 	automationModelsMu.Unlock()
 	found, err := automation.ListAgentModels(providerID)
 	if err != nil {
+		if hasEntry && len(entry.models) > 0 {
+			return append([]protocol.AgentModel{}, entry.models...), nil
+		}
 		return []protocol.AgentModel{}, err
+	}
+	if len(found) == 0 && hasEntry && len(entry.models) > 0 {
+		return append([]protocol.AgentModel{}, entry.models...), nil
 	}
 	if found == nil {
 		found = []protocol.AgentModel{}
@@ -62,7 +69,7 @@ func (h *Host) handleAutomationModels(msg map[string]any) {
 		"requestId":  requestID,
 		"providerId": providerID,
 	}
-	found, err := listAutomationModels(providerID)
+	found, err := listAutomationModels(providerID, boolFlag(msg["refresh"]))
 	if found == nil {
 		found = []protocol.AgentModel{}
 	}

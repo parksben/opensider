@@ -102,6 +102,7 @@ export function ChatPane({
   onCancelElementPick,
   onPreviewImage,
   onModel,
+  onRefreshModels,
   agentModes,
   agentModeId,
   onAgentModeId,
@@ -149,6 +150,7 @@ export function ChatPane({
   pickingElement: boolean;
   models: AgentModel[];
   modelId: string;
+  onRefreshModels?: () => void;
   showModelPicker: boolean;
   hitl?: ReactNode;
   /** Tab-control banner / borrow-request card, stacked above the todo list. */
@@ -1135,6 +1137,7 @@ export function ChatPane({
                     modelId={modelId}
                     narrow={narrowModel}
                     onModel={onModel}
+                    onRefresh={onRefreshModels}
                     modelConfigs={modelConfigOptions}
                     onConfig={onAgentOption}
                   />
@@ -1597,6 +1600,7 @@ function ModelSelect({
   disabled,
   narrow,
   onModel,
+  onRefresh,
   modelConfigs,
   onConfig,
 }: {
@@ -1607,6 +1611,7 @@ function ModelSelect({
   /** ≤MODEL_NARROW_MAIN_PX：最大宽度收到常值的 1/3。 */
   narrow?: boolean;
   onModel: (modelId: string) => void;
+  onRefresh?: () => void;
   /**
    * `model_config` 类配置项（Claude 的 `Fast mode`、Cursor 的 `Fast`…）。它们不是独立
    * 控件，而是排在模型菜单底部：这一行已经挤不下更多钮，而这几个开关本来就是「模型
@@ -1737,7 +1742,10 @@ function ModelSelect({
         aria-label={t(locale, "model")}
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (!open) onRefresh?.();
+          setOpen(!open);
+        }}
         onPointerDown={(event) => {
           if (!disabled) spawn(event);
         }}

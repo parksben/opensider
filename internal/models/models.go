@@ -226,6 +226,57 @@ func MergeCatalog(base Catalog, overlay Catalog) Catalog {
 	return Catalog{Models: UniqueModels(models), CurrentID: currentID, ModelConfigID: configID}
 }
 
+// ReconcileCatalog applies an authoritative refresh to the cached catalog: the fresh
+// membership and order win, while a richer previous display name is preserved when the
+// fresh source only gives IDs (for example `opencode models`). Empty fresh snapshots keep
+// the previous catalog so a transient probe failure never blanks the model picker.
+func ReconcileCatalog(previous, fresh Catalog) Catalog {
+	if len(fresh.Models) == 0 {
+		return previous
+	}
+	previousByID := map[string]protocol.AgentModel{}
+	for _, model := range previous.Models {
+		if model.ID != "" {
+			previousByID[model.ID] = model
+		}
+	}
+	next := make([]protocol.AgentModel, 0, len(fresh.Models))
+	for _, model := range fresh.Models {
+		if model.ID == "" {
+			continue
+		}
+		if model.Name == "" || model.Name == model.ID {
+			if old, ok := previousByID[model.ID]; ok && old.Name != "" {
+				model.Name = old.Name
+			}
+		}
+		if model.Name == "" {
+			model.Name = model.ID
+		}
+		next = append(next, model)
+	}
+	unique := UniqueModels(next)
+	if len(unique) == 0 {
+		return previous
+	}
+	currentID := ""
+	if hasModel(unique, previous.CurrentID) {
+		currentID = previous.CurrentID
+	} else if hasModel(unique, fresh.CurrentID) {
+		currentID = fresh.CurrentID
+	} else {
+		currentID = unique[0].ID
+	}
+	configID := fresh.ModelConfigID
+	if configID == "" {
+		configID = previous.ModelConfigID
+	}
+	if configID == "" {
+		configID = "model"
+	}
+	return Catalog{Models: unique, CurrentID: currentID, ModelConfigID: configID}
+}
+
 func ListAgentModels(agentPath string) Catalog {
 	return listCLIModels(agentPath, ParseAgentModels)
 }

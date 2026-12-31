@@ -771,7 +771,7 @@ export type ExtToHost =
    */
   | { type: "title.generate"; requestId: string; prompt: string }
   | { type: "automation.list"; requestId?: string }
-  | { type: "automation.models"; requestId: string; providerId: string }
+  | { type: "automation.models"; requestId: string; providerId: string; refresh?: boolean }
   | { type: "automation.cron.save"; requestId?: string; job: AutomationCronJobInput }
   | { type: "automation.cron.delete"; requestId?: string; id: string }
   | { type: "automation.cron.setEnabled"; requestId?: string; id: string; enabled: boolean }
@@ -790,6 +790,7 @@ export type ExtToHost =
       locale?: string;
       capabilities?: SystemPermission[];
     }
+  | { type: "models.refresh"; providerId?: string; force?: boolean }
   | { type: "model.set"; modelId: string; sessionId?: string; providerId?: string; localSessionId?: string }
   | { type: "page.update"; page: CurrentPage }
   | { type: "tabs.update"; snapshot: TabsSnapshot }
