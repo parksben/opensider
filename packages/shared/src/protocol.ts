@@ -506,6 +506,7 @@ export type FeishuBinding = {
   multiUserNotified?: boolean;
   createdAt: number;
   updatedAt?: number;
+  lastCompletedAt?: number;
 };
 
 export type ConnectorPanelSessionConfig = {

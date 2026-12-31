@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,7 @@ type FeishuBinding struct {
 	MembersCheckedAt   int64             `json:"membersCheckedAt"`
 	CreatedAt          int64             `json:"createdAt"`
 	UpdatedAt          int64             `json:"updatedAt"`
+	LastCompletedAt    int64             `json:"lastCompletedAt,omitempty"`
 }
 
 type FeishuState struct {
@@ -166,6 +168,34 @@ func SaveFeishuState(state *FeishuState) error {
 		return err
 	}
 	return writeAtomic(feishuStatePath(), raw, 0o600)
+}
+
+// SortedBindings returns bindings in a deterministic order: most recently
+// completed conversation first, then the remaining binding timestamps and chat id.
+func SortedBindings(state *FeishuState) []FeishuBinding {
+	if state == nil {
+		return []FeishuBinding{}
+	}
+	out := make([]FeishuBinding, 0, len(state.Bindings))
+	for _, binding := range state.Bindings {
+		if binding != nil {
+			out = append(out, *binding)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.LastCompletedAt != b.LastCompletedAt {
+			return a.LastCompletedAt > b.LastCompletedAt
+		}
+		if a.UpdatedAt != b.UpdatedAt {
+			return a.UpdatedAt > b.UpdatedAt
+		}
+		if a.CreatedAt != b.CreatedAt {
+			return a.CreatedAt > b.CreatedAt
+		}
+		return a.ChatID < b.ChatID
+	})
+	return out
 }
 
 func BindingBySession(state *FeishuState, sessionID string) *FeishuBinding {

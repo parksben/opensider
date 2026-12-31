@@ -2,6 +2,7 @@ import type { FeishuBinding } from "@shared";
 import { ExternalLink, LoaderCircle, RefreshCw, Search, Trash2, Users } from "lucide-react";
 import { useRef, useState } from "react";
 import { automationText } from "../automation-copy";
+import { nextFrozenBindingOrder, orderBindingsByChatIds } from "../feishu-groups-order";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import type { ConnectorsData } from "./ConnectorsPage";
@@ -32,9 +33,17 @@ export function FeishuGroupsPage({
   const [dissolving, setDissolving] = useState("");
   const dissolveAnchorRef = useRef<HTMLElement | null>(null);
   const bindings = data?.feishu.bindings ?? [];
+  const frozenOrderRef = useRef<string[] | null>(null);
+  if (frozenOrderRef.current === null && data) {
+    frozenOrderRef.current = nextFrozenBindingOrder(null, bindings, data.journals);
+  } else if (frozenOrderRef.current) {
+    const next = nextFrozenBindingOrder(frozenOrderRef.current, bindings, data?.journals);
+    if (next !== frozenOrderRef.current) frozenOrderRef.current = next;
+  }
+  const orderedBindings = orderBindingsByChatIds(bindings, frozenOrderRef.current ?? []);
   const automationCopy = automationText(locale);
   const needle = filter.trim().toLowerCase();
-  const visibleBindings = bindings.filter((binding) => {
+  const visibleBindings = orderedBindings.filter((binding) => {
     if (!needle) return true;
     return `${binding.name || ""}\n${binding.chatId}`.toLowerCase().includes(needle);
   });

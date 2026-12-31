@@ -332,6 +332,7 @@ try {
   await detail.locator("[data-history-row]").first().waitFor({ state: "visible", timeout: 20_000 });
   ok("scheduled task opens an independent browser tab", detail.url().includes(`src/automation/index.html?jobId=cron-enabled`), detail.url());
   ok("the task list keeps the clicked row selected", (await cronCard.getAttribute("data-active")) === "true");
+  ok("the independent detail tab has no back button", (await detail.locator('button[aria-label="Back"]').count()) === 0);
 
   const listHeaderStyle = await computed(detail.locator("[data-history-list-header]"), ["borderBottomWidth", "boxShadow"]);
   const detailHeaderStyle = await computed(detail.locator("[data-history-detail-header]"), ["borderBottomWidth", "boxShadow"]);

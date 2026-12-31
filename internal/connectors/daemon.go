@@ -931,16 +931,7 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 }
 
 func bindingsSlice(state *FeishuState) []FeishuBinding {
-	if state == nil {
-		return []FeishuBinding{}
-	}
-	out := make([]FeishuBinding, 0, len(state.Bindings))
-	for _, binding := range state.Bindings {
-		if binding != nil {
-			out = append(out, *binding)
-		}
-	}
-	return out
+	return SortedBindings(state)
 }
 
 func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd string, optionValues map[string]string) (*FeishuState, error) {

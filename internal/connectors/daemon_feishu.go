@@ -1688,17 +1688,19 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 	if runes := []rune(display); len(runes) > 12000 {
 		display = string(runes[:12000]) + "\n\n…（内容过长，已截断）"
 	}
+	completedAt := time.Now()
 	assistant := JournalMessage{
 		ID:        feishuAssistantMessageID(task.MessageID),
 		Role:      "assistant",
 		Text:      display,
 		Source:    "feishu",
-		CreatedAt: time.Now().Format(time.RFC3339),
+		CreatedAt: completedAt.Format(time.RFC3339),
 	}
 	if task.PanelOrigin {
 		assistant.Source = "plugin"
 	}
 	d.appendJournalMessage(task.SessionID, assistant)
+	d.markBindingCompleted(task.SessionID, completedAt.UnixMilli())
 	card := BuildReplyCard(display)
 	if task.PanelOrigin {
 		card = BuildPanelReplyCard(task.UserText, display)
@@ -1729,6 +1731,34 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 	if sendErr != nil {
 		log.Log("connectors: send result failed: " + sendErr.Error())
 	}
+}
+
+func (d *Daemon) markBindingCompleted(sessionID string, completedAt int64) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || sessionID == FeishuMainSessionID {
+		return
+	}
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
+	state, err := LoadFeishuState()
+	if err != nil {
+		return
+	}
+	binding := BindingBySession(state, sessionID)
+	if binding == nil {
+		return
+	}
+	if completedAt > binding.LastCompletedAt {
+		binding.LastCompletedAt = completedAt
+	}
+	if err := SaveFeishuState(state); err != nil {
+		return
+	}
+	d.broadcastEvent("feishu.binding", map[string]any{
+		"chatId":    binding.ChatID,
+		"sessionId": binding.SessionID,
+		"binding":   binding,
+	})
 }
 
 func (d *Daemon) updateChatSessionID(task *chatTask, providerID, modelID, cwd, acpSessionID string) {

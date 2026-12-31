@@ -11,23 +11,6 @@ const params = new URLSearchParams(window.location.search);
 const jobId = params.get("jobId") ?? "";
 const locale: Locale = readCachedLocale() ?? detectBrowserLocale();
 
-async function closeDetailTab(): Promise<void> {
-  if (window.history.length > 1) {
-    window.history.back();
-    return;
-  }
-  try {
-    const tab = await chrome.tabs.getCurrent();
-    if (tab?.id != null) {
-      await chrome.tabs.remove(tab.id);
-      return;
-    }
-  } catch {
-    // fall through to window.close
-  }
-  window.close();
-}
-
 export function AutomationDetail() {
   const text = automationText(locale);
   const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
@@ -98,8 +81,6 @@ export function AutomationDetail() {
           title: job
             ? `${text.cronsTitle}${locale === "zh" ? "：" : ": "}${job.name}`
             : text.cronsTitle,
-          backLabel: text.back,
-          onBack: () => void closeDetailTab(),
         }}
       />
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">

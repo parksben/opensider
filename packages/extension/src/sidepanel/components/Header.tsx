@@ -47,7 +47,7 @@ export function Header({
   sessionTitle: string;
   count?: number;
   drawerPinned?: boolean;
-  detailHeader?: { title: string; backLabel: string; onBack: () => void };
+  detailHeader?: { title: string; backLabel?: string; onBack?: () => void };
   onRetry?: () => void;
   onToggleDrawerMode?: () => void;
 }) {
@@ -116,9 +116,9 @@ export function Header({
       </IconButton>
     ) : null;
 
-  const backButton = detailHeader ? (
+  const backButton = detailHeader?.onBack ? (
     <IconButton
-      label={detailHeader.backLabel}
+      label={detailHeader.backLabel ?? ""}
       onClick={detailHeader.onBack}
       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text)] hover:bg-[var(--hover)]"
     >

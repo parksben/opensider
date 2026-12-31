@@ -2350,7 +2350,12 @@ export function App() {
       if (!binding?.chatId) return;
       setConnectorsData((current) => {
         if (!current) return current;
-        const bindings = [...current.feishu.bindings.filter((item) => item.chatId !== binding.chatId), binding];
+        const existing = current.feishu.bindings;
+        const index = existing.findIndex((item) => item.chatId === binding.chatId);
+        const bindings =
+          index < 0
+            ? [...existing, binding]
+            : existing.map((item, itemIndex) => (itemIndex === index ? binding : item));
         return { ...current, feishu: { ...current.feishu, bindings } };
       });
       adoptBinding(binding);

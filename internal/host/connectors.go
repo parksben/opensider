@@ -324,14 +324,7 @@ func (h *Host) sendConnectorsState() {
 	onboarding := cloneMap(h.connectorOnboarding)
 	daemonStatus := cloneMap(h.connectorDaemonStatus)
 	h.connectorMu.Unlock()
-	bindings := []connectors.FeishuBinding{}
-	if state != nil {
-		for _, binding := range state.Bindings {
-			if binding != nil {
-				bindings = append(bindings, *binding)
-			}
-		}
-	}
+	bindings := connectors.SortedBindings(state)
 	h.send(map[string]any{
 		"type":          "connectors.state",
 		"views":         views,

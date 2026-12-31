@@ -936,3 +936,8 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 
 - A scheduled-task run must be cancelled only after a continuous period of silence (default 5 minutes) with no streamed output, tool activity or Agent interaction request, not after a fixed wall-clock duration from prompt start; long tasks that keep producing output or tool updates must be allowed to finish.
 - When the idle watchdog fires, the run still records `execution timed out`; a user stop still records `run interrupted`.
+
+## Feishu group ordering and scheduled-task detail header
+
+- The Feishu group settings list sorts on load by each bound group's last completed conversation time (latest assistant reply; fallback to binding timestamps), newest first with a deterministic tie-break. After the page has loaded, incoming conversation or binding updates must not reorder existing cards; newly discovered groups append and removed groups disappear. Search filtering preserves the frozen order.
+- The scheduled-task detail page opened in an independent browser tab from the side panel has no Back button in its top bar; users close the browser tab directly. The detached panel window full-screen detail keeps its Back button.
