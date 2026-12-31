@@ -14,7 +14,7 @@ import { buildHandoffPrompt, handoffCutoff } from "../handoff";
 import { groupModelsByPrefix, modelGroupLabel, modelShortName } from "../model-groups";
 import { STICKY_PX, useThreadFollow } from "../thread-follow";
 import { toolFinished } from "../tool-status";
-import { lastSettled, nextStage, shouldShowAwaitingStage, stageVisible, type StageState } from "../turn-stage";
+import { lastSettled, liveStageId, shouldShowAwaitingStage } from "../turn-stage";
 import {
   composerCarryMatches,
   decodeComposerCarry,
@@ -837,7 +837,6 @@ export function ChatPane({
             <div data-thread-body="" className="min-w-0 max-w-full shrink-0 py-3">
               <MessageThread
                 locale={locale}
-                sessionId={sessionId}
                 messages={messages}
                 isRunning={isRunning}
                 editingId={editingId}
@@ -1318,9 +1317,38 @@ export function ChatPane({
   );
 }
 
+/**
+ * Live output swaps between steps of very different heights (a tall thought block followed
+ * by a short tool card). Keep the stage at the tallest height it has shown during this turn
+ * so replacing content can never pull the history above it back down; clearing the inline
+ * floor on cleanup lets the finished message settle to its real folded height.
+ */
+function useLiveStageFloor<T extends HTMLElement>(live: boolean) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!live || !node) return;
+    let floor = 0;
+    const grow = () => {
+      const next = Math.ceil(node.getBoundingClientRect().height);
+      if (next > floor) {
+        floor = next;
+        node.style.minHeight = `${next}px`;
+      }
+    };
+    grow();
+    const observer = new ResizeObserver(grow);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      node.style.minHeight = "";
+    };
+  }, [live]);
+  return ref;
+}
+
 const MessageThread = memo(function MessageThread({
   locale,
-  sessionId,
   messages,
   isRunning,
   editingId,
@@ -1336,7 +1364,6 @@ const MessageThread = memo(function MessageThread({
   onMessageMenu,
 }: {
   locale: Locale;
-  sessionId: string;
   messages: ChatMessage[];
   isRunning: boolean;
   editingId?: string;
@@ -1351,14 +1378,11 @@ const MessageThread = memo(function MessageThread({
   onDeletePending: (messageId: string) => void;
   onMessageMenu: (message: ChatMessage, x: number, y: number) => void;
 }) {
-  // The live turn keeps a minimum-height stage until the next user message; see turn-stage.ts.
-  const stageRef = useRef<StageState | undefined>(undefined);
-  const stage = nextStage(stageRef.current, sessionId, messages, isRunning);
-  stageRef.current = stage;
-  const stagedId = stageVisible(messages, stage.id) ? stage.id : undefined;
-  // 挂着「等待」的引导消息不算已发送：舞台与直播态要按最后一条真正发出去的消息判断。
   const settledLast = lastSettled(messages);
+  const stagedId = liveStageId(messages, isRunning);
+  // 挂着「等待」的引导消息不算已发送：舞台与直播态要按最后一条真正发出去的消息判断。
   const awaitingStage = shouldShowAwaitingStage(isRunning, settledLast);
+  const pendingStageRef = useLiveStageFloor<HTMLDivElement>(awaitingStage);
   // 最新一轮对话进行中时隐藏全部恢复检查点，避免运行中误触中断当前轮。
   return (
     <>
@@ -1482,8 +1506,8 @@ const MessageThread = memo(function MessageThread({
       })}
       {awaitingStage ? (
         // 首帧还没到：舞台顶部先给一句「思考中」，别让用户对着空白等（高度仍由
-        // .cs-live-stage 兜住，第一段正文落进来时不会把气泡下面顶动）。
-        <div data-live-stage="pending" className="cs-live-stage mt-3">
+        // .cs-live-stage 及单调抬升的 floor 兜住，第一段正文落进来时不会把气泡下面顶动）。
+        <div ref={pendingStageRef} data-live-stage="pending" className="cs-live-stage mt-3">
           <p role="status" className="flex items-center gap-1.5 text-[12px] text-[var(--muted)]">
             <span aria-hidden className="cs-braille-spin" />
             {t(locale, "statusThinking")}
@@ -2079,6 +2103,7 @@ const MessageFrame = memo(
   }: MessageFrameProps) {
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<number>(0);
+  const stageRef = useLiveStageFloor<HTMLDivElement>(stage);
   useEffect(
     () => () => {
       window.clearTimeout(copiedTimer.current);
@@ -2097,7 +2122,7 @@ const MessageFrame = memo(
     }
   };
   return (
-    <div data-thread-anchor="" className={`group/msg relative min-w-0 max-w-full ${className}${stage ? " cs-live-stage" : ""}`}>
+    <div ref={stageRef} data-thread-anchor="" className={`group/msg relative min-w-0 max-w-full ${className}${stage ? " cs-live-stage" : ""}`}>
       {children}
       {hideActions ? null : (
         <div

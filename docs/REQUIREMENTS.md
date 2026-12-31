@@ -956,3 +956,8 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - Consecutive Feishu group messages sent while a turn is running must both enter the daemon's conversation queue in order (and appear in the panel queue), rather than the second message being lost.
 - Feishu event consumers must never outlive their daemon: shutdown, restart or Feishu reload stops the child `lark-cli event consume` process trees and waits for them; stale consumers left by a crashed daemon are cleaned up before new consumers start.
 - Sandboxed verification hosts must not install or replace the user's OS daemon service; they run a sandbox-local daemon with the sandbox home.
+
+## Live CoT stage height stability
+
+- While a turn is live, the stage below the user message must only grow: every new streamed chunk, thought block, tool card or step replacement may raise its height, but a later shorter step must not shrink it or move history and the user message back down. The pending “Thinking” placeholder and the live assistant message share a monotonic minimum height for that turn.
+- When the turn ends, the live minimum height is released once so the message settles to its actual folded height. Finished turns are no longer kept staged until the next user message; opening historical conversations never adds a live stage.

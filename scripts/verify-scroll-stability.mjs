@@ -76,12 +76,11 @@ function analyze(samples, from, to) {
       const dst = sample.st - prev.st;
       // Only movement the reader can actually see counts as jitter.
       const visible = sample.ut < sample.vh && sample.ut + (sample.uh ?? 0) > 0;
-      // ...and only when nothing transitioned in that frame: a step that finishes leaves
-      // the page and settles the content above it by one step height — that settle is the
-      // interaction itself (no blank is kept for it), not jitter.
-      const transition = sample.stepText !== prev.stepText;
-      if (dut > 6 && Math.abs(dst) < 6 && visible && !transition) back.push({ t: Math.round(sample.t - from), dut: +dut.toFixed(1), st: sample.st });
-      if (Math.abs(dst) >= 6 && !transition) yanks.push({ t: Math.round(sample.t - from), dst: +dst.toFixed(1), st: sample.st });
+      // Step swaps must not move the transcript down either: the live stage keeps a
+      // grow-only floor, so replacing a tall step with a shorter one leaves the user
+      // bubble and scroll offset where they were.
+      if (dut > 6 && Math.abs(dst) < 6 && visible) back.push({ t: Math.round(sample.t - from), dut: +dut.toFixed(1), st: sample.st });
+      if (Math.abs(dst) >= 6) yanks.push({ t: Math.round(sample.t - from), dst: +dst.toFixed(1), st: sample.st });
     }
     prev = sample;
   }
@@ -337,7 +336,7 @@ try {
   for (const jump of turnA.back.slice(0, 8)) {
     for (const line of mutationsAround(events, windowAStart + jump.t)) console.log(`      near: ${line}`);
   }
-  ok("A: nothing moved outside step transitions during the turn", turnA.back.length === 0, `max visible backward jump ${turnA.backMax}px`);
+  ok("A: nothing moved backwards during the turn, step transitions included", turnA.back.length === 0, `max visible backward jump ${turnA.backMax}px`);
   ok("A: the scroll offset held still during the turn", turnA.yankMax < 6, `max yank ${turnA.yankMax}px`);
 
   // The newest output must stay pinned to the bottom edge while the reader follows (the

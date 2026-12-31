@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Verifies the live turn's minimum-height stage:
 //
-//   while a turn streams, the area under the user's message reserves a stage height so the
-//   message does not jitter as steps come and go; the finished turn keeps that stage until
-//   the next user message, which releases it and stages the new turn instead.
+//   while a turn streams, the area under the user's message reserves a stage height that
+//   only grows: steps can get taller, but replacing a tall step with a shorter one must not
+//   shrink the stage and pull history / the user message back down. When the turn ends the
+//   live class and inline floor are released so the folded message settles to its real height.
 //
 //   node scripts/verify-live-stage.mjs
 import { existsSync, readFileSync } from "node:fs";
@@ -65,6 +66,27 @@ try {
   ok("runtime ready", ready());
   if (!ready()) throw new Error("agent runtime did not come up");
 
+  await panel.evaluate(() => {
+    window.__liveSamples = [];
+    const sample = () => {
+      const stage = document.querySelector(".cs-live-stage");
+      if (stage) {
+        const bubbles = [...document.querySelectorAll(".cs-user-bubble")];
+        const user = bubbles[bubbles.length - 1];
+        const content = stage.firstElementChild;
+        window.__liveSamples.push({
+          t: performance.now(),
+          h: Math.round(stage.getBoundingClientRect().height * 10) / 10,
+          ch: content ? Math.round(content.getBoundingClientRect().height * 10) / 10 : null,
+          ut: user ? Math.round(user.getBoundingClientRect().top * 10) / 10 : null,
+          pending: stage.hasAttribute("data-live-stage"),
+        });
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+
   await composer.click();
   await panel.keyboard.type("First turn: show the stage.");
   await panel.keyboard.press("Enter");
@@ -107,16 +129,87 @@ try {
   };
   for (let i = 0; i < 200 && !trace().some((entry) => entry.event === "end" && entry.turn === 1); i += 1) await sleep(150);
   ok("turn 1 ended", trace().some((entry) => entry.event === "end" && entry.turn === 1));
-  await sleep(1200);
-  ok("the finished turn keeps its stage", (await panel.locator(".cs-live-stage").count()) >= 1);
 
-  const firstStage = await panel.locator(".cs-live-stage").first().elementHandle();
+  let stageReleased = false;
+  for (let i = 0; i < 40; i += 1) {
+    if ((await panel.locator(".cs-live-stage").count()) === 0) {
+      stageReleased = true;
+      break;
+    }
+    await sleep(100);
+  }
+  ok("the finished turn releases its live stage", stageReleased);
+
+  const finished = await panel.evaluate(() => {
+    const frames = [...document.querySelectorAll("[data-thread-anchor]")];
+    const last = frames[frames.length - 1];
+    if (!last) return null;
+    return {
+      staged: last.classList.contains("cs-live-stage"),
+      minHeight: last.style.minHeight,
+      height: Math.round(last.getBoundingClientRect().height * 10) / 10,
+    };
+  });
+  ok(
+    "the finished message has no live class or inline floor",
+    finished && !finished.staged && finished.minHeight === "",
+    JSON.stringify(finished),
+  );
+
+  const liveSamples = await panel.evaluate(() => window.__liveSamples ?? []);
+  let maxStageDrop = 0;
+  let maxUserDown = 0;
+  let maxStageHeight = 0;
+  let maxContentHeight = 0;
+  let contentDrops = 0;
+  let maxContentDrop = 0;
+  for (let index = 0; index < liveSamples.length; index += 1) {
+    const sample = liveSamples[index];
+    const previous = liveSamples[index - 1];
+    maxStageHeight = Math.max(maxStageHeight, sample.h);
+    if (typeof sample.ch === "number") maxContentHeight = Math.max(maxContentHeight, sample.ch);
+    if (!previous) continue;
+    maxStageDrop = Math.max(maxStageDrop, previous.h - sample.h);
+    if (typeof sample.ut === "number" && typeof previous.ut === "number") {
+      maxUserDown = Math.max(maxUserDown, sample.ut - previous.ut);
+    }
+    if (typeof sample.ch === "number" && typeof previous.ch === "number") {
+      const contentDrop = previous.ch - sample.ch;
+      if (contentDrop > 4 && sample.h >= previous.h - 1) {
+        contentDrops += 1;
+        maxContentDrop = Math.max(maxContentDrop, contentDrop);
+      }
+    }
+  }
+  ok("the live stage was sampled across the turn", liveSamples.length >= 60, `${liveSamples.length} frames`);
+  ok(
+    "the live stage height never shrinks while the turn runs",
+    maxStageDrop <= 1,
+    `max drop ${maxStageDrop.toFixed(1)}px, max height ${maxStageHeight.toFixed(1)}px`,
+  );
+  ok(
+    "the user message never moves down while the turn runs",
+    maxUserDown <= 1,
+    `max downward move ${maxUserDown.toFixed(1)}px`,
+  );
+  ok(
+    "a shorter step was held by the live floor instead of shrinking the stage",
+    contentDrops > 0 && maxStageHeight > height + 8,
+    `content drops ${contentDrops} (max ${maxContentDrop.toFixed(1)}px), content max ${maxContentHeight.toFixed(1)}px, stage max ${maxStageHeight.toFixed(1)}px vs base ${height}px`,
+  );
+  ok(
+    "the folded message settles smaller than the live stage",
+    finished && finished.height < maxStageHeight,
+    `${finished?.height ?? "?"}px vs ${maxStageHeight.toFixed(1)}px`,
+  );
+
+  const firstFrame = await panel.locator("[data-thread-anchor]").last().elementHandle();
   await composer.click();
-  await panel.keyboard.type("Second turn: release the old stage.");
+  await panel.keyboard.type("Second turn: keep the old message settled.");
   await panel.keyboard.press("Enter");
   await sleep(800);
-  const oldStillStaged = await firstStage.evaluate((el) => el.classList.contains("cs-live-stage"));
-  ok("the previous turn's stage is released by the next user message", !oldStillStaged);
+  const oldStillStaged = await firstFrame.evaluate((el) => el.classList.contains("cs-live-stage"));
+  ok("the previous turn's message stays settled when the next turn starts", !oldStillStaged);
   ok("the new turn has its own stage", (await panel.locator(".cs-live-stage").count()) >= 1);
 } finally {
   await context.close().catch(() => undefined);
