@@ -89,7 +89,7 @@ try {
   await panel.goto(`chrome-extension://${sandbox.extensionId}/src/sidepanel/index.html`);
   const composer = panel.locator('[contenteditable="true"]');
   await composer.waitFor({ state: "visible", timeout: 60_000 });
-  await panel.locator('button[aria-label="Model"]').first().waitFor({ state: "visible", timeout: 90_000 });
+  await panel.locator('button[title^="Switch agent"]').first().waitFor({ state: "visible", timeout: 90_000 });
 
   const pill = () => panel.locator('button[title^="Switch agent"]').innerText();
   const userBubbles = () => panel.getByText("a long turn on opencode", { exact: false }).count();
