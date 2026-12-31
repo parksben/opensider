@@ -4,7 +4,8 @@ Use this before and after every code change. It distills the verification steps 
 
 ## 1. Before editing
 
-- Read root `AGENTS.md`, the relevant map(s) and canonical docs sections. If a requirement/copy is new, confirm the wording with the user first.
+- Read root `AGENTS.md` and the relevant canonical project-skill references (`opensider-requirements`, `opensider-tech-design`, `opensider-development`). If a requirement/copy is new, confirm the wording with the user first.
+- **Docs gate (before source edits)**: finish the `opensider-requirements` and `opensider-tech-design` reference updates first. Add a dated section to the most relevant reference (or create a new reference file and list it in that skill's `SKILL.md`), and record the updated reference paths in your final summary. Do not defer this to the commit step.
 - Inspect `git status --short` and recent history. Note uncommitted work; never overwrite unrelated changes.
 - Reproduce the symptom with a focused test or existing sandbox harness when fixing a bug. For state/mirror issues, inspect the actual sandbox `ui-state.json`, `sessions/<id>.json`, and journal files before/after reopen, not just UI assertions.
 - Record a baseline for the validation commands you will run:

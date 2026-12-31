@@ -15,7 +15,7 @@ Use this skill together with the repository root `AGENTS.md`.
    - **How and why this approach** -> [opensider-tech-design](../opensider-tech-design/SKILL.md) (references are the canonical tech design; formerly `docs/TECH_DESIGN.md`).
    - **Build, test and release** -> [opensider-development](../opensider-development/SKILL.md) plus [release-checklist.md](./references/release-checklist.md) (formerly `docs/DEVELOPMENT.md`).
 3. Before touching code, read [regression-checklist.md](./references/regression-checklist.md). For any state, mirror, archive, recovery, persistence or migration change, also read [state-mirror-safety.md](./references/state-mirror-safety.md).
-4. Follow docs-before-code: update the matching reference in `opensider-requirements` and `opensider-tech-design` before changing behavior, and update them again if implementation reveals a changed contract. Do not recreate `docs/REQUIREMENTS.md`, `docs/TECH_DESIGN.md`, or `docs/DEVELOPMENT.md`.
+4. Follow docs-before-code: before editing production code, add or update the matching dated section/reference in `opensider-requirements` (what/why) and `opensider-tech-design` (how/why); update them again if implementation reveals a changed contract. Do not recreate `docs/REQUIREMENTS.md`, `docs/TECH_DESIGN.md`, or `docs/DEVELOPMENT.md`.
 5. Implement focused, complete changes. Confirm any new user-facing or agent-facing wording with the user before landing it.
 6. Validate with the smallest useful tests first, then the required verify harnesses and release gates for the change surface. Rebuild `packages/extension/dist` after the final source edit before running browser harnesses.
 7. Commit in English (Conventional Commits) and push immediately; keep commits small.
