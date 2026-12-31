@@ -931,3 +931,8 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 
 - Context usage per conversation is persisted with the mirrored state so reopening a panel still shows the last reported ring until the Agent sends a newer `usage_update`.
 - Reopening a panel must not re-upload an unchanged giant history to the Host mirror; stale null mirror replays are not treated as an empty Host.
+
+## Scheduled-task idle timeout (2026-12-31)
+
+- A scheduled-task run must be cancelled only after a continuous period of silence (default 5 minutes) with no streamed output, tool activity or Agent interaction request, not after a fixed wall-clock duration from prompt start; long tasks that keep producing output or tool updates must be allowed to finish.
+- When the idle watchdog fires, the run still records `execution timed out`; a user stop still records `run interrupted`.

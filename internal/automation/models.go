@@ -33,7 +33,7 @@ func ListAgentModels(providerID string) ([]protocol.AgentModel, error) {
 		_ = os.MkdirAll(cwd, 0o755)
 	}
 	var recorderRef *runRecorder
-	client := makeACPClient(agent, cwd, &recorderRef)
+	client := makeACPClient(agent, cwd, &recorderRef, nil)
 	if err := client.Start(); err != nil {
 		log.Log("automation model probe start failed: " + err.Error())
 		return []protocol.AgentModel{}, nil

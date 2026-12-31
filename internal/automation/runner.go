@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parksben/opensider/internal/acp"
@@ -19,18 +20,20 @@ import (
 )
 
 const (
-	runTimeoutDefault  = 15 * time.Minute
-	historyBudgetChars = 80000
+	runIdleTimeoutDefault = 5 * time.Minute
+	historyBudgetChars    = 80000
 )
 
-func runTimeout() time.Duration {
+// runIdleTimeout returns the silence window after which a scheduled run is cancelled.
+// OPENSIDER_AUTOMATION_TIMEOUT_MS overrides the window for tests and debugging.
+func runIdleTimeout() time.Duration {
 	if raw := strings.TrimSpace(os.Getenv("OPENSIDER_AUTOMATION_TIMEOUT_MS")); raw != "" {
 		var ms int64
 		if _, err := fmt.Sscanf(raw, "%d", &ms); err == nil && ms > 0 {
 			return time.Duration(ms) * time.Millisecond
 		}
 	}
-	return runTimeoutDefault
+	return runIdleTimeoutDefault
 }
 
 func tryRunLock(jobID string) (func(), bool) {
@@ -257,10 +260,16 @@ func buildRunPrompt(job CronJob, handoff string) string {
 	return b.String()
 }
 
-func makeACPClient(agent *detect.ResolvedAgent, cwd string, recorderRef **runRecorder) *acp.Client {
+func makeACPClient(agent *detect.ResolvedAgent, cwd string, recorderRef **runRecorder, onActivity func()) *acp.Client {
 	var client *acp.Client
+	touch := func() {
+		if onActivity != nil {
+			onActivity()
+		}
+	}
 	handlers := acp.Handlers{
 		OnUpdate: func(update map[string]any, sessionID string) {
+			touch()
 			if *recorderRef == nil {
 				return
 			}
@@ -272,6 +281,7 @@ func makeACPClient(agent *detect.ResolvedAgent, cwd string, recorderRef **runRec
 			}
 		},
 		OnPermission: func(id int, params map[string]any, sessionID string) {
+			touch()
 			if client != nil {
 				if optionID := autoAllowOptionID(params); optionID != "" {
 					client.Respond(id, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optionID}})
@@ -281,6 +291,7 @@ func makeACPClient(agent *detect.ResolvedAgent, cwd string, recorderRef **runRec
 			}
 		},
 		OnCursor: func(id *int, method string, params map[string]any, sessionID string) {
+			touch()
 			if id == nil || client == nil {
 				return
 			}
@@ -303,7 +314,9 @@ func makeACPClient(agent *detect.ResolvedAgent, cwd string, recorderRef **runRec
 	return client
 }
 
-func resolveJobAgent(providerID string) (*detect.ResolvedAgent, error) {
+var resolveJobAgent = resolveJobAgentDefault
+
+func resolveJobAgentDefault(providerID string) (*detect.ResolvedAgent, error) {
 	if resolved := detect.CachedResolved(providerID); resolved != nil {
 		return resolved, nil
 	}
@@ -494,8 +507,11 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	if info, statErr := os.Stat(cwd); statErr != nil || !info.IsDir() {
 		_ = os.MkdirAll(cwd, 0o755)
 	}
+	idleTimeout := runIdleTimeout()
+	var lastActivity atomic.Int64
+	touchActivity := func() { lastActivity.Store(time.Now().UnixNano()) }
 	var recorderRef *runRecorder
-	client := makeACPClient(agent, cwd, &recorderRef)
+	client := makeACPClient(agent, cwd, &recorderRef, touchActivity)
 	recorder := newRunRecorder(rec)
 	recorderRef = recorder
 	if err := client.Start(); err != nil {
@@ -596,23 +612,53 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 		cancelRun()
 	}
 
-	timer := time.AfterFunc(runTimeout(), func() {
-		timerMu.Lock()
-		timedOut = true
-		timerMu.Unlock()
-		client.Cancel()
-		time.AfterFunc(3*time.Second, func() { client.Stop() })
-	})
+	touchActivity()
+	watchStop := make(chan struct{})
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		interval := idleTimeout / 4
+		if interval > 15*time.Second {
+			interval = 15 * time.Second
+		}
+		if interval < 20*time.Millisecond {
+			interval = 20 * time.Millisecond
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchStop:
+				return
+			case <-ticker.C:
+				if time.Since(time.Unix(0, lastActivity.Load())) < idleTimeout {
+					continue
+				}
+				timerMu.Lock()
+				if stopped {
+					timerMu.Unlock()
+					return
+				}
+				timedOut = true
+				timerMu.Unlock()
+				client.Cancel()
+				time.AfterFunc(3*time.Second, func() { client.Stop() })
+				return
+			}
+		}
+	}()
 	timerMu.Lock()
 	alreadyStopped := stopped
 	timerMu.Unlock()
+	var promptStop string
 	var promptErr error
 	if alreadyStopped {
 		promptErr = errors.New("run interrupted")
 	} else {
-		_, promptErr = client.Prompt(prompt)
+		promptStop, promptErr = client.Prompt(prompt)
 	}
-	timer.Stop()
+	close(watchStop)
+	<-watchDone
 	timerMu.Lock()
 	wasTimeout := timedOut
 	wasStopped := stopped
@@ -626,12 +672,11 @@ func RunJob(jobID, trigger, binary string) (RunRecord, error) {
 	if wasStopped {
 		snapshot.Error = "run interrupted"
 		snapshot.OK = false
+	} else if wasTimeout && (promptErr != nil || promptStop == "cancelled") {
+		snapshot.Error = "execution timed out"
+		snapshot.OK = false
 	} else if promptErr != nil {
-		if wasTimeout {
-			snapshot.Error = "execution timed out"
-		} else {
-			snapshot.Error = promptErr.Error()
-		}
+		snapshot.Error = promptErr.Error()
 		snapshot.OK = false
 	} else {
 		snapshot.OK = true

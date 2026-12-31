@@ -1,12 +1,165 @@
 package automation
 
 import (
+	"bufio"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parksben/opensider/internal/detect"
 )
+
+func TestRunIdleTimeoutDefault(t *testing.T) {
+	t.Setenv("OPENSIDER_AUTOMATION_TIMEOUT_MS", "")
+	if got := runIdleTimeout(); got != 5*time.Minute {
+		t.Fatalf("default idle timeout = %s", got)
+	}
+}
+
+func withFakeRunAgent(t *testing.T) {
+	t.Helper()
+	previous := resolveJobAgent
+	resolveJobAgent = func(string) (*detect.ResolvedAgent, error) {
+		return &detect.ResolvedAgent{
+			Profile: detect.AgentProfile{ID: "fake", Name: "Fake"},
+			Command: os.Args[0],
+			Args:    []string{"-test.run=^TestAutomationFakeACPHelper$"},
+		}, nil
+	}
+	t.Cleanup(func() { resolveJobAgent = previous })
+}
+
+func TestRunJobIdleTimeoutAllowsStreamingRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("OPENSIDER_AUTOMATION_TIMEOUT_MS", "250")
+	t.Setenv("AUTOMATION_FAKE_ACP", "1")
+	t.Setenv("AUTOMATION_FAKE_MODE", "stream")
+	t.Setenv("AUTOMATION_FAKE_STREAM_COUNT", "7")
+	t.Setenv("AUTOMATION_FAKE_STREAM_MS", "80")
+	withFakeRunAgent(t)
+	job, err := SaveCron(CronJob{
+		Name: "stream", Prompt: "hello", ScheduleKind: ScheduleKindCron, Cron: "0 9 * * *",
+		Enabled: false, ProviderID: "fake", Workspace: home,
+	}, "/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := RunJob(job.ID, RunTriggerManual, "/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rec.OK || rec.Error != "" {
+		t.Fatalf("streaming task should survive past the idle window: ok=%v err=%q", rec.OK, rec.Error)
+	}
+	if rec.FinalText != strings.Repeat("x", 7) {
+		t.Fatalf("final text = %q", rec.FinalText)
+	}
+	if rec.DurationMs < 400 {
+		t.Fatalf("task did not run past the idle timeout: duration=%dms", rec.DurationMs)
+	}
+}
+
+func TestRunJobIdleTimeoutCancelsSilentRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("OPENSIDER_AUTOMATION_TIMEOUT_MS", "200")
+	t.Setenv("AUTOMATION_FAKE_ACP", "1")
+	t.Setenv("AUTOMATION_FAKE_MODE", "silent")
+	withFakeRunAgent(t)
+	job, err := SaveCron(CronJob{
+		Name: "silent", Prompt: "hello", ScheduleKind: ScheduleKindCron, Cron: "0 9 * * *",
+		Enabled: false, ProviderID: "fake", Workspace: home,
+	}, "/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	rec, err := RunJob(job.ID, RunTriggerManual, "/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.OK || rec.Error != "execution timed out" {
+		t.Fatalf("silent task should idle-timeout: ok=%v err=%q", rec.OK, rec.Error)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("idle timeout fired too late: %s", elapsed)
+	}
+}
+
+func TestAutomationFakeACPHelper(t *testing.T) {
+	if os.Getenv("AUTOMATION_FAKE_ACP") != "1" {
+		t.Skip("helper process for RunJob idle-timeout tests")
+	}
+	enc := json.NewEncoder(os.Stdout)
+	write := func(message any) {
+		if err := enc.Encode(message); err != nil {
+			os.Exit(1)
+		}
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
+	silent := os.Getenv("AUTOMATION_FAKE_MODE") == "silent"
+	var promptID any
+	hasPrompt := false
+	for scanner.Scan() {
+		var msg map[string]any
+		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
+			continue
+		}
+		method, _ := msg["method"].(string)
+		id, hasID := msg["id"]
+		reply := func(result any) {
+			if hasID {
+				write(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+			}
+		}
+		switch method {
+		case "initialize":
+			reply(map[string]any{"protocolVersion": 1})
+		case "session/new":
+			reply(map[string]any{"sessionId": "auto-session"})
+		case "session/prompt":
+			if silent {
+				promptID, hasPrompt = id, hasID
+				continue
+			}
+			count, _ := strconv.Atoi(os.Getenv("AUTOMATION_FAKE_STREAM_COUNT"))
+			if count <= 0 {
+				count = 1
+			}
+			ms, _ := strconv.Atoi(os.Getenv("AUTOMATION_FAKE_STREAM_MS"))
+			for i := 0; i < count; i++ {
+				write(map[string]any{
+					"jsonrpc": "2.0",
+					"method":  "session/update",
+					"params": map[string]any{
+						"sessionId": "auto-session",
+						"update": map[string]any{
+							"sessionUpdate": "agent_message_chunk",
+							"content":       map[string]any{"type": "text", "text": "x"},
+						},
+					},
+				})
+				if ms > 0 {
+					time.Sleep(time.Duration(ms) * time.Millisecond)
+				}
+			}
+			reply(map[string]any{"stopReason": "end_turn"})
+		case "session/cancel":
+			if silent && hasPrompt {
+				write(map[string]any{"jsonrpc": "2.0", "id": promptID, "result": map[string]any{"stopReason": "cancelled"}})
+				hasPrompt = false
+			}
+		}
+	}
+}
 
 func TestParseCronNext(t *testing.T) {
 	spec, err := ParseCron("30 8 * * 1-5")
