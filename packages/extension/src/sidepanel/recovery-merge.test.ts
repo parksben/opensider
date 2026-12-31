@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeRecoveredSessions } from './recovery-merge';
+import { mergeMissingHostSessions, mergeRecoveredSessions } from './recovery-merge.ts';
 
 test('adds recovery without replacing current messages or unrelated mirror sessions', () => {
   const active = { id: 'active', text: 'live' };
@@ -9,4 +9,21 @@ test('adds recovery without replacing current messages or unrelated mirror sessi
   assert.deepEqual(result.map(s => s.id), ['restored', 'active']);
   assert.equal(result[1], active);
   assert.equal(mergeRecoveredSessions(result, result), result);
+});
+
+test('heals a partial local cache with history-bearing host sessions without replacing live ones', () => {
+  const live = { id: 'feishu-main', pinnedAt: '9999-12-31T23:59:59.999Z', messages: [{ id: 'live' }], text: 'live' };
+  const result = mergeMissingHostSessions(
+    [live],
+    [
+      live,
+      { id: 'lost-group', messages: [{ id: 'history' }] },
+      { id: 'lost-empty-pinned', pinnedAt: '2026-12-31T00:00:00.000Z', messages: [] },
+      { id: 'empty', messages: [] },
+      { id: 'archived', archivedAt: '2026-12-31T00:00:00.000Z', messages: [{ id: 'old' }] },
+    ],
+  );
+  assert.deepEqual(result.map((session) => session.id), ['lost-group', 'lost-empty-pinned', 'feishu-main']);
+  assert.equal(result[2], live);
+  assert.equal(mergeMissingHostSessions(result, result), result);
 });

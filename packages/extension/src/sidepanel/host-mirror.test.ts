@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { acceptHostMirror, type StateSnapshot } from "./host-mirror.ts";
+import { acceptHostMirror, preferHostState, type StateSnapshot } from "./host-mirror.ts";
 
 /**
  * A state as the panel holds it. `messages` decides whether it "has history" (that is what
@@ -117,5 +117,38 @@ describe("acceptHostMirror", () => {
       }),
       true,
     );
+  });
+
+  it("heals a partial local cache from a host mirror that has strictly more sessions", () => {
+    const local = {
+      savedAt: "2026-11-17T09:00:10.000Z",
+      sessions: [
+        { id: "feishu-main", messages: [{ role: "user" }] },
+        { id: "recovered", acpSessionId: "acp" },
+      ],
+    } satisfies StateSnapshot;
+    const host = {
+      savedAt: "2026-11-17T08:00:00.000Z",
+      sessions: [
+        ...local.sessions,
+        { id: "important-group", messages: [{ role: "user" }, { role: "assistant" }] },
+      ],
+    } satisfies StateSnapshot;
+    assert.equal(preferHostState(local, host), true);
+    assert.equal(
+      acceptHostMirror({
+        host,
+        local,
+        memorySessions: local.sessions,
+        running: 0,
+        wroteAt: Date.parse("2026-11-17T09:00:10.000Z"),
+        dirty: false,
+      }),
+      true,
+    );
+    // A local snapshot with its own extra session is not a strict subset, so the newer
+    // savedAt still decides.
+    const divergent = { ...local, sessions: [...local.sessions, { id: "local-new", messages: [{ role: "user" }] }] };
+    assert.equal(preferHostState(divergent, host), false);
   });
 });

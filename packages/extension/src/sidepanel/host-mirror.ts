@@ -7,16 +7,46 @@
  */
 export type StateSnapshot = {
   savedAt?: string;
-  sessions: Array<{ messages?: unknown[]; acpSessionId?: string; acpByProvider?: Record<string, string> }>;
+  sessions: Array<{
+    id?: string;
+    messages?: unknown[];
+    acpSessionId?: string;
+    acpByProvider?: Record<string, string>;
+  }>;
 };
 
-export function hasSessionHistory(sessions: StateSnapshot["sessions"]): boolean {
-  return sessions.some(
-    (session) =>
-      (session.messages?.length ?? 0) > 0 ||
-      Boolean(session.acpSessionId) ||
-      Boolean(session.acpByProvider && Object.keys(session.acpByProvider).length),
+function sessionHasHistory(session: StateSnapshot["sessions"][number]): boolean {
+  return (
+    (session.messages?.length ?? 0) > 0 ||
+    Boolean(session.acpSessionId) ||
+    Boolean(session.acpByProvider && Object.keys(session.acpByProvider).length)
   );
+}
+
+export function hasSessionHistory(sessions: StateSnapshot["sessions"]): boolean {
+  return sessions.some(sessionHasHistory);
+}
+
+/**
+ * True when the host snapshot contains every history-bearing session the local snapshot
+ * knows about and strictly more of them. A partial/stale local cache is a strict subset
+ * of the host mirror; even if the local cache was just saved (making its savedAt newer),
+ * the host mirror must win or those sessions would be dropped on the next sync.
+ */
+export function hostAddsHistory(local: StateSnapshot, host: StateSnapshot): boolean {
+  const hostIds = new Set(
+    host.sessions
+      .filter(sessionHasHistory)
+      .map((session) => session.id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const localHistory = local.sessions.filter(sessionHasHistory);
+  const localIds = localHistory
+    .map((session) => session.id)
+    .filter((id): id is string => Boolean(id));
+  if (localHistory.length !== localIds.length || localIds.length === 0) return false;
+  if (hostIds.size <= localIds.length) return false;
+  return localIds.every((id) => hostIds.has(id));
 }
 
 /**
@@ -29,6 +59,7 @@ export function preferHostState(local: StateSnapshot, host: StateSnapshot): bool
   const localHas = hasSessionHistory(local.sessions);
   if (hostHas && !localHas) return true;
   if (!hostHas) return false;
+  if (hostAddsHistory(local, host)) return true;
   const hostAt = Date.parse(host.savedAt ?? "");
   const localAt = Date.parse(local.savedAt ?? "");
   if (Number.isFinite(hostAt) && Number.isFinite(localAt)) return hostAt > localAt;
@@ -73,6 +104,9 @@ export function acceptHostMirror(input: {
   if (input.running > 0) return false;
   // 内存里还有没写出去的改动：等它写完再说，别拿旧的换掉新的。
   if (input.dirty) return false;
+  // The local snapshot is missing sessions the host still has: heal it even if our own
+  // local cache was just written and looks newer by savedAt.
+  if (hostAddsHistory(input.local, input.host)) return true;
   // 镜像不比我们自己写出去的那份新：它只可能更旧。
   const mirrorAt = Date.parse(input.host.savedAt ?? "");
   if (input.wroteAt > 0 && Number.isFinite(mirrorAt) && mirrorAt <= input.wroteAt) return false;

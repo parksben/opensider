@@ -406,6 +406,43 @@ func TestPatchImportsRecoveredSessionsIntoIndex(t *testing.T) {
 	}
 }
 
+func TestFullSavePreservesSessionsMissingFromPartialPanel(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	initial := map[string]any{
+		"version": 1,
+		"sessions": []any{
+			map[string]any{"id": "kept", "messages": []any{map[string]any{"id": "m1"}}},
+			map[string]any{"id": "gone", "messages": []any{map[string]any{"id": "m2"}}},
+		},
+	}
+	if err := Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	partial := map[string]any{
+		"version": 1,
+		"savedAt": "partial",
+		"sessions": []any{
+			map[string]any{"id": "kept", "messages": []any{map[string]any{"id": "m3"}}},
+		},
+		"removedSessionIds": []any{"gone"},
+	}
+	if err := Save(partial); err != nil {
+		t.Fatal(err)
+	}
+	state, ok := LoadMap()
+	if !ok {
+		t.Fatal("missing state")
+	}
+	ids := map[string]bool{}
+	for _, session := range sessionList(state["sessions"]) {
+		ids[str(session["id"])] = true
+	}
+	if len(ids) != 1 || !ids["kept"] {
+		t.Fatalf("sessions after partial full save = %v", ids)
+	}
+}
+
 func TestPatchUpdatesOnlyChangedSessions(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -472,13 +509,32 @@ func TestPatchUpdatesOnlyChangedSessions(t *testing.T) {
 		t.Fatalf("unchanged session body lost: %v", items[1])
 	}
 
-	// Removing a session from sessionOrder drops its file; archived bodies are kept.
-	archivePatch := map[string]any{
+	// An omitted session is preserved unless explicitly listed in removedSessionIds.
+	stalePatch := map[string]any{
 		"patch":        true,
 		"savedAt":      "third",
 		"locale":       "zh",
-		"sessionOrder": []any{"b"},
+		"sessionOrder": []any{},
 		"sessions":     []any{},
+	}
+	if err := Save(stalePatch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(fileA); err != nil {
+		t.Fatal("session missing from a partial patch was dropped")
+	}
+	if items := sessionList(readIndex(t, filepath.Join(home, ".opensider", "ui-state.json"))["sessions"]); len(items) != 2 {
+		t.Fatalf("partial patch changed session count: %d", len(items))
+	}
+
+	// Explicit removal drops the session and its file; archived bodies are kept.
+	archivePatch := map[string]any{
+		"patch":             true,
+		"savedAt":           "third",
+		"locale":            "zh",
+		"sessionOrder":      []any{"b"},
+		"sessions":          []any{},
+		"removedSessionIds": []any{"a"},
 	}
 	if err := Save(archivePatch); err != nil {
 		t.Fatal(err)

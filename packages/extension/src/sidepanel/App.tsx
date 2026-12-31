@@ -43,7 +43,7 @@ import { canPreviewArtifact } from "./artifact-preview";
 import { browserToolId, browserUpdateAccepted } from "./tool-presence";
 import { ARCHIVE_CHECK_MS, ARCHIVE_REQUEST_TIMEOUT_MS, ARCHIVE_RETRY_MS, pickSessionsToArchive } from "./archive";
 import { StateChunkSink } from "../state-transfer";
-import { mergeRecoveredSessions } from "./recovery-merge";
+import { mergeMissingHostSessions, mergeRecoveredSessions } from "./recovery-merge";
 import { checkpointRestoreTarget } from "./checkpoint";
 import { connectSidebar } from "./bridge";
 import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoItem } from "./chat-types";
@@ -463,6 +463,7 @@ export function App() {
   const skipIdleConnectRef = useRef(false);
   // Host 是否已经扫完 Agent 列表（agents / idle 任一条到过）。自动连接的判断要等它。
   const hostScannedRef = useRef(false);
+  const removedSessionIdsRef = useRef<Set<string>>(new Set());
   const agentNoticeShownRef = useRef(false);
   const autoConnectTriedRef = useRef<Set<string>>(new Set());
   const pendingConnectViaRef = useRef<"user" | "auto">("user");
@@ -2815,7 +2816,12 @@ export function App() {
         applyLoaded(host);
         localCacheNeedsSeedRef.current = true;
       } else if (host) {
-        setSessions(current => mergeRecoveredSessions(current, host.sessions));
+        const merged = mergeMissingHostSessions(sessionsRef.current, host.sessions);
+        if (merged !== sessionsRef.current) {
+          sessionsRef.current = merged;
+          setSessions(merged);
+          localCacheNeedsSeedRef.current = true;
+        }
       }
       seedMirrorBaselineFromLoaded(host ?? null);
       setHostMirrorReady(true);
@@ -3713,7 +3719,7 @@ export function App() {
         if (host) {
           const chosen = preferHostState(state, host) ? host : state;
           if (chosen === host) localCacheNeedsSeedRef.current = true;
-          loaded = { ...chosen, sessions: mergeRecoveredSessions(chosen.sessions, host.sessions) };
+          loaded = { ...chosen, sessions: mergeMissingHostSessions(chosen.sessions, host.sessions) };
         }
       }
       if (unpinned) loaded = { ...loaded, drawerPinned: false };
@@ -3841,16 +3847,18 @@ export function App() {
       allIds: string[],
     ) => {
       if (!hostMirrorReady) return;
+      const removed = [...removedSessionIdsRef.current];
+      const removedField = removed.length ? { removedSessionIds: removed } : {};
       if (hostSupportsStatePatchRef.current && hostHasStateRef.current) {
         sendRef.current({
           type: "ui.state.set",
-          state: { ...payload, patch: true, sessionOrder: allIds } as Record<string, unknown>,
+          state: { ...payload, patch: true, sessionOrder: allIds, ...removedField } as Record<string, unknown>,
         });
         return;
       }
       // Old Host (no patch support) or an empty mirror: send one complete state.
       const full = changed.length === sessions.length ? payload : buildPayload(sessions);
-      sendRef.current({ type: "ui.state.set", state: full as Record<string, unknown> });
+      sendRef.current({ type: "ui.state.set", state: { ...full, ...removedField } as Record<string, unknown> });
       hostHasStateRef.current = true;
       hostMirrorSeedPendingRef.current = false;
     };
@@ -5227,6 +5235,7 @@ export function App() {
   const deleteSession = (id: string) => {
     const doomed = sessionsRef.current.find((session) => session.id === id);
     if (doomed?.feishuMain) return;
+    removedSessionIdsRef.current.add(id);
     const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === id);
     if (binding) {
       const currentData = connectorsDataRef.current;

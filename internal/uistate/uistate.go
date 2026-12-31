@@ -117,16 +117,27 @@ func Save(state map[string]any) error {
 		existing["savedAt"] = state["savedAt"]
 		return writeSplit(path, existing, hashes)
 	}
-	// Recovery imports must survive a save from a panel that predates the import.
+	// Recovery imports and sessions missing from a partial/stale panel snapshot must
+	// survive a save. Only ids explicitly listed in removedSessionIds are dropped.
+	removed := removedSessionIDSet(state)
 	incomingIDs := map[string]bool{}
 	for _, item := range sessionList(state["sessions"]) {
 		incomingIDs[str(item["id"])] = true
 	}
+	incoming := sessionList(state["sessions"])
 	for _, item := range sessionList(existing["sessions"]) {
-		if pending, _ := item["recoveryPending"].(bool); pending && !incomingIDs[str(item["id"])] {
-			state["sessions"] = append(state["sessions"].([]any), item)
+		id := str(item["id"])
+		if id == "" || incomingIDs[id] || removed[id] {
+			continue
 		}
+		incoming = append(incoming, item)
 	}
+	mergedSessions := make([]any, len(incoming))
+	for i, item := range incoming {
+		mergedSessions[i] = item
+	}
+	state["sessions"] = mergedSessions
+	delete(state, "removedSessionIds")
 	return writeSplit(path, state, hashes)
 }
 

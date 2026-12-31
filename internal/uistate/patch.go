@@ -74,10 +74,11 @@ func savePatch(path string, state map[string]any) error {
 		}
 	}
 
+	removed := removedSessionIDSet(state)
 	merged := map[string]any{"version": 1}
 	for key, value := range state {
 		switch key {
-		case "sessions", "sessionOrder", "patch", "checkpoint":
+		case "sessions", "sessionOrder", "patch", "checkpoint", "removedSessionIds":
 			continue
 		}
 		merged[key] = value
@@ -144,13 +145,13 @@ func savePatch(path string, state map[string]any) error {
 			}
 		}
 	}
-	// Recovery imports must survive a save from a panel that predates the import.
+	// A panel that only holds a partial local cache must never delete sessions it has
+	// not seen. Preserve every existing session missing from this patch unless the
+	// panel explicitly listed it in removedSessionIds. Recovery imports are covered by
+	// the same rule.
 	for _, old := range existingSessions {
 		id := str(old["id"])
-		if id == "" || seen[id] {
-			continue
-		}
-		if pending, _ := old["recoveryPending"].(bool); !pending {
+		if id == "" || seen[id] || removed[id] {
 			continue
 		}
 		result = append(result, old)
@@ -158,6 +159,7 @@ func savePatch(path string, state map[string]any) error {
 			keep[filepath.Base(file)] = true
 		}
 	}
+	// Recovery imports must survive a save from a panel that predates the import.
 	merged["sessions"] = result
 	raw, err := json.MarshalIndent(merged, "", "  ")
 	if err != nil {
@@ -199,4 +201,18 @@ func containsString(items []string, wanted string) bool {
 		}
 	}
 	return false
+}
+
+func removedSessionIDSet(state map[string]any) map[string]bool {
+	out := map[string]bool{}
+	raw, ok := state["removedSessionIds"].([]any)
+	if !ok {
+		return out
+	}
+	for _, item := range raw {
+		if id := str(item); id != "" {
+			out[id] = true
+		}
+	}
+	return out
 }
