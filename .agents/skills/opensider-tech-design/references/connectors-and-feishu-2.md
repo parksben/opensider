@@ -209,3 +209,10 @@ Publish cross-end queue mirroring (Feishu entries shown in the panel queue list)
 
 Publish the Agent session-switching tools (mode/permission support end to end), daemon page-command session attribution and tab-control parking, and fast-failing session management commands; verify with the full conversation lifecycle and composer capability regression suites.
 
+
+## 定时任务通知配置与多群推送（2026-12-31）
+
+- `automation.CronJob` 新增 `Notify *CronNotificationConfig`（JSON `notify,omitempty`）：`bot bool`（旧任务/缺省 true）、`groups bool`、`groupChatIds []string`。`ValidateCronJob` / `normalizeState` 为 nil 补默认机器人开启并清洗群 ID（trim、去空、去重）；`SaveCron` 更新时输入 `notify == nil` 保留 existing.Notify；`automationCronInput` / TS protocol `AutomationCronJob` / `AutomationCronJobInput` 透传该字段。
+- `connectors.CronNotification` 增加零值向后兼容的 `DisableBot bool` 与 `GroupChatIDs []string`；`RunJob` 从 job notify 填充。`NotifyCronResult` 在 Feishu connector 未启用/未配置时继续静默返回；`!DisableBot` 时发送现有 robot 私聊卡片并写 main journal；对 `GroupChatIDs` 每个去重群调用 `SendCard(profile, chatID, "", card, ...)` 推送同一结果卡，单群失败不阻止其余目标，错误汇总返回后仅记日志；群推送不写 main journal。
+- `AutomationModal` 仅当 `meta.feishuEnabled`（`connectorsData.feishu.enabled`）时渲染「消息推送」：机器人默认勾选、群聊勾选后显示 `meta.feishuGroups`（App 从 `connectorsData.feishu.bindings` 映射）多选列表；区块隐藏时编辑保存保留 job 原 notify 配置。
+- 卡片 `AutomationPages.tsx` 删除 `job.lastError` 渲染分支，保留状态行与 `actionError`；详情页错误展示不变。

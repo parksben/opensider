@@ -247,3 +247,8 @@ chrome.storage.local 与 ~/.opensider/ui-state.json（同形）
 
 旧的 `session.json` `{ sessionId }` 在侧栏还没有本地目录时，迁成第一条会话。
 
+
+## 面板状态字段移除（2026-12-31）
+
+- `persist.ts` 移除 `AgentMode` / `agentMode` 默认值、读取、序列化与镜像字段；旧存储含 `agentMode` 时忽略，不迁移成任何策略。`agentModeByProvider` / `agentModeId`（引擎 mode）保持原样。
+- 该变更仅删除设置字段，不改变 session 索引/正文/归档/journal 合并；需重跑 state mirror/cache/archive 安全门禁。

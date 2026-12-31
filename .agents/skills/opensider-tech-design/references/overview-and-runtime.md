@@ -249,3 +249,9 @@ VS Code 面板当前**没有产物列表**（`App`/`ChatPane` 只渲染 `FilesCh
 
 几个不动声色的细节：改名失败（Windows 上用户可能正用编辑器占着这个文件）时记一个 60s 的退避时间戳，期间不再尝试——否则每写一行都要失败一次；调用方完全无感，切片不影响当次写入；历史片只按名字删，不做「按内容/时间排序」的重活（`internal/log/log_test.go` 覆盖大小切片、跨天切片、保留份数、以及切片不丢行）。
 
+
+## 定时任务通知与表单补充（2026-12-31）
+
+- `AutomationCronJob` / input 协议增加 `notify` 配置，Host `automationCronInput` 原样解码并交给 `SaveCron`；`List` / `normalizeState` 保证旧任务缺省 `bot=true` 后推给 UI。
+- `AutomationModal` 增加条件消息推送区块（Feishu enabled 才显示），`AutomationMeta` 增加 `feishuEnabled`、`feishuGroups`，App 从 `connectorsData` 传入。
+- `AutomationPages.CronListPage` 不再渲染 `job.lastError`，卡片高度缩回；详情页仍展示 run.error。

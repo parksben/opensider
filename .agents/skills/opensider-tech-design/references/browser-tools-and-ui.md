@@ -314,3 +314,9 @@ macOS 清单路径：`~/Library/Application Support/Google/Chrome/NativeMessagin
 - **真实离线也是按住，不是报错**：`status` 落在 `error`（连接失败、用户准备重连）时草稿同样留在输入框，重连成功即自动发出——连接本身的错误已经由错误条告知，再叠一句「离线发送」只会让人以为草稿也废了（与旧行为不同，旧行为是报错+丢消息）。`missing`（桥接没装）整块换成引导页，输入区不渲染，轮不到这条。真正无法「按住」的是历史消息上的入口（重新生成 / 重跑），它们仍走 `offlineSend`。
 - **验证**：`scripts/verify-held-send.mjs`（9 项）在 runtime 还没就绪时就发消息——草稿必须还在、不能出现离线发送的报错、也不能已经上屏；Host 报 ready 之后那条 prompt 必须真的到达假 Agent（trace 里有且只有一条 `prompt`，内容就是草稿），随后正常流式出正文，草稿被消费掉。
 
+
+## 借用闸门 policy 移除（2026-12-31）
+
+- `background.ts` 删除 `controlPolicy`、storage 中 `agentMode` 读取、`__opensiderPolicy` 测试 seam 与 `policyAutoApproves` 自动接管分支；`tab-control.ts` 删除 `policyAutoApproves`。
+- 任何未锚点、非自建、未记入 trusted/origin 的用户标签，即使 UI 没有任何权限下拉，也一律 `requestBorrow` 弹出借用卡；已有 `borrow_held`、`borrow_denied` cooldown、turn 结束 park 逻辑不变。
+- `verify-tab-control.mjs` 不再测试 Allow all 自动接管；改为验证旧四档入口不存在且用户标签始终先询问。

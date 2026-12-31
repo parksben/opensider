@@ -122,24 +122,17 @@ The user explicitly asked to use these skills. Read each skill's SKILL.md and fo
 
 ## 权限模式
 
-`agentMode` 四档，写入 `chrome.storage.local`，默认 `ask`。前三档语义不变，第四档才是真正无人值守：
+OpenSider 不再自带四档权限菜单，也不再持久化或向 Host/daemon 传递 `agentMode` policy。权限能力完全来自 ACP 广告：
 
-| id | 中 / 英 | 自动过什么 |
-|---|---|---|
-| `ask` | 默认权限 / Ask every time | 无。每次 `request_permission` 弹卡 |
-| `workspace` | 允许文件修改 / Allow workspace edits | 仅编辑/写入类工具回 always/once；Shell / 网络仍弹卡 |
-| `auto` | 允许工具调用 / Auto-run tools | 全部工具权限回 always/once。**提问和计划仍要人点** |
-| `unattended` | 允许一切操作 / Allow all | 工具同 `auto`；`cursor/create_plan` 自动 `accepted`；`cursor/ask_question` 确定性作答（每题选第一项，没有选项则空数组）。三张 HITL 卡都不留着等人 |
-
-不要把 `auto` 改名叫 Allow all。切到更宽的档位时，已弹出且符合该档的卡立刻回：`auto` / `workspace` 只冲权限卡；`unattended` 同时冲权限、提问、计划。切走 `unattended` 后新到的卡不再自动过。
-
-Host 推 policy 对应的 mode 时先看这次 `session/new|load|fork` 广告出来的值（`configOptions` 里 `id/category=mode` 的选项优先，其次 `modes`），只在**适配器候选与广告集合的交集**里试，且候选只能是权限档类模式（`plan` / `build` 一律不推）；没有广告过的 id 一律不发。先 `session/set_config_option`，失败再 `session/set_mode`（OpenCode 1.18+ 的 mode 只走前者，选项是 `build` / `plan`）。**Cursor ACP 没有第四种 session mode**：四个权限档都不推，真正的「允许一切」只在侧栏拦卡。提问/计划自动答不经过 Host，侧栏直接 `cursor.reply`。
-
-侧栏 `ModeSelect` 外壳与 `ModelSelect` 一样**不要** `overflow-hidden`：省略只写在触发钮的 `truncate` 上。菜单用 `absolute bottom-full`（或 portal + `fixed`）画在按钮上方；外壳一裁，点击就像没反应（模型下拉能开、权限下拉不能，就是这个差）。文案走 `i18n`，按系统设置口吻写（短标题 + 一句说明，不要营销句）：`ask`「默认权限 / Ask every time」灰字「用户确认后方可调用工具 / Confirm each tool」；`workspace`「允许文件修改 / Allow workspace edits」灰字「允许工作区内文件修改，执行命令、联网操作仍需确认 / Workspace file edits skip confirmation; commands and network still ask」；`auto`「允许工具调用 / Auto-run tools」灰字「直接执行工具调用，问题和计划仍需确认 / Tools skip confirmation; questions and plans still need a click」；`unattended`「允许一切操作 / Allow all」灰字「工具、问题、计划无需确认 / Don't ask about tools, questions, or plans」。图标：`Shield` / `FolderPen` / `Zap` / `Unlock`。`isWorkspaceWritePermission` 按 `toolCall.kind` / `title` 启发式：命中 execute/shell/bash/terminal/command/fetch/http/network/web_search/mcp 则仍弹卡，命中 edit/write/delete/move/create/patch/apply 才自动过。客户端不按路径判断是否出目录；出目录仍问靠 Agent 的 `acceptEdits`。`autoQuestionAnswers`：每题取 `options[0].id`，没有则 `selectedOptionIds: []`。
+- `configOptions` 中 `category: "permissions"` 的 select 项（如 Copilot `allow_all` on/off）由 `PermissionOptionSelect` 渲染：触发钮显示 `option.name: 当前值 name`，菜单逐字展示 Agent 的 value name/description；选择走 `agent.setOption` → `session/set_config_option`，Host 按 provider/model 记住 `OptionValues`，daemon 每轮应用。不得自造档位或文案。
+- 未广告 `category: "permissions"`、或可选值少于 2 个时不渲染权限控件。`AgentModeSelect` 仍只展示 Agent 自己的 workflow mode，与 permissions 选项正交，互不覆盖。
+- 无显式 policy 时 `acp.applySessionModes` 不推 `modes.Plan`（也不写权限 config），保留 Agent 自己当前的模式/权限值；用户显式通过 `agent.setOption` / `agent.setMode` 选择的值仍按 pinned option / mode 应用。
+- 面板权限/提问/计划交互始终交给人（三张卡），不再由 policy 自动放行或自动作答；浏览器 SW 的标签借用闸门也不再读取 `agentMode` 自动接管，始终先弹借用卡。
+- Feishu-origin 任务、automation、utility 与 title 生成保留显式 policy（以及仅面向 Feishu/CLI 兼容的 `SessionConfigSkill --permission`）；面板 prompt 的通用 `SessionSkill` 与 Host `sessionConfigPromptPreamble` 不再宣传 `--permission`。
 
 ### 两个正交的轴
 
-`policy`（上面的四档）是我们的**拦卡策略**；`agentMode`（Agent 自己的 `plan` / `build` / `ask` / `autopilot`…）是 CLI 的**工作流模式**。两者不得互相代表：曾经把 `policy=ask` 映射到 OpenCode 的 `plan`，结果用户只是想要「每次都问」，就被静默切成了计划模式——既不可发现也不诚实。`agentMode` 由 `internal/modes` 统一发现与归类，UI 只显示 Agent **真广告过**的值。
+Agent 自己的 workflow mode（`plan` / `build` / `ask` / `autopilot`…）与 ACP permissions 配置项（如 `allow_all`）是两个独立的轴：mode 由 `internal/modes` 统一发现与归类，UI 只显示 Agent **真广告过**的值；permissions 配置项原样透传为 `AgentOption(category="permissions")`，由 Agent 决定名称、可选值与当前值。两者都不得互相代表，也不得在无用户选择时由 OpenSider 静默改写。
 
 ### 发现（泛化优先）
 
@@ -178,7 +171,7 @@ policy 只在「该 CLI 适配器声明了这个权限档」且「用户没显�
 
 Host → 侧栏 `{type:"agentModes", source:"config"|"modes", configId?, currentId, options:[{id,name,desc,kind}]}`（发现不到就发空 `options`，等同「不显示」）；侧栏 → Host `{type:"agent.setMode", modeId}`。都按会话路由（带 `sessionId`），与 `models` / `model.set` 同一套。
 
-`SendModeSelect`、`AgentModeSelect` 与权限 `ModeSelect` 同构（同一套 pill、弹出层、涟漪、tooltip、`bottom-full` 定位规则），三者与 `ContextUsage` 放在输入框**外侧底部**的单独一行：左簇是 Agent 模式 → 权限档 → 发送方式（左对齐、紧挨着），右簇只剩上下文环。左簇内相邻胶囊**只去水平间距**（`gap-0`，视觉间隔由胶囊自身内边距提供），行与行之间的垂直间距不动；「引导」只在运行中出现，多出来时接在权限档右边，右侧的上下文环位置不变；该行与输入框间距 6px、与视口底边间距 12px（`mt-1.5` + 外层 `pb-3`），顶部是底部的一半。`SendModeSelect` 只在运行中且 Agent 声明支持 steering 时出现（引导 / 队列），选项来自当前 sendMode。`options.length < 2` → **整个控件不渲染**；名称用 Agent 给的 `name`（**不翻译、不换词**，渲染时只把首字母大写——opencode 那类只给 `id` 的引擎会返回 `build` / `plan`，直接画出来全是小写；已有的驼峰 / 句首大写不受影响），说明用 `description`（没有就不画第二行）。图标按 `kind` 映射（只准用 lucide）：`plan`→`ClipboardList`、`build`→`Hammer`、`ask`→`MessageCircleQuestion`、`agent`→`Bot`、`edits`→`FolderPen`、`auto`→`Zap`、`full_access`→`Unlock`、`unknown`→`Workflow`。
+`SendModeSelect`、`AgentModeSelect` 与 ACP 权限 `PermissionOptionSelect` 同构（同一套 pill、弹出层、涟漪、tooltip、`bottom-full` 定位规则；权限项仅在 Agent 广告 `category: "permissions"` 且可选值 ≥2 时渲染），三者与 `ContextUsage` 放在输入框**外侧底部**的单独一行：左簇是 Agent 模式 → ACP 权限项 → 发送方式（左对齐、紧挨着），右簇只剩上下文环。左簇内相邻胶囊**只去水平间距**（`gap-0`，视觉间隔由胶囊自身内边距提供），行与行之间的垂直间距不动；「引导」只在运行中出现，多出来时接在权限档右边，右侧的上下文环位置不变；该行与输入框间距 6px、与视口底边间距 12px（`mt-1.5` + 外层 `pb-3`），顶部是底部的一半。`SendModeSelect` 只在运行中且 Agent 声明支持 steering 时出现（引导 / 队列），选项来自当前 sendMode。`options.length < 2` → **整个控件不渲染**；名称用 Agent 给的 `name`（**不翻译、不换词**，渲染时只把首字母大写——opencode 那类只给 `id` 的引擎会返回 `build` / `plan`，直接画出来全是小写；已有的驼峰 / 句首大写不受影响），说明用 `description`（没有就不画第二行）。图标按 `kind` 映射（只准用 lucide）：`plan`→`ClipboardList`、`build`→`Hammer`、`ask`→`MessageCircleQuestion`、`agent`→`Bot`、`edits`→`FolderPen`、`auto`→`Zap`、`full_access`→`Unlock`、`unknown`→`Workflow`。
 
 **Agent 切换钮住在输入框工具行里**（`AgentSelect`，紧跟在功能钮之后、模型下拉左侧），顶栏不再有它；同一行从左到右是「功能钮 → Agent → 模型 → 推理档位」，右侧只剩停止与发射。三颗 pill 与底部操作行同一套外观：**默认无边框、无胶囊底色、无展开箭头**，只有图标 + 文案（`Bot` / `Cpu` / 档位图标，尺寸统一 `COMPOSER_ICON_PX`），悬停或展开时才挂 `hover:bg-[var(--hover)]` 的胶囊底色（`rounded-full px-2 text-[11px]`、`w-fit max-w-[9.5rem]`、`min-w-0` 可省略），所以窄宽度下是**一起省略**而不是把发送钮挤出去；三颗之间同样 `gap-0`。菜单原本朝下展开（顶栏里够用），到了输入框底部会掉出视口，因此改成「下方放不下就向上、左右夹在视口内」，并在菜单挂载后按真实高度再校正一次（首帧只有估算高度）。
 
@@ -248,3 +241,13 @@ Host 是通用 ACP Client + 数据驱动 `AgentProfile`（启动命令、鉴权�
 
 不在切换时往会话里塞一条用户消息，以免污染对话。Agent 需要更多页面内容时，按 `AGENTS.md` 读 snapshot 或写命令文件。跨标签先读 `tabs.json`（或 `listTabs`）拿 `tabId`，然后在命令里带 `tabId` 直接操作（`switchTab` 只用于把标签展示给用户，不再作为选工作对象的手段；规则见「Agent 标签接管」）。同域链接点击规则不变（见聊天正文链接）：这套同步管的是标签身份 / 当前页，不是页内链接点击。
 
+
+## ACP permissions 选项与四档 policy 退役（2026-12-31）
+
+- 删除前端 `ModeSelect` 组件、`agentMode`/`onAgentMode` props、四档 i18n 文案与 `persist.ts` 的 `agentMode` 字段；保留 `agentModeByProvider` / `agentModeId`。
+- 前端从 `agentOptions` 中按数组顺序取第一个 `category === "permissions"` 的 select 配置项，渲染 `PermissionOptionSelect`（Shield 图标 + Agent 选项名/当前值，向上弹出，`iconOnly` 窄宽度正圆 + tooltip）。`values.length >= 2` 才渲染；全部 label/value/desc 来自 ACP，不新增硬编码档位。选择调用现有 `onAgentOption -> agent.setOption -> Host session/set_config_option`，option memory/`OptionValues` 照旧传入 daemon。
+- 移除前端的 policy 自动放行分支（`msg.type === "permission"`、`cursor/ask_question`、`cursor/create_plan` 及切换档位清卡）；panel 交互始终走 `PermissionBar` 卡片。
+- `acp.Client.policy` 默认空；`applySessionModes` 在 policy 为空时只应用 pinned mode，不调用 `modes.Plan`，不推 native mode/config。`agentrun` 仅在 `PermissionPolicy != ""` 时调用 `SetPolicy`；空 policy + Interactive 保持交互卡片；非交互空 policy 仍回退 unattended。
+- daemon panel-origin 请求不再写入/继承/应用 policy（不写 `PanelConfigs.Policy`、不覆盖 main/binding policy，不 fallback binding/state policy），`agentrun.PermissionPolicy` 为空且 interaction hook 接收 permission/ask/plan；Feishu-origin 任务继续从 binding/state 继承 Policy、使用 `--permission` 与 `SessionConfigSkill`（panel-origin 任务不输出 --permission 指引）。
+- Host `currentPolicy` / `providerState.policy` 默认空；`connectAgent` 空 policy 清空旧值；`attachClient`/`startProbeClient` 仅在非空时 `SetPolicy`；`applySessionDesiredToRuntime` 不把持久化 `entry.Policy` 应用到 Host 探测/面板 runtime；Host `sessionConfigPromptPreamble` 与通用 `connectors.SessionSkill` 去掉 `--permission` 指引；协议字段和 `sessions switch --permission` 解析保留兼容。
+- Feishu-origin 任务、automation unattended、utility 隐藏通道、title 生成保持既有显式 policy 行为。

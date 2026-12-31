@@ -168,3 +168,8 @@ Host 打开会话前会跑一次 `<cli> models`（`internal/models` 的 20s 超�
 `click` 的结果里直接带 `data.overlays`，集合没变化时不带，关掉时带一份空表，同时 Host 把
 `browser/overlays.json` 整表覆盖。判定规则（role / aria-modal / `<dialog open>` / 高 z-index 且够大的浮层）
 是纯函数，单测在 `packages/extension/src/overlays.test.ts`。
+
+## 权限 ACP 化与定时任务通知验证（2026-12-31）
+
+- 新增/更新验证点：`verify-agent-modes-ui.mjs`（ACP permissions 选项、旧四档消失）、`verify-tab-control.mjs`（无 policy 自动接管）、`verify-ui-polish.mjs`（卡片隐藏 lastError、详情显示错误、消息推送表单多选）、Go `internal/automation` / `internal/connectors` 通知 fanout/default 单测。
+- 每次改 composer / 权限 / 定时任务表单 / 通知链路后，除新增用例外必须重跑全部既有 composer、tab-control、会话生命周期、Feishu cross-end 与 state 安全 harness；两仓库镜像修改并分别验证。

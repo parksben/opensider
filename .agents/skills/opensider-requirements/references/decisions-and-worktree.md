@@ -65,3 +65,11 @@
 - 内置 Agent 指引必须要求：当用户让 Agent 修改本地代码仓库时，先判断是否有其他 Agent 任务正在同一工程里做修改（例如其他活跃会话、`git worktree list`、未提交改动等）。若存在或不确定是否有并发修改，优先为本任务创建独立分支的 `git worktree` 进行并行开发，不直接改共享 checkout，也不动其他 worktree 及其未提交改动。开发完成后汇报 worktree 路径、分支、改动与测试摘要，再请用户确认是否提交和合并；未经用户确认不得自行提交或合并。
 - 浏览器端把该指引同时写入生成的 workspace `AGENTS.md` / `CLAUDE.md`，并在每轮 prompt 中由 Host 注入（不主动读取工作区指引的 Agent 也能收到）；VS Code 端在每轮 ACP prompt 中前置注入同等指引，不修改用户项目 `AGENTS.md`。
 
+
+## 权限与模式关系（2026-12-31 更新）
+
+| 主题 | 决定 | 原因 |
+| --- | --- | --- |
+| 权限控件来源 | Agent 自己的 mode 权限档 + ACP `category: "permissions"` 配置项；不再显示 OpenSider 四档菜单 | 四档与 Agent 自身权限能力重复，且会隐式改写 Agent 模式/选项 |
+| Panel 权限策略 | 面板不再持久化/发送 policy；panel-origin 任务始终走交互卡片；Feishu-origin / automation / utility / title 保留既有显式策略 | 避免隐藏的自动放行状态和失控的权限升级，同时不破坏已有非面板功能 |
+| 无 Agent 权限选项时 | 不显示权限下拉；权限/提问/计划全部以卡片确认 | 不发明 Agent 没广告的选项，也不提供不可见自动授权 |
