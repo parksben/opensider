@@ -253,5 +253,5 @@ VS Code 面板当前**没有产物列表**（`App`/`ChatPane` 只渲染 `FilesCh
 ## 定时任务通知与表单补充（2026-12-31）
 
 - `AutomationCronJob` / input 协议增加 `notify` 配置，Host `automationCronInput` 原样解码并交给 `SaveCron`；`List` / `normalizeState` 保证旧任务缺省 `bot=true` 后推给 UI。
-- `AutomationModal` 增加条件消息推送区块（Feishu enabled 才显示），`AutomationMeta` 增加 `feishuEnabled`、`feishuGroups`，App 从 `connectorsData` 传入。
+- `AutomationModal` 增加条件消息推送字段（Feishu enabled 才显示，位于表单最后，风格与其它 `Field` 一致；群聊用单行下拉多选），`AutomationMeta` 增加 `feishuEnabled`、`feishuGroups`，App 从 `connectorsData` 传入。
 - `AutomationPages.CronListPage` 不再渲染 `job.lastError`，卡片高度缩回；详情页仍展示 run.error。
