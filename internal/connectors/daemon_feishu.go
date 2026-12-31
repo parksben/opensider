@@ -1308,7 +1308,7 @@ func (d *Daemon) resolveAgentForChat(providerID, modelID string) (*detect.Resolv
 			return resolved, strings.TrimSpace(modelID), resolved.Profile.Name
 		}
 	}
-	for _, profile := range detect.Profiles() {
+	for _, profile := range detect.CatalogProfiles() {
 		if disabled[profile.ID] {
 			continue
 		}
@@ -1461,6 +1461,9 @@ func (d *Daemon) processTask(task *chatTask) {
 		resultText := "执行失败：未找到可用的 Agent，请先在 OpenSider 中完成 Agent 连接。"
 		d.finishTask(task, profile, resultText, agentrun.Result{Err: errors.New("no agent available")})
 		return
+	}
+	if ts, err := detect.RecordAgentUsage(agent.Profile.ID, time.Now()); err == nil && ts > 0 {
+		d.broadcastEvent("agent.usage", map[string]any{"id": agent.Profile.ID, "lastUsedAt": ts})
 	}
 	modelName := modelID
 	if strings.EqualFold(modelName, "auto") {

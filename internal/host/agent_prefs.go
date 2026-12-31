@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/parksben/opensider/internal/detect"
 	"github.com/parksben/opensider/internal/paths"
 	"github.com/parksben/opensider/internal/protocol"
 )
@@ -83,9 +84,13 @@ func saveDisabledAgents(disabled map[string]bool) error {
 
 func decorateAgentInfos(infos []protocol.AgentInfo) []protocol.AgentInfo {
 	disabled := loadDisabledAgents()
+	usage := detect.LoadAgentUsage()
 	out := make([]protocol.AgentInfo, len(infos))
 	for i, info := range infos {
 		info.Disabled = disabled[info.ID]
+		if ts := usage[info.ID]; ts > 0 {
+			info.LastUsedAt = ts
+		}
 		out[i] = info
 	}
 	return out
@@ -94,7 +99,7 @@ func decorateAgentInfos(infos []protocol.AgentInfo) []protocol.AgentInfo {
 func enabledAgentInfos(infos []protocol.AgentInfo) []protocol.AgentInfo {
 	out := make([]protocol.AgentInfo, 0, len(infos))
 	for _, info := range infos {
-		if !info.Disabled {
+		if !info.Disabled && info.Installed && info.PlatformSupported {
 			out = append(out, info)
 		}
 	}
@@ -110,6 +115,9 @@ func (h *Host) setAgentEnabled(id string, enabled bool) error {
 	found := false
 	for _, agent := range agents {
 		if agent.ID == id {
+			if !agent.Installed || !agent.PlatformSupported {
+				return fmt.Errorf("agent not available")
+			}
 			found = true
 			break
 		}
@@ -124,7 +132,7 @@ func (h *Host) setAgentEnabled(id string, enabled bool) error {
 		}
 		remaining := 0
 		for _, agent := range agents {
-			if agent.ID != id && !disabled[agent.ID] {
+			if agent.ID != id && agent.Installed && agent.PlatformSupported && !disabled[agent.ID] {
 				remaining++
 			}
 		}

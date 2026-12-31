@@ -61,6 +61,8 @@ import {
   type TakeoverCardData,
 } from "./components/HumanCards";
 import { AgentPage } from "./components/AgentPage";
+import { AgentNoticeModal } from "./components/AgentNoticeModal";
+import { AgentTutorialModal } from "./components/AgentTutorialModal";
 import { ConnectorsPage, type ConnectorsData } from "./components/ConnectorsPage";
 import { FeishuGroupsPage } from "./components/FeishuGroupsPage";
 import { Header } from "./components/Header";
@@ -83,7 +85,16 @@ import { BindRegistry, findSessionIdByAcpId } from "./session-bind";
 import { IDLE_STEER_BOUNDARY, steerBoundaryStep, type SteerBoundaryState } from "./steer-boundary";
 import { cardBelongsToSession, sessionAcpIds } from "./session-ids";
 import { optionApplyKey, optionMemoryFor, planOptionMemory, rememberOption, type AgentOptionMemory } from "./agent-option-memory";
-import { enabledAgents, isLastEnabledAgent, pickAgentCandidate } from "./agent-selection";
+import { enabledAgents, isLastEnabledAgent, pickAgentCandidate, pickInstallHelper } from "./agent-selection";
+import {
+  AGENT_INSTALL_POLL_MS,
+  AGENT_INSTALL_TIMEOUT_MS,
+  agentInstallPrompt,
+  clearAgentInstallRecord,
+  readAgentInstallRecord,
+  saveAgentInstallRecord,
+  type AgentInstallRecord,
+} from "./agent-install";
 import { adoptableCurrentId, modelForSession, withSessionModel } from "./model-memory";
 import {
   cloneOptionMemory,
@@ -272,6 +283,19 @@ export function App() {
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [sawAgents, setSawAgents] = useState(false);
+  const [agentNoticeOpen, setAgentNoticeOpen] = useState(false);
+  const [tutorialAgentId, setTutorialAgentId] = useState<string | null>(() => {
+    const record = readAgentInstallRecord();
+    return record && !record.helperId ? record.targetId : null;
+  });
+  const [agentInstall, setAgentInstall] = useState<AgentInstallRecord | null>(() => readAgentInstallRecord());
+  const agentInstallRef = useRef<AgentInstallRecord | null>(agentInstall);
+  agentInstallRef.current = agentInstall;
+  const [pendingAgentSwitch, setPendingAgentSwitch] = useState<{
+    sessionId: string;
+    targetId: string;
+    targetName: string;
+  } | null>(null);
   const [progress, setProgress] = useState<AgentProgress>();
   const [activeTab, setActiveTab] = useState<MainTab>("sessions");
   const panelDetached = isPanelWindow();
@@ -439,6 +463,14 @@ export function App() {
   const skipIdleConnectRef = useRef(false);
   // Host 是否已经扫完 Agent 列表（agents / idle 任一条到过）。自动连接的判断要等它。
   const hostScannedRef = useRef(false);
+  const agentNoticeShownRef = useRef(false);
+  const autoConnectTriedRef = useRef<Set<string>>(new Set());
+  const pendingConnectViaRef = useRef<"user" | "auto">("user");
+  const autoFallbackRef = useRef(false);
+  const pendingConnectFallbackRef = useRef(false);
+  const installConnectAttemptedRef = useRef<Set<string>>(new Set());
+  const installScanPendingRef = useRef(false);
+  const fromFirstRunAgentFlowRef = useRef(false);
   const agentsRef = useRef<AgentInfo[]>([]);
   // 已经发出的那次 `agent.connect` 还在进行中。
   //
@@ -771,7 +803,12 @@ export function App() {
 
   const requestConnect = (providerId: string, via: "user" | "auto" = "user") => {
     if (!providerId || !enabledAgents(agentsRef.current).some((agent) => agent.id === providerId)) return;
-    if (via === "user") skipIdleConnectRef.current = false;
+    const allowFallback = via === "auto" && autoFallbackRef.current;
+    autoFallbackRef.current = false;
+    if (via === "user") {
+      skipIdleConnectRef.current = false;
+      autoConnectTriedRef.current.clear();
+    }
     const currentSession = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
     const selectedMatches = selectedProviderRef.current === providerId;
     if (connectedProviderRef.current === providerId && statusRef.current === "ready" && selectedMatches) return;
@@ -779,6 +816,9 @@ export function App() {
     if (connectInFlightRef.current && pendingConnectRef.current === providerId) return;
     skipIdleConnectRef.current = false;
     awaitingCancelRef.current = false;
+    pendingConnectViaRef.current = via;
+    pendingConnectFallbackRef.current = allowFallback;
+    if (via === "auto") autoConnectTriedRef.current.add(providerId);
     if (statusRef.current !== "connecting") {
       rollbackRef.current = {
         providerId: connectedProviderRef.current || selectedProviderRef.current,
@@ -833,8 +873,23 @@ export function App() {
     if (connectInFlightRef.current) return "";
     // Host 还没扫完 Agent 列表（只报过 starting）：这会儿连上去会和它自己的扫描撞车。
     if (!hostScannedRef.current) return "";
-    if (statusRef.current !== "idle" && statusRef.current !== "starting") return "";
-    return pickAgentCandidate(list, [selectedProviderRef.current]);
+    const state = statusRef.current;
+    if (state !== "idle" && state !== "starting" && state !== "error") return "";
+    const candidates = enabledAgents(list)
+      .filter((agent) => !autoConnectTriedRef.current.has(agent.id))
+      .sort((a, b) => {
+        const aRemembered = a.id === selectedProviderRef.current ? 1 : 0;
+        const bRemembered = b.id === selectedProviderRef.current ? 1 : 0;
+        if (aRemembered !== bRemembered) return bRemembered - aRemembered;
+        const byUsed = (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0);
+        if (byUsed !== 0) return byUsed;
+        const byName = a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+        if (byName !== 0) return byName;
+        return a.id.localeCompare(b.id);
+      });
+    const target = candidates[0]?.id ?? "";
+    autoFallbackRef.current = Boolean(target);
+    return target;
   };
 
   /**
@@ -2661,6 +2716,9 @@ export function App() {
       return;
     }
     if (msg.type === "agents") {
+      installScanPendingRef.current = false;
+      const firstScan = !hostScannedRef.current;
+      if (firstScan) autoConnectTriedRef.current.clear();
       setSawAgents(true);
       setAgents(msg.agents);
       agentsRef.current = msg.agents;
@@ -2697,6 +2755,8 @@ export function App() {
     }
     if (msg.type === "hello") {
       hostSupportsStatePatchRef.current = msg.uiStatePatch === true;
+      autoConnectTriedRef.current.clear();
+      pendingConnectFallbackRef.current = false;
       const recoveries = (msg as unknown as { recoveries?: unknown[] }).recoveries;
       if (recoveries?.length) {
         const recovered = parseHostState({ version: 1, sessions: recoveries });
@@ -2763,6 +2823,11 @@ export function App() {
     }
     if (msg.type === "status") {
       if (msg.uiStatePatch === true) hostSupportsStatePatchRef.current = true;
+      if (msg.state === "starting") {
+        hostScannedRef.current = false;
+        autoConnectTriedRef.current.clear();
+        pendingConnectFallbackRef.current = false;
+      }
       if (awaitingCancelRef.current && msg.state === "connecting") return;
       if (msg.state === "idle" || msg.state === "ready" || msg.state === "error" || msg.state === "missing") {
         awaitingCancelRef.current = false;
@@ -2782,8 +2847,18 @@ export function App() {
         finishPermissionsRequest();
       }
       if (msg.state === "error" || msg.state === "missing") {
+        const wasAuto =
+          pendingConnectViaRef.current === "auto" && pendingConnectFallbackRef.current;
+        pendingConnectFallbackRef.current = false;
         pendingConnectRef.current = "";
         connectedProviderRef.current = "";
+        if (msg.state === "error" && wasAuto && !skipIdleConnectRef.current) {
+          window.setTimeout(() => {
+            if (statusRef.current !== "error" || connectInFlightRef.current) return;
+            const target = autoConnectTarget();
+            if (target) requestConnect(target, "auto");
+          }, 0);
+        }
       }
       if (msg.state !== "ready") appliedModelRef.current = "";
       // 连接请求有结果了（成功 / 报错 / SW 重连换了 Host）：解除在飞标记。**不**在
@@ -5260,6 +5335,204 @@ export function App() {
     });
   };
 
+  const openAgentTutorial = (agent: AgentInfo) => {
+    const now = Date.now();
+    const record: AgentInstallRecord = {
+      targetId: agent.id,
+      helperId: "",
+      sessionId: "",
+      startedAt: now,
+      deadline: now + AGENT_INSTALL_TIMEOUT_MS,
+    };
+    installConnectAttemptedRef.current.clear();
+    agentInstallRef.current = record;
+    saveAgentInstallRecord(record);
+    setAgentInstall(record);
+    setTutorialAgentId(agent.id);
+  };
+
+  const closeAgentTutorial = () => {
+    fromFirstRunAgentFlowRef.current = false;
+    installConnectAttemptedRef.current.clear();
+    clearAgentInstallRecord();
+    agentInstallRef.current = null;
+    setAgentInstall(null);
+    setTutorialAgentId(null);
+  };
+
+  const recheckAgentInstall = () => {
+    const targetId = tutorialAgentId || agentInstall?.targetId || "";
+    if (targetId) {
+      installConnectAttemptedRef.current.delete(targetId);
+      autoConnectTriedRef.current.delete(targetId);
+    }
+    installScanPendingRef.current = false;
+    sendRef.current({ type: "agents.detect" });
+  };
+
+  const startAgentInstall = (target: AgentInfo) => {
+    if (!hydratedRef.current || !hostScannedRef.current || agentInstallRef.current) return;
+    const helperId = pickInstallHelper(agentsRef.current, target.id);
+    if (!helperId) {
+      openAgentTutorial(target);
+      return;
+    }
+    const locale = localeRef.current;
+    const initialMessage = createUserMessage(agentInstallPrompt(target, locale));
+    const created = emptySession({
+      providerId: helperId,
+      agentOptionByModel: cloneOptionMemory(agentOptionByModelRef.current),
+      title: `${t(locale, "agentGuideSessionTitle")} · ${target.name}`,
+      messages: [initialMessage],
+    });
+    sessionsRef.current = [
+      ...sessionsRef.current.filter((session) => session.feishuMain),
+      created,
+      ...sessionsRef.current.filter((session) => !session.feishuMain),
+    ];
+    setSessions(sessionsRef.current);
+    setSelectedId(created.id);
+    setError(undefined);
+    setActiveTab("sessions");
+    installConnectAttemptedRef.current.clear();
+    const now = Date.now();
+    const record: AgentInstallRecord = {
+      targetId: target.id,
+      helperId,
+      sessionId: created.id,
+      startedAt: now,
+      deadline: now + AGENT_INSTALL_TIMEOUT_MS,
+    };
+    agentInstallRef.current = record;
+    saveAgentInstallRecord(record);
+    setAgentInstall(record);
+    setTutorialAgentId(null);
+    void sendDaemonTurn(created, initialMessage, false, []).catch((error: unknown) => {
+      setError(error instanceof Error ? error.message : String(error));
+      clearAgentInstallRecord();
+      agentInstallRef.current = null;
+      setAgentInstall(null);
+    });
+  };
+
+  const switchSessionAgentById = (sessionId: string, providerId: string) => {
+    if (!providerId || !enabledAgents(agentsRef.current).some((agent) => agent.id === providerId)) return;
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    if (!session) return;
+    const updatedBase = withSessionProvider(session, providerId);
+    const targetModel = modelForSession(updatedBase, providerId, selectedModelByProviderRef.current);
+    const updated = targetModel ? withSessionModelFor(updatedBase, providerId, targetModel) : updatedBase;
+    patchSession(sessionId, () => updated);
+    sessionsRef.current = sessionsRef.current.map((item) => (item.id === sessionId ? updated : item));
+    sendRef.current({
+      type: "session.config",
+      localSessionId: sessionId,
+      providerId,
+      modelId: targetModel || undefined,
+      optionValues: sessionOptionValues(updated, providerId, targetModel),
+      modeId: agentModeByProviderRef.current[providerId] || undefined,
+    });
+    void connectorCommand("feishu.executionConfig", {
+      sessionId,
+      modeId: agentModeByProviderRef.current[providerId] || "",
+      policy: agentModeRef.current,
+      availableModes: agentModesRef.current.map((mode) => mode.id).filter(Boolean),
+    }).catch(() => undefined);
+    if (selectedIdRef.current === sessionId) {
+      selectedProviderRef.current = providerId;
+      setSelectedProviderId(providerId);
+      loadProviderCache(providerId);
+      selectedModelRef.current = targetModel;
+      setSelectedModelId(targetModel);
+      if (connectedProviderRef.current !== providerId || statusRef.current !== "ready") {
+        ensureProviderConnected(providerId);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!hydrated || !sawAgents || !hostScannedRef.current) return;
+    if (status !== "idle" && status !== "ready") return;
+    if (agentNoticeShownRef.current) return;
+    if (agents.some((agent) => agent.installed && agent.platformSupported !== false)) return;
+    agentNoticeShownRef.current = true;
+    setAgentNoticeOpen(true);
+  }, [hydrated, sawAgents, status, agents]);
+
+  useEffect(() => {
+    if (!agentInstall) return;
+    const expire = () => {
+      clearAgentInstallRecord();
+      agentInstallRef.current = null;
+      setAgentInstall(null);
+      setTutorialAgentId(null);
+      installConnectAttemptedRef.current.clear();
+    };
+    const timer = window.setInterval(() => {
+      if (Date.now() >= agentInstall.deadline) {
+        expire();
+        return;
+      }
+      if (hydratedRef.current && !installScanPendingRef.current) {
+        installScanPendingRef.current = true;
+        sendRef.current({ type: "agents.detect" });
+      }
+    }, AGENT_INSTALL_POLL_MS);
+    const expiry = window.setTimeout(expire, Math.max(0, agentInstall.deadline - Date.now()));
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(expiry);
+    };
+  }, [agentInstall]);
+
+  useEffect(() => {
+    if (!hydrated || !agentInstall || installScanPendingRef.current) return;
+    installScanPendingRef.current = true;
+    sendRef.current({ type: "agents.detect" });
+  }, [hydrated, agentInstall?.targetId, agentInstall?.deadline]);
+
+  useEffect(() => {
+    if (!hydrated || !agentInstall) return;
+    const target = agents.find((agent) => agent.id === agentInstall.targetId);
+    if (!target || !target.installed || target.platformSupported === false) return;
+    if (agentInstall.helperId) {
+      const record = agentInstall;
+      clearAgentInstallRecord();
+      agentInstallRef.current = null;
+      setAgentInstall(null);
+      setTutorialAgentId(null);
+      if (record.sessionId && sessionsRef.current.some((session) => session.id === record.sessionId)) {
+        setPendingAgentSwitch({ sessionId: record.sessionId, targetId: target.id, targetName: target.name });
+      } else if (!installConnectAttemptedRef.current.has(target.id)) {
+        installConnectAttemptedRef.current.add(target.id);
+        autoConnectTriedRef.current.delete(target.id);
+        requestConnect(target.id, "auto");
+      }
+      return;
+    }
+    if (installConnectAttemptedRef.current.has(target.id)) return;
+    installConnectAttemptedRef.current.add(target.id);
+    setTutorialAgentId(null);
+    autoConnectTriedRef.current.delete(target.id);
+    requestConnect(target.id, "auto");
+  }, [hydrated, agents, agentInstall]);
+
+  useEffect(() => {
+    if (!agentInstall || agentInstall.helperId) return;
+    if (status !== "ready" || connectedProviderRef.current !== agentInstall.targetId) return;
+    const target = agents.find((agent) => agent.id === agentInstall.targetId);
+    if (!target?.installed) return;
+    clearAgentInstallRecord();
+    agentInstallRef.current = null;
+    setAgentInstall(null);
+    setTutorialAgentId(null);
+    installConnectAttemptedRef.current.clear();
+    if (fromFirstRunAgentFlowRef.current) {
+      fromFirstRunAgentFlowRef.current = false;
+      setActiveTab("sessions");
+    }
+  }, [status, agentInstall, agents]);
+
   const handleSessionCommand = async (msg: Extract<HostToExt, { type: "sessions.command" }>) => {
     let replied = false;
     const reply = (ok: boolean, data?: unknown, error?: string) => {
@@ -5749,6 +6022,7 @@ export function App() {
     return <div className="h-full bg-[var(--surface)]" />;
   }
   const selectableAgents = enabledAgents(agents);
+  const tutorialAgent = tutorialAgentId ? agents.find((agent) => agent.id === tutorialAgentId) : undefined;
 
   // 版本信息只算一次：设置页、更新模态窗与导航栏更新徽标都用它。
   // 三行同口径：不带 tag 的 v 前缀（version.ts 的 displayVersion）。
@@ -5781,6 +6055,8 @@ export function App() {
     isNewer(release?.latest, EXTENSION_VERSION) || isNewer(release?.latest, release?.version);
 
   const retryAgents = () => {
+    autoConnectTriedRef.current.clear();
+    installConnectAttemptedRef.current.clear();
     setSawAgents(false);
     setAgents([]);
     sendRef.current({ type: "agents.detect" });
@@ -5792,6 +6068,9 @@ export function App() {
     pendingRegen.current.clear();
     pendingConnectRef.current = "";
     connectedProviderRef.current = "";
+    autoConnectTriedRef.current.clear();
+    installConnectAttemptedRef.current.clear();
+    pendingConnectViaRef.current = "user";
     setStatus("starting");
     setSawAgents(false);
     setAgents([]);
@@ -6258,7 +6537,10 @@ export function App() {
                 progress={progress}
                 error={error}
                 scanning={scanning}
+                installingAgentId={agentInstall?.helperId ? agentInstall.targetId : undefined}
                 onToggleAgent={toggleAgentEnabled}
+                onInstallAgent={startAgentInstall}
+                onOpenTutorial={openAgentTutorial}
                 onCancel={cancelConnect}
                 onRetry={retryAgents}
               />
@@ -6375,6 +6657,41 @@ export function App() {
       ) : null}
       {uninstallOpen ? (
         <UninstallDialog locale={locale} onClose={() => setUninstallOpen(false)} />
+      ) : null}
+      {agentNoticeOpen ? (
+        <AgentNoticeModal
+          locale={locale}
+          onAction={() => {
+            setAgentNoticeOpen(false);
+            fromFirstRunAgentFlowRef.current = true;
+            setActiveTab("agent");
+          }}
+          onLater={() => setAgentNoticeOpen(false)}
+        />
+      ) : null}
+      {tutorialAgent ? (
+        <AgentTutorialModal
+          locale={locale}
+          agent={tutorialAgent}
+          onOpenDocs={openExternalUrl}
+          onRecheck={recheckAgentInstall}
+          onClose={closeAgentTutorial}
+        />
+      ) : null}
+      {pendingAgentSwitch ? (
+        <ConfirmDialog
+          locale={locale}
+          title={t(locale, "agentGuideSwitchTitle")}
+          message={t(locale, "agentGuideSwitchMessage").replace("{name}", pendingAgentSwitch.targetName)}
+          cancelLabel={t(locale, "agentGuideKeep")}
+          confirmLabel={t(locale, "agentGuideSwitchAction")}
+          onCancel={() => setPendingAgentSwitch(null)}
+          onConfirm={() => {
+            const pending = pendingAgentSwitch;
+            setPendingAgentSwitch(null);
+            switchSessionAgentById(pending.sessionId, pending.targetId);
+          }}
+        />
       ) : null}
       <AutomationModal
         locale={locale}

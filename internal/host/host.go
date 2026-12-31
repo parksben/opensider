@@ -216,35 +216,26 @@ func (h *Host) scanAndIdle() {
 }
 
 func (h *Host) scanRegistry() {
-	h.mu.Lock()
-	existing := append([]detect.ResolvedAgent{}, resolvedFromInfos(h.lastAgents)...)
-	h.mu.Unlock()
-	// Re-resolve from cache first; registry extras are merged by path.
-	cached := make([]detect.ResolvedAgent, 0, len(existing))
-	for _, item := range existing {
-		if hit := detect.CachedResolved(item.Profile.ID); hit != nil {
-			cached = append(cached, *hit)
-		}
-	}
-	infos, resolved := detect.DetectRegistryExtras(cached)
-	if len(resolved) == len(cached) {
+	changed, err := detect.RefreshCatalog(false)
+	if err != nil {
+		log.Log("acp catalog refresh skipped: " + err.Error())
 		return
 	}
-	h.mu.Lock()
-	h.lastAgents = infos
-	h.mu.Unlock()
-	for _, item := range resolved {
-		detect.RememberResolved(item)
+	if !changed {
+		return
 	}
-	h.sendAgents()
-	h.logIdleAgents()
+	if err := h.scanAgents(); err != nil {
+		log.Log("acp catalog rescan failed: " + err.Error())
+	}
 }
 
 func (h *Host) logIdleAgents() {
 	h.mu.Lock()
 	ids := make([]string, 0, len(h.lastAgents))
 	for _, item := range h.lastAgents {
-		ids = append(ids, item.ID)
+		if item.Installed && !item.Disabled {
+			ids = append(ids, item.ID)
+		}
 	}
 	h.mu.Unlock()
 	joined := strings.Join(ids, ",")
@@ -533,7 +524,7 @@ func (h *Host) sendUIState() {
 }
 
 func (h *Host) scanAgents() error {
-	infos, resolved := detect.DetectAgents()
+	infos, resolved := detect.DetectCatalogAgents()
 	h.mu.Lock()
 	h.lastAgents = infos
 	h.mu.Unlock()

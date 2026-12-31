@@ -84,14 +84,20 @@ type AgentCaps struct {
 }
 
 type AgentInfo struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Mark      AgentMark `json:"mark"`
-	Command   string    `json:"command,omitempty"`
-	Installed bool      `json:"installed"`
-	Hint      string    `json:"hint,omitempty"`
-	Caps      AgentCaps `json:"caps"`
-	Disabled  bool      `json:"disabled,omitempty"`
+	ID                string    `json:"id"`
+	Name              string    `json:"name"`
+	Mark              AgentMark `json:"mark"`
+	Command           string    `json:"command,omitempty"`
+	Installed         bool      `json:"installed"`
+	Hint              string    `json:"hint,omitempty"`
+	Caps              AgentCaps `json:"caps"`
+	Disabled          bool      `json:"disabled,omitempty"`
+	Description       string    `json:"description,omitempty"`
+	Source            string    `json:"source,omitempty"`
+	IconKey           string    `json:"iconKey,omitempty"`
+	DocsURL           string    `json:"docsUrl,omitempty"`
+	PlatformSupported bool      `json:"platformSupported"`
+	LastUsedAt        int64     `json:"lastUsedAt,omitempty"`
 }
 
 type AgentProgress struct {

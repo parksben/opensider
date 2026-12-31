@@ -12,7 +12,10 @@ func TestAgentEnabledPrefs(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 
-	h := &Host{lastAgents: []protocol.AgentInfo{{ID: "alpha", Name: "Alpha"}, {ID: "beta", Name: "Beta"}}}
+	h := &Host{lastAgents: []protocol.AgentInfo{
+		{ID: "alpha", Name: "Alpha", Installed: true, PlatformSupported: true},
+		{ID: "beta", Name: "Beta", Installed: true, PlatformSupported: true},
+	}}
 	if err := h.setAgentEnabled("alpha", false); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +35,10 @@ func TestAgentEnabledPrefs(t *testing.T) {
 	if err := h.setAgentEnabled("beta", false); err != nil {
 		t.Fatal(err)
 	}
-	reloaded := &Host{lastAgents: []protocol.AgentInfo{{ID: "alpha", Name: "Alpha"}, {ID: "beta", Name: "Beta"}}}
+	reloaded := &Host{lastAgents: []protocol.AgentInfo{
+		{ID: "alpha", Name: "Alpha", Installed: true, PlatformSupported: true},
+		{ID: "beta", Name: "Beta", Installed: true, PlatformSupported: true},
+	}}
 	infos = decorateAgentInfos(reloaded.lastAgents)
 	if infos[0].Disabled || !infos[1].Disabled {
 		t.Fatalf("disabled preference did not persist: %+v", infos)

@@ -56,7 +56,7 @@ func cloneStringMap(values map[string]string) map[string]string {
 func enabledDaemonAgents() []string {
 	disabled := disabledAgentIDs()
 	var out []string
-	for _, profile := range detect.Profiles() {
+	for _, profile := range detect.CatalogProfiles() {
 		id := strings.TrimSpace(profile.ID)
 		if id == "" || disabled[id] {
 			continue

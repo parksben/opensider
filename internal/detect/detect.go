@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -227,86 +225,20 @@ func hostCLIPresent(profile AgentProfile) bool {
 	return false
 }
 
-type registryAgent struct {
-	Name    string   `json:"name"`
-	Title   string   `json:"title"`
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
-}
-
-func registryExtras() []AgentProfile {
-	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json", nil)
-	if err != nil {
-		return nil
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		log.Log("acp registry skipped: " + err.Error())
-		return nil
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return nil
-	}
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		return nil
-	}
-	var asList []registryAgent
-	var asObj struct {
-		Agents []registryAgent `json:"agents"`
-	}
-	list := asList
-	if err := json.Unmarshal(body, &asList); err == nil && len(asList) > 0 {
-		list = asList
-	} else if err := json.Unmarshal(body, &asObj); err == nil {
-		list = asObj.Agents
-	}
-	known := map[string]bool{}
-	for _, p := range Profiles() {
-		for _, launch := range p.Launches {
-			known[launch.Command] = true
-		}
-	}
-	var extras []AgentProfile
-	nonWord := regexp.MustCompile(`[^a-z0-9-]+`)
-	for _, item := range list {
-		command := strings.TrimSpace(item.Command)
-		if command == "" || known[command] {
-			continue
-		}
-		id := strings.ToLower(nonWord.ReplaceAllString(command, "-"))
-		name := item.Title
-		if name == "" {
-			name = item.Name
-		}
-		if name == "" {
-			name = command
-		}
-		args := item.Args
-		if args == nil {
-			args = []string{"acp"}
-		}
-		extras = append(extras, GenericProfile(id, name, command, args))
-		known[command] = true
-	}
-	return extras
-}
-
 func infosFrom(resolved []ResolvedAgent) []protocol.AgentInfo {
 	infos := make([]protocol.AgentInfo, 0, len(resolved))
 	for _, item := range resolved {
 		cmd := strings.TrimSpace(item.Command + " " + strings.Join(item.Args, " "))
 		infos = append(infos, protocol.AgentInfo{
-			ID:        item.Profile.ID,
-			Name:      item.Profile.Name,
-			Mark:      item.Profile.Mark,
-			Command:   cmd,
-			Installed: true,
-			Hint:      item.Profile.LoginHint,
-			Caps:      item.Profile.Caps,
+			ID:                item.Profile.ID,
+			Name:              item.Profile.Name,
+			Mark:              item.Profile.Mark,
+			Command:           cmd,
+			Installed:         true,
+			Hint:              item.Profile.LoginHint,
+			Caps:              item.Profile.Caps,
+			Source:            "builtin",
+			PlatformSupported: true,
 		})
 	}
 	return infos
@@ -322,29 +254,11 @@ func DetectAgents() (infos []protocol.AgentInfo, resolved []ResolvedAgent) {
 	return infosFrom(resolved), resolved
 }
 
-func DetectRegistryExtras(existing []ResolvedAgent) (infos []protocol.AgentInfo, resolved []ResolvedAgent) {
-	seen := map[string]bool{}
-	for _, item := range existing {
-		seen[item.Command] = true
-		resolved = append(resolved, item)
-	}
-	deadline := time.Now().Add(detectBudget)
-	for _, profile := range registryExtras() {
-		if time.Now().After(deadline) {
-			log.Log("detect budget reached")
-			break
-		}
-		if hit := resolveLaunch(profile, time.Until(deadline), seen); hit != nil {
-			resolved = append(resolved, *hit)
-		}
-	}
-	return infosFrom(resolved), resolved
-}
-
 var resolvedCache sync.Map
 
 func RememberResolved(item ResolvedAgent) {
 	resolvedCache.Store(item.Profile.ID, item)
+	rememberResolvedOnDisk(item)
 }
 
 func CachedResolved(id string) *ResolvedAgent {
@@ -361,8 +275,15 @@ func ResolveProfile(id string) *ResolvedAgent {
 	}
 	profile := ProfileByID(id)
 	if profile == nil {
+		profile = catalogProfileByID(id)
+	}
+	if profile == nil {
 		g := GenericProfile(id, id, id, []string{"acp"})
 		profile = &g
+	}
+	if saved := persistedResolvedFor(id); saved != nil {
+		resolvedCache.Store(id, *saved)
+		return saved
 	}
 	hit := resolveLaunch(*profile, probeTimeout, map[string]bool{})
 	if hit != nil {

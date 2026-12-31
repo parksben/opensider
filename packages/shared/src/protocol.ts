@@ -419,6 +419,8 @@ export type AgentCaps = {
   steer: boolean;
 };
 
+export type AgentSource = "official" | "builtin" | "local";
+
 export type AgentInfo = {
   id: string;
   name: string;
@@ -428,6 +430,12 @@ export type AgentInfo = {
   hint?: string;
   caps: AgentCaps;
   disabled?: boolean;
+  description?: string;
+  source?: AgentSource;
+  iconKey?: string;
+  docsUrl?: string;
+  platformSupported?: boolean;
+  lastUsedAt?: number;
 };
 
 export type AgentProgress = {

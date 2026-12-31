@@ -1,5 +1,6 @@
 import { Bot } from "lucide-react";
 import type { CSSProperties } from "react";
+import { OFFICIAL_AGENT_ICONS } from "../agent-icon-assets";
 
 type IconProps = { size?: number; className?: string; style?: CSSProperties };
 
@@ -101,7 +102,26 @@ export function OpenCodeAgentIcon({ size = 24, className, style }: IconProps) {
   );
 }
 
-export function AgentIcon({ mark, size = 26, className, style }: IconProps & { mark?: string }) {
+function OfficialAgentIcon({ svg, size = 26, className, style }: IconProps & { svg: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`cs-agent-official ${className ?? ""}`}
+      style={{ width: size, height: size, ...style }}
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+}
+
+export function AgentIcon({
+  mark,
+  iconKey,
+  size = 26,
+  className,
+  style,
+}: IconProps & { mark?: string; iconKey?: string }) {
+  const official = iconKey ? OFFICIAL_AGENT_ICONS[iconKey] : undefined;
+  if (official) return <OfficialAgentIcon svg={official} size={size} className={className} style={style} />;
   const props = { size, className, style };
   switch (mark) {
     case "cursor":

@@ -107,7 +107,7 @@ export function AgentSelect({
           open ? "bg-[var(--hover)] text-[var(--text)]" : "text-[var(--muted)]"
         }`}
       >
-        <AgentIcon mark={current.mark} size={COMPOSER_ICON_PX} className="shrink-0" />
+        <AgentIcon mark={current.mark} iconKey={current.iconKey} size={COMPOSER_ICON_PX} className="shrink-0" />
         <span className="min-w-0 truncate">{current.name}</span>
         {ripples.map((ripple) => (
           <span
