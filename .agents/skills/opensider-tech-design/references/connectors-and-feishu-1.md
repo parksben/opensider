@@ -187,7 +187,7 @@
 
 ## Tilt connectors plug icon diagonally (2026-12-28 continued)
 
-- `nav-icons.tsx`: redraw `ConnectorsNavIcon` from lucide `unplug` with two-tone accent detail strokes, keeping 28px rendering and the `currentColor`/`var(--brass)` palette. The group-chat settings rail entry uses a two-tone `GroupChatsNavIcon` modeled on lucide `messages-square` and sits directly above Settings without a divider.
+- `nav-icons.tsx`: redraw `ConnectorsNavIcon` from lucide `unplug` with two-tone accent detail strokes, keeping 28px rendering and the `currentColor`/`var(--brass)` palette. The group-chat settings rail entry uses a two-tone `GroupChatsNavIcon` modeled on lucide `messages-square` and sits directly above Settings without a divider. Center and scale both lucide path sets to the same ~18px visual bounds and ~1.75px main stroke as the other rail icons instead of letting their 24-unit artwork fill the 1024 viewBox.
 
 ## Preserve and repair Feishu session group bindings (2026-12-28 continued)
 
