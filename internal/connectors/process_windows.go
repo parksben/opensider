@@ -27,6 +27,20 @@ func killConsumerProcess(pid int) {
 	terminateConsumerProcess(pid)
 }
 
+func terminateDaemonProcess(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T").Run()
+}
+
+func killDaemonProcess(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
+}
+
 func consumerProcessGroupMatches(pgid int, marker string) bool {
 	return pgid > 0 && processAlive(pgid)
 }

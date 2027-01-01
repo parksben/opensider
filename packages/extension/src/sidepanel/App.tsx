@@ -454,6 +454,10 @@ export function App() {
   // Host 是否已经扫完 Agent 列表（agents / idle 任一条到过）。自动连接的判断要等它。
   const hostScannedRef = useRef(false);
   const removedSessionIdsRef = useRef<Set<string>>(new Set());
+  // Sessions with a local reset/regenerate request in flight: journals still show the
+  // pre-reset branch until the daemon rewrites them, so don't let connector state events
+  // merge old messages back or lower the adopted revision.
+  const pendingResetSessionsRef = useRef<Set<string>>(new Set());
   const agentNoticeShownRef = useRef(false);
   const autoConnectTriedRef = useRef<Set<string>>(new Set());
   const pendingConnectViaRef = useRef<"user" | "auto">("user");
@@ -1965,11 +1969,15 @@ export function App() {
           index = list.length - 1;
         }
         const session = list[index];
+        if (pendingResetSessionsRef.current.has(sessionId)) continue;
         const bindingRevision=next.feishu.bindings.find((b)=>b.sessionId===sessionId)?.historyRevision ?? next.feishu.state?.panelRevisions?.[sessionId] ?? 0;
         if (bindingRevision<(session.historyRevision ?? 0)) continue;
         const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
         let updated: Session = {
           ...session,
+          // The daemon owns the branch revision for panel-only sessions; adopt a higher
+          // authoritative revision so a reset in another panel doesn't desync this one.
+          historyRevision: bindingRevision > (session.historyRevision ?? 0) ? bindingRevision : session.historyRevision,
           // Pending user bubbles belong to the retired steer path; the daemon queue lists
           // queued messages now, so any leftover placeholder is stale.
           messages: mergeJournalMessages(session.messages, incoming).filter(
@@ -2187,7 +2195,18 @@ export function App() {
       const revision = typeof data.revision === "number" ? data.revision : 0;
       const messages = Array.isArray(data.messages) ? data.messages as ConnectorJournalEvent[] : [];
       const source = sessionsRef.current.find((s) => s.id === sessionId);
-      if (source && revision > (source.historyRevision ?? 0)) {
+      if (!source) return;
+      const own = source.historyRevision ?? 0;
+      if (pendingResetSessionsRef.current.has(sessionId)) {
+        // This panel initiated the reset and already holds the richer optimistic branch
+        // (tool parts, reasoning, streaming metadata); journal events are plain text.
+        if (revision >= own) {
+          sessionsRef.current = sessionsRef.current.map((s) => (s.id === sessionId ? { ...s, historyRevision: revision } : s));
+          setSessions(sessionsRef.current);
+        }
+        return;
+      }
+      if (revision > own) {
         resetReplayState(source);
         const updated={...source,historyRevision:revision,messages:messages.map((e)=>journalMessageToChat(e)).filter((m):m is ChatMessage=>Boolean(m)),acpSessionId:undefined,acpByProvider:undefined,todos:[],artifacts:[]};
         sessionsRef.current=sessionsRef.current.map((s)=>s.id===sessionId?updated:s);setSessions(sessionsRef.current);
@@ -5799,11 +5818,14 @@ export function App() {
     sessionsRef.current=sessionsRef.current.map((s) => s.id===source.id ? updated : s);
     setSessions(sessionsRef.current);
     setReplaySeq((value) => value+1);
+    pendingResetSessionsRef.current.add(source.id);
     try {
       await sendDaemonTurn(source, user, true, prior);
     } catch (error) {
       sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?source:s);setSessions(sessionsRef.current);
       setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      pendingResetSessionsRef.current.delete(source.id);
     }
   };
 
@@ -5857,7 +5879,8 @@ export function App() {
       const retiredAcpIds=resetReplayState(source);
       const updated={...source,messages:prior,acpSessionId:undefined,acpByProvider:undefined,retiredAcpIds,todos:[],artifacts:[]};
       sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?updated:s);setSessions(sessionsRef.current);
-      void connectorCommand("feishu.panelPrompt",{sessionId:source.id,reset:true,revision:source.historyRevision ?? 0,history:daemonHistory(prior)}).then((result)=>{const revision=(result as {revision?: number}|undefined)?.revision; if (revision != null) setSessionRevision(source.id, revision);}).catch((error)=>{sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?source:s);setSessions(sessionsRef.current);setError(String(error));});
+      pendingResetSessionsRef.current.add(source.id);
+      void connectorCommand("feishu.panelPrompt",{sessionId:source.id,reset:true,revision:source.historyRevision ?? 0,history:daemonHistory(prior)}).then((result)=>{const revision=(result as {revision?: number}|undefined)?.revision; if (revision != null) setSessionRevision(source.id, revision);}).catch((error)=>{sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?source:s);setSessions(sessionsRef.current);setError(String(error));}).finally(()=>{pendingResetSessionsRef.current.delete(source.id);});
       return true;
     }
     const retiredAcpIds=resetReplayState(source);

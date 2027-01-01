@@ -22,6 +22,7 @@ import (
 	"github.com/parksben/opensider/internal/paths"
 	"github.com/parksben/opensider/internal/protocol"
 	"github.com/parksben/opensider/internal/sessionctl"
+	"github.com/parksben/opensider/internal/version"
 )
 
 var errDaemonAlreadyRunning = errors.New("connector daemon already running")
@@ -332,6 +333,7 @@ func (d *Daemon) statusPayload() map[string]any {
 	}
 	return map[string]any{
 		"running":   true,
+		"version":   version.Display(),
 		"startedAt": d.startedAt.UnixMilli(),
 		"feishu": map[string]any{
 			"enabled":    d.feishuEnabled,
@@ -1264,10 +1266,10 @@ func daemonBinaryPath(preferred string) string {
 }
 
 func startDetachedDaemon(binary string) error {
-	if _, err := DialIPC(); err == nil {
+	binary = daemonBinaryPath(binary)
+	if daemonFresh(binary) {
 		return nil
 	}
-	binary = daemonBinaryPath(binary)
 	if err := os.MkdirAll(paths.ConnectorsDir(), 0o700); err != nil {
 		return err
 	}
@@ -1301,23 +1303,149 @@ func startDetachedDaemon(binary string) error {
 	return errors.New("connector daemon did not start")
 }
 
-// EnsureServiceAndDaemon installs the OS background service (best-effort) and ensures it is running.
+const daemonFreshnessSkew = 2 * time.Second
+
+var ensureDaemonMu sync.Mutex
+
+// DaemonStatusCompatible reports whether a running daemon belongs to the current
+// binary. A daemon left over from a previous host build rejects new RPCs with
+// "unknown daemon request", so a version mismatch, a missing version, or a daemon that
+// started before the binary on disk was replaced all count as stale.
+func DaemonStatusCompatible(status map[string]any, binary string) bool {
+	if status == nil {
+		return false
+	}
+	rawVersion, hasVersion := status["version"]
+	if !hasVersion {
+		return false
+	}
+	daemonVersion := strings.TrimPrefix(strings.TrimSpace(fmt.Sprint(rawVersion)), "v")
+	if daemonVersion == "" || daemonVersion != strings.TrimPrefix(version.Display(), "v") {
+		return false
+	}
+	if strings.TrimSpace(binary) == "" {
+		binary = daemonBinaryPath(paths.RuntimeBinaryPath())
+	}
+	info, err := os.Stat(binary)
+	if err != nil {
+		return true
+	}
+	startedAt, ok := anyInt64(status["startedAt"])
+	if !ok || startedAt <= 0 {
+		return true
+	}
+	return startedAt+daemonFreshnessSkew.Milliseconds() >= info.ModTime().UnixMilli()
+}
+
+func anyInt64(value any) (int64, bool) {
+	switch n := value.(type) {
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case float64:
+		return int64(n), true
+	case json.Number:
+		v, err := n.Int64()
+		return v, err == nil
+	}
+	return 0, false
+}
+
+func queryDaemonStatus(timeout time.Duration) (map[string]any, error) {
+	client, err := DialIPC()
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	raw, err := client.CallTimeout(timeout, "status", nil)
+	if err != nil {
+		return nil, err
+	}
+	var status map[string]any
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return nil, err
+	}
+	return status, nil
+}
+
+func daemonFresh(binary string) bool {
+	status, err := queryDaemonStatus(1500 * time.Millisecond)
+	if err != nil {
+		return false
+	}
+	return DaemonStatusCompatible(status, binary)
+}
+
+func waitDaemonFresh(binary string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if daemonFresh(binary) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+func stopStaleDaemon() {
+	raw, err := os.ReadFile(paths.ConnectorDaemonLockPath())
+	if err != nil {
+		return
+	}
+	var pid int
+	_, _ = fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &pid)
+	if pid <= 0 || !processAlive(pid) {
+		return
+	}
+	terminateDaemonProcess(pid)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if processAlive(pid) {
+		killDaemonProcess(pid)
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// EnsureServiceAndDaemon installs the OS background service (best-effort) and ensures a
+// daemon compatible with this host binary is running.
 func EnsureServiceAndDaemon(binary string) error {
 	serviceDisabled := strings.TrimSpace(os.Getenv("OPENSIDER_DISABLE_DAEMON_SERVICE")) == "1"
 	if serviceDisabled && strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
 		return errors.New("connector daemon binary is unavailable")
 	}
 	binary = daemonBinaryPath(binary)
+	ensureDaemonMu.Lock()
+	defer ensureDaemonMu.Unlock()
+	if daemonFresh(binary) {
+		return nil
+	}
+	stopStaleDaemon()
+	if waitDaemonFresh(binary, 2*time.Second) {
+		return nil
+	}
 	if !serviceDisabled {
 		if err := InstallDaemonService(binary); err != nil {
 			log.Log("connectors: install service failed: " + err.Error())
 		}
 	}
-	if client, err := DialIPC(); err == nil {
-		client.Close()
+	if waitDaemonFresh(binary, 4*time.Second) {
 		return nil
 	}
-	return startDetachedDaemon(binary)
+	if err := startDetachedDaemon(binary); err != nil {
+		return err
+	}
+	if waitDaemonFresh(binary, 3*time.Second) {
+		return nil
+	}
+	return errors.New("connector daemon is still running an older version")
 }
 
 // ensureMainWelcome sends the first-connection DM welcome card once.

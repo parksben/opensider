@@ -120,6 +120,9 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 		if h.connectorDaemon == client {
 			h.connectorDaemon = nil
 		}
+		if h.connectorDaemonChecked == client {
+			h.connectorDaemonChecked = nil
+		}
 		h.connectorMu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -131,16 +134,25 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 
 // connectorDaemonClient returns the single shared daemon connection, dialing one when there
 // is none. Every broadcast must reach the panel exactly once, so the host must never keep
-// more than one IPC client forwarding daemon events.
+// more than one IPC client forwarding daemon events. Each connection is verified once
+// against the running binary so a daemon left over from a previous release can never keep
+// serving requests it does not understand.
 func (h *Host) connectorDaemonClient() *connectors.IPCClient {
 	h.connectorMu.Lock()
 	if client := h.connectorDaemon; client != nil {
 		select {
 		case <-client.Closed:
 			h.connectorDaemon = nil
+			if h.connectorDaemonChecked == client {
+				h.connectorDaemonChecked = nil
+			}
 		default:
+			checked := h.connectorDaemonChecked == client
 			h.connectorMu.Unlock()
-			return client
+			if checked || h.verifyConnectorDaemon(client) {
+				return client
+			}
+			return nil
 		}
 	}
 	h.connectorMu.Unlock()
@@ -149,19 +161,67 @@ func (h *Host) connectorDaemonClient() *connectors.IPCClient {
 		return nil
 	}
 	h.connectorMu.Lock()
-	defer h.connectorMu.Unlock()
 	if existing := h.connectorDaemon; existing != nil {
 		select {
 		case <-existing.Closed:
 			h.connectorDaemon = nil
+			if h.connectorDaemonChecked == existing {
+				h.connectorDaemonChecked = nil
+			}
 		default:
 			dialed.Close()
-			return existing
+			checked := h.connectorDaemonChecked == existing
+			h.connectorMu.Unlock()
+			if checked || h.verifyConnectorDaemon(existing) {
+				return existing
+			}
+			return nil
 		}
 	}
 	h.connectorDaemon = dialed
+	h.connectorDaemonChecked = nil
+	h.connectorMu.Unlock()
 	go h.consumeConnectorDaemonEvents(dialed)
+	if !h.verifyConnectorDaemon(dialed) {
+		return nil
+	}
 	return dialed
+}
+
+func (h *Host) verifyConnectorDaemon(client *connectors.IPCClient) bool {
+	if client == nil {
+		return false
+	}
+	raw, err := client.CallTimeout(2*time.Second, "status", nil)
+	compatible := false
+	if err == nil {
+		var status map[string]any
+		if json.Unmarshal(raw, &status) == nil {
+			compatible = connectors.DaemonStatusCompatible(status, paths.RuntimeBinaryPath())
+		}
+	}
+	if compatible {
+		h.connectorMu.Lock()
+		if h.connectorDaemon == client {
+			h.connectorDaemonChecked = client
+		}
+		h.connectorMu.Unlock()
+		return true
+	}
+	log.Log("connectors: stale daemon detected; restarting")
+	client.Close()
+	h.connectorMu.Lock()
+	if h.connectorDaemon == client {
+		h.connectorDaemon = nil
+	}
+	if h.connectorDaemonChecked == client {
+		h.connectorDaemonChecked = nil
+	}
+	h.connectorMu.Unlock()
+	if err := connectors.EnsureServiceAndDaemon(paths.RuntimeBinaryPath()); err != nil {
+		log.Log("connectors: replace stale daemon failed: " + err.Error())
+	}
+	return false
 }
 
 func (h *Host) consumeConnectorDaemonEvents(client *connectors.IPCClient) {

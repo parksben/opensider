@@ -31,6 +31,20 @@ func killConsumerProcess(pid int) {
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
+func terminateDaemonProcess(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = syscall.Kill(pid, syscall.SIGTERM)
+}
+
+func killDaemonProcess(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
 func consumerProcessGroupMatches(pgid int, marker string) bool {
 	if pgid <= 0 {
 		return false

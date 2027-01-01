@@ -153,6 +153,7 @@ type Host struct {
 	connectorCtx              context.Context
 	connectorCancel           context.CancelFunc
 	connectorDaemon           *connectors.IPCClient
+	connectorDaemonChecked    *connectors.IPCClient
 	connectorDaemonStatus     map[string]any
 	connectorOnboarding       map[string]any
 	connectorOnboardingCancel context.CancelFunc

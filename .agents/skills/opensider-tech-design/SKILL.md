@@ -27,6 +27,7 @@ This skill replaces the former `docs/TECH_DESIGN.md` and is the canonical source
 - [connectors-and-feishu-1.md](./references/connectors-and-feishu-1.md) — connectors/Feishu bridge design and fixes (2026-12-27 through 2026-12-28).
 - [connectors-and-feishu-2.md](./references/connectors-and-feishu-2.md) — connectors/Feishu continued design through Hermes fix and release 0.11.2–0.11.6.
 - [recent-design-2026-12-30-31.md](./references/recent-design-2026-12-30-31.md) — UI polish notes, context-usage ring, mirror/stale replay, Agent catalog/onboarding, state preservation.
+- [recent-design-2027-01-01.md](./references/recent-design-2027-01-01.md) — stale connector daemon handshake/auto-replacement, restore-checkpoint/regenerate revision sync, session deletion tombstones.
 
 ## Rules
 
