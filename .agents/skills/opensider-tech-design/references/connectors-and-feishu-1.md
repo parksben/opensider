@@ -15,7 +15,7 @@
 - **测试与验证**：Go 单测覆盖 store/secretstore/broker 脱敏与阻断、Card 2.0 构造/表单解析/回调鉴权/超时、Feishu/Meegle 授权状态机、proactivity/@all、提示词注入、服务文件；用临时 HOME + stub `lark-cli`/`meegle`/假 ACP 集成验证 daemon IPC 与事件流程；两端 build/typecheck 与现有测试；禁止真实凭据进入测试/日志。
 - **隔离与图标（2026-12-27）**：`connectorRunEnv` 为 GitHub/GitLab 在连接器数据目录下创建 0700 的独立配置目录并设置 `GH_CONFIG_DIR`/`GLAB_CONFIG_DIR`，同时覆盖/清空用户环境中的 host 与备用 token 变量，确保不改写、不读取用户本地 CLI 登录态；Feishu/Meegle 继续使用 `opensider-*` 专属 profile 并禁止 Agent 执行 auth/config/profile 管理命令。连接器图标采用 iconfont 彩色 SVG（Feishu #35160190、Meegle #43756102）；Connectors 列表顶部筛选与自动化列表共用样式，未配置卡片仅渲染「配置」按钮并垂直居中。
 - **Agent 管理（2026-12-27）**：`connectors list|save|enable|disable|delete|connect` 子命令与全量 `ConnectorSkill`；Prompt 始终注入连接器清单、状态与管理指引，仅对 enabled 连接器追加详细用法。`save --stdin` 的 JSON 结构与 Host `connectors.command save` payload 对齐，Agent 直接设置 Feishu/Meegle 授权字段会被拒绝；`connect feishu|meegle` 复用现有 onboarding helper、自动打开浏览器并输出 JSON 步骤结果（`permissions` 步骤支持 `--recheck`）。
-- **默认启用与全屏编辑（2026-12-27）**：`SaveBuiltin`/`SaveCustom` 在“未配置 → 已配置”且未显式传入 `enabled:false` 时自动置 `Enabled=true`，后续显式禁用后保存配置保持禁用；自定义连接器 Agent 指令改用共享 `FullscreenTextarea`（与定时任务/快捷指令一致），placeholder 说明 Prompt 驱动连接器的原理。`NavRail` 中 Agents 入口位于 Connectors 之后，`navAgent` 中英文均为 `Agents`。
+- **默认启用与全屏编辑（2026-12-27）**：`SaveBuiltin`/`SaveCustom` 在“未配置 → 已配置”且未显式传入 `enabled:false` 时自动置 `Enabled=true`，后续显式禁用后保存配置保持禁用；自定义连接器 Agent 指令改用共享 `FullscreenTextarea`（与定时任务/快捷指令一致），placeholder 说明 Prompt 驱动连接器的原理。`NavRail` 中 Agents 入口位于 Sessions 之后（第二位），`navAgent` 中英文均为 `Agents`。
 - **错误本地化（2026-12-27）**：新增 `connector-errors.ts` 集中映射 Host/Store/Onboarding/服务安装/CLI 常见错误到中英文 i18n 文案；`connectors.actionResult` 在 App 入口统一转换为当前语言，未知错误用本地化的命令级前缀包裹明细；`OnboardingBox` 对 `status.error`/`permissionsError` 应用同一映射。
 - **品牌图标（2026-12-27）**：`brand-icons.tsx` 的 Figma 图标改用 figma.com 当前 favicon SVG（核对 iconfont #22994382 同形、颜色以官网最新为准）；新增 `agent-icons.tsx`，按 `AgentInfo.mark` 映射 Cursor/OpenCode/GitHub Copilot/Claude/Codex/Gemini/Qoder/Hermes/Qwen/Kimi/Trae/CodeBuddy 官方 SVG，其余回退 lucide `Bot`。连接器卡片直接渲染 29px 图标、Agent 卡片直接渲染 26px 图标（原尺寸 1.6 倍），移除 `h-8 w-8` 边框/底色包装层，依靠卡片 `items-center` 垂直居中；`AgentSelect` 同步使用官方 Agent 图标。
 - **标题计数气泡（2026-12-27）**：复用 `Header` 现有 `count` 徽标，`App` 对 `agent` 传 `agents.length`、对 `connectors` 传 `connectorsData?.views.length ?? 0`（与 crons/quicks 一致）。
@@ -187,7 +187,7 @@
 
 ## Tilt connectors plug icon diagonally (2026-12-28 continued)
 
-- `nav-icons.tsx`: wrap the `ConnectorsNavIcon` paths in `<g transform="rotate(45 512 512)">` so the vertical plug reads as a diagonal plug/wiring connector (prongs toward upper-right, base toward lower-left); keep the same iconfont source, 28px rendering, and `currentColor`/`var(--brass)` palette.
+- `nav-icons.tsx`: redraw `ConnectorsNavIcon` from lucide `unplug` with two-tone accent detail strokes, keeping 28px rendering and the `currentColor`/`var(--brass)` palette. The group-chat settings rail entry uses a two-tone `GroupChatsNavIcon` modeled on lucide `messages-square` and sits directly above Settings without a divider.
 
 ## Preserve and repair Feishu session group bindings (2026-12-28 continued)
 

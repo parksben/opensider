@@ -163,3 +163,11 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - Deleting a local session must stick across panel refresh/reopen even when the Host mirror or the background service worker still holds a pre-deletion snapshot. Deletions are persisted as tombstones (`deletedSessions`, id → ISO deletion time, pruned after 30 days) alongside the existing explicit `removedSessionIds` signal for older Host compatibility.
 - Host and panel hydration must never resurrect a tombstoned session from a stale mirror, recovery replay or partial cache; sessions updated after their tombstone (explicitly recreated) survive. Tombstoned sessions are removed from the Host index and their body files are cleaned up by the normal orphan pass.
 - Mirror writes carrying a deletion must not wait for asynchronous IndexedDB/storage writes: closing or refreshing right after deleting still delivers the deletion to the Host.
+
+## Agent availability refresh and UI/form polish (2027-01-01)
+
+- Agent availability in the Agents page tracks the machine in real time: uninstalling a CLI and re-entering or refocusing the Agents page triggers a fresh local scan (and stale resolved command caches are discarded), so the row falls back to the existing one-click install or install tutorial action instead of showing a working toggle. Reinstalling the CLI restores it without restarting the Host or clearing data manually.
+- Navigation puts Agents directly under Sessions, moves the group-chat settings entry just above Settings without a divider, replaces its Feishu logo with a message-bubble group-chat icon modeled on lucide `messages-square`, and redraws the connector icon as a two-tone unplug shaped after lucide `unplug`.
+- The Agents page no longer shows a connection progress card; connection progress stays only at the bottom of the chat composer.
+- Scheduled-task Cron descriptions now cover the complete accepted 5-field grammar (named months/weekdays, month filters, DOM/DOW OR semantics, lists/ranges/steps and multi-time schedules) while still falling back to the raw expression for expressions that cannot be described naturally.
+- Scheduled-task Message delivery is one multi-select dropdown combining the Bot and every group chat, with a check icon for selected rows instead of checkboxes; the persisted `notify` structure stays compatible with existing jobs.
