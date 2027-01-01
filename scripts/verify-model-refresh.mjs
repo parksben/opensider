@@ -110,6 +110,8 @@ try {
   await oldOne.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => undefined);
 
   writeFileSync(opencodeModelsFile, "refresh/one\nfresh/three\n");
+  // Respect the model picker's 750ms menu-open dedupe before reopening.
+  await sleep(800);
   await modelButton.click();
   const freshOpenCode = panel.locator('[data-model-id="fresh/three"]');
   ok(

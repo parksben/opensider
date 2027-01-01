@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 func rememberTestAgent(id string) {
 	detect.RememberResolved(detect.ResolvedAgent{
 		Profile: detect.AgentProfile{ID: id, Name: id},
-		Command: "/bin/true",
+		Command: os.Args[0],
 	})
 }
 

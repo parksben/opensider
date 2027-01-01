@@ -182,3 +182,70 @@ func keysOf(m map[string]CatalogEntry) []string {
 func jsonUnmarshalForTest(raw []byte, out any) error {
 	return json.Unmarshal(raw, out)
 }
+
+func TestResolvedCacheValidatesExecutableAndCleansPersistedEntries(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	ForgetResolved([]string{"amp-acp"})
+	t.Cleanup(func() { ForgetResolved([]string{"amp-acp"}) })
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(bin, "amp-acp")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if hit := ResolveProfile("amp-acp"); hit == nil || hit.Command != exe {
+		t.Fatalf("initial resolve = %+v, want %s", hit, exe)
+	}
+	if CachedResolved("amp-acp") == nil {
+		t.Fatal("expected cached resolved agent")
+	}
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	if hit := CachedResolved("amp-acp"); hit != nil {
+		t.Fatalf("stale cache survived executable removal: %+v", hit)
+	}
+	raw, err := os.ReadFile(resolvedStorePath())
+	if err == nil && strings.Contains(string(raw), `"amp-acp"`) {
+		t.Fatalf("stale persisted resolved entry survived: %s", raw)
+	}
+	infos, _ := DetectCatalogAgents()
+	for _, info := range infos {
+		if info.ID == "amp-acp" {
+			if info.Installed {
+				t.Fatal("catalog still reports removed agent as installed")
+			}
+			break
+		}
+	}
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if hit := ResolveProfile("amp-acp"); hit == nil || hit.Command != exe {
+		t.Fatalf("reinstalled resolve = %+v, want %s", hit, exe)
+	}
+}
+
+func TestForgetResolvedKeepsUnknownProviders(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(bin, "custom-provider")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	RememberResolved(ResolvedAgent{Profile: AgentProfile{ID: "custom-provider"}, Command: exe})
+	t.Cleanup(func() { ForgetResolved([]string{"custom-provider"}) })
+	ForgetResolved([]string{"amp-acp"})
+	if CachedResolved("custom-provider") == nil {
+		t.Fatal("unknown provider cache entry was removed")
+	}
+}

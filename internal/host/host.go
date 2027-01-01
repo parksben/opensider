@@ -133,6 +133,8 @@ type Host struct {
 	connectSeq         int
 	currentPolicy      protocol.AgentPolicy
 	lastAgents         []protocol.AgentInfo
+	lastAgentsAt       time.Time
+	agentScanMu        sync.Mutex
 	hostState          string
 	pageCommandTimers  map[string]*time.Timer
 	pageCommandSettled map[string]bool
@@ -523,16 +525,53 @@ func (h *Host) sendUIState() {
 	}
 }
 
+const agentScanTTL = 2 * time.Second
+
 func (h *Host) scanAgents() error {
+	h.agentScanMu.Lock()
+	defer h.agentScanMu.Unlock()
+	return h.scanAgentsLocked()
+}
+
+func (h *Host) scanAgentsIfStale() error {
+	h.agentScanMu.Lock()
+	defer h.agentScanMu.Unlock()
+	h.mu.Lock()
+	n := len(h.lastAgents)
+	checkedAt := h.lastAgentsAt
+	h.mu.Unlock()
+	if n > 0 && time.Since(checkedAt) <= agentScanTTL {
+		h.sendAgents()
+		return nil
+	}
+	return h.scanAgentsLocked()
+}
+
+func (h *Host) scanAgentsLocked() error {
 	infos, resolved := detect.DetectCatalogAgents()
+	missing := make([]string, 0)
+	for _, item := range infos {
+		if !item.Installed {
+			missing = append(missing, item.ID)
+		}
+	}
+	detect.ForgetResolved(missing)
 	h.mu.Lock()
 	h.lastAgents = infos
+	h.lastAgentsAt = time.Now()
 	h.mu.Unlock()
 	for _, item := range resolved {
 		detect.RememberResolved(item)
 	}
 	h.sendAgents()
 	return nil
+}
+
+func (h *Host) refreshAgentsAfterConnectFailure() {
+	if err := h.scanAgents(); err != nil {
+		log.Log("agent rescan after connect failure: " + err.Error())
+		h.sendAgents()
+	}
 }
 
 func stopRuntimeList(runtimes []*acpRuntime) {
@@ -708,6 +747,7 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 		resolved = detect.ResolveProfile(providerID)
 	}
 	if resolved == nil {
+		h.refreshAgentsAfterConnectFailure()
 		return fmt.Errorf("Could not find an ACP CLI for %s.", providerID)
 	}
 	if h.connectInvalid(providerID, seq) {
@@ -744,9 +784,11 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	h.sendProgress(2, 6, "spawn", "Starting process")
 	runtime := &acpRuntime{providerID: providerID}
 	if err := h.attachClient(runtime); err != nil {
+		h.refreshAgentsAfterConnectFailure()
 		return h.abortConnect(seq, runtime, err)
 	}
 	if err := runtime.client.Start(); err != nil {
+		h.refreshAgentsAfterConnectFailure()
 		return h.abortConnect(seq, runtime, err)
 	}
 	if h.connectInvalid(providerID, seq) {
@@ -763,6 +805,7 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	h.sendProgress(3, 6, "handshake", "ACP handshake")
 	h.sendProgress(4, 6, "auth", "Signing in")
 	if err := runtime.client.Initialize(); err != nil {
+		h.refreshAgentsAfterConnectFailure()
 		return h.abortConnect(seq, runtime, err)
 	}
 	h.mu.Lock()
@@ -1487,8 +1530,16 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		h.mu.Lock()
 		state := h.hostState
 		n := len(h.lastAgents)
+		checkedAt := h.lastAgentsAt
 		h.mu.Unlock()
-		if n > 0 {
+		if n == 0 || time.Since(checkedAt) > agentScanTTL {
+			if err := h.scanAgentsIfStale(); err != nil {
+				log.Log("agent scan on hello failed: " + err.Error())
+				if n > 0 {
+					h.sendAgents()
+				}
+			}
+		} else {
 			h.sendAgents()
 		}
 		if state != "" && state != "starting" {

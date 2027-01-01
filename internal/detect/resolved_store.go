@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/parksben/opensider/internal/paths"
 )
@@ -18,8 +17,6 @@ type persistedResolvedItem struct {
 type persistedResolvedFile struct {
 	Items map[string]persistedResolvedItem `json:"items"`
 }
-
-var resolvedStoreMu sync.Mutex
 
 func resolvedStorePath() string {
 	return filepath.Join(paths.SidebarHome(), "agent-resolved.json")
@@ -45,22 +42,40 @@ func loadPersistedResolved() map[string]persistedResolvedItem {
 	return out
 }
 
-func rememberResolvedOnDisk(item ResolvedAgent) {
+func rememberResolvedOnDiskLocked(item ResolvedAgent) {
 	id := strings.TrimSpace(item.Profile.ID)
 	if id == "" || strings.TrimSpace(item.Command) == "" {
 		return
 	}
-	resolvedStoreMu.Lock()
-	defer resolvedStoreMu.Unlock()
 	items := loadPersistedResolved()
 	items[id] = persistedResolvedItem{Command: item.Command, Args: append([]string(nil), item.Args...)}
 	_ = writeJSONAtomic(resolvedStorePath(), persistedResolvedFile{Items: items})
 }
 
-func persistedResolvedFor(id string) *ResolvedAgent {
-	resolvedStoreMu.Lock()
+func forgetResolvedOnDiskLocked(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
 	items := loadPersistedResolved()
-	resolvedStoreMu.Unlock()
+	changed := false
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := items[id]; ok {
+			delete(items, id)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	_ = writeJSONAtomic(resolvedStorePath(), persistedResolvedFile{Items: items})
+}
+
+func persistedResolvedForLocked(id string) *ResolvedAgent {
+	items := loadPersistedResolved()
 	saved, ok := items[strings.TrimSpace(id)]
 	if !ok || !isExecutable(saved.Command) {
 		return nil

@@ -254,19 +254,53 @@ func DetectAgents() (infos []protocol.AgentInfo, resolved []ResolvedAgent) {
 	return infosFrom(resolved), resolved
 }
 
-var resolvedCache sync.Map
+var (
+	resolvedCacheMu sync.Mutex
+	resolvedCache   = map[string]ResolvedAgent{}
+)
 
 func RememberResolved(item ResolvedAgent) {
-	resolvedCache.Store(item.Profile.ID, item)
-	rememberResolvedOnDisk(item)
+	id := strings.TrimSpace(item.Profile.ID)
+	if id == "" {
+		return
+	}
+	resolvedCacheMu.Lock()
+	defer resolvedCacheMu.Unlock()
+	resolvedCache[id] = item
+	rememberResolvedOnDiskLocked(item)
 }
 
 func CachedResolved(id string) *ResolvedAgent {
-	if v, ok := resolvedCache.Load(id); ok {
-		item := v.(ResolvedAgent)
-		return &item
+	id = strings.TrimSpace(id)
+	resolvedCacheMu.Lock()
+	defer resolvedCacheMu.Unlock()
+	item, ok := resolvedCache[id]
+	if !ok {
+		return nil
 	}
-	return nil
+	if !isExecutable(item.Command) {
+		delete(resolvedCache, id)
+		forgetResolvedOnDiskLocked([]string{id})
+		return nil
+	}
+	return &item
+}
+
+// ForgetResolved drops cached launch metadata for the given catalog IDs without touching
+// providers that are not part of the catalog.
+func ForgetResolved(ids []string) {
+	clean := make([]string, 0, len(ids))
+	resolvedCacheMu.Lock()
+	defer resolvedCacheMu.Unlock()
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		delete(resolvedCache, id)
+		clean = append(clean, id)
+	}
+	forgetResolvedOnDiskLocked(clean)
 }
 
 func ResolveProfile(id string) *ResolvedAgent {
@@ -281,8 +315,13 @@ func ResolveProfile(id string) *ResolvedAgent {
 		g := GenericProfile(id, id, id, []string{"acp"})
 		profile = &g
 	}
-	if saved := persistedResolvedFor(id); saved != nil {
-		resolvedCache.Store(id, *saved)
+	resolvedCacheMu.Lock()
+	saved := persistedResolvedForLocked(id)
+	if saved != nil {
+		resolvedCache[strings.TrimSpace(id)] = *saved
+	}
+	resolvedCacheMu.Unlock()
+	if saved != nil {
 		return saved
 	}
 	hit := resolveLaunch(*profile, probeTimeout, map[string]bool{})

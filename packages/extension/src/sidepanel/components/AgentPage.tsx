@@ -1,4 +1,4 @@
-import type { AgentInfo, AgentProgress, HostStatusState } from "@shared";
+import type { AgentInfo, HostStatusState } from "@shared";
 import { LoaderCircle, Search } from "lucide-react";
 import { useRef, useState } from "react";
 import { automationText } from "../automation-copy";
@@ -6,7 +6,6 @@ import { hasInstallHelper, isUsableAgent } from "../agent-selection";
 import { nextFrozenAgentOrder, orderAgentsByIds } from "../agent-order";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
-import { progressPercent, progressText } from "../progress-label";
 import { AgentIcon } from "./agent-icons";
 import { IconButton } from "./IconButton";
 import { OverlayScrollArea } from "./OverlayScrollbar";
@@ -17,28 +16,24 @@ export function AgentPage({
   status,
   agents,
   selectedId,
-  progress,
   error,
   scanning,
   installingAgentId,
   onToggleAgent,
   onInstallAgent,
   onOpenTutorial,
-  onCancel,
   onRetry,
 }: {
   locale: Locale;
   status: HostStatusState;
   agents: AgentInfo[];
   selectedId: string;
-  progress?: AgentProgress;
   error?: string;
   scanning?: boolean;
   installingAgentId?: string;
   onToggleAgent: (id: string, enabled: boolean) => Promise<void> | void;
   onInstallAgent: (agent: AgentInfo) => void;
   onOpenTutorial: (agent: AgentInfo) => void;
-  onCancel?: () => void;
   onRetry: () => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
@@ -49,7 +44,6 @@ export function AgentPage({
   frozenOrderRef.current = nextFrozenAgentOrder(frozenOrderRef.current, agents);
   const orderedAgents = orderAgentsByIds(agents, frozenOrderRef.current ?? []);
   const connecting = status === "connecting";
-  const selected = orderedAgents.find((item) => item.id === selectedId);
   const enabledCount = orderedAgents.filter((agent) => isUsableAgent(agent) && !agent.disabled).length;
   const helperAvailable = hasInstallHelper(agents);
   const automationCopy = automationText(locale);
@@ -61,7 +55,7 @@ export function AgentPage({
       .includes(needle);
   });
 
-  if (!connecting && (scanning || agents.length === 0)) {
+  if (scanning || agents.length === 0) {
     return (
       <OverlayScrollArea
         scrollerRef={scrollRef}
@@ -113,39 +107,6 @@ export function AgentPage({
       </div>
       <OverlayScrollArea scrollerRef={scrollRef} wrapperClassName="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-[36rem] flex-col gap-2.5 px-3.5 pb-4">
-          {connecting ? (
-            <div className="flex flex-col gap-2 rounded-xl cs-edge  bg-[var(--panel)] px-3.5 py-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="min-w-0 truncate text-[12.5px] text-[var(--text)]">
-                  {label("setupConnecting").replace("{name}", selected?.name ?? selectedId)}
-                </p>
-                {onCancel ? (
-                  <RippleButton
-                    onClick={onCancel}
-                    className="cs-hover-brass shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--brass)]"
-                  >
-                    {label("cancelConnect")}
-                  </RippleButton>
-                ) : null}
-              </div>
-              {progress ? (
-                <>
-                  <div className="h-1 overflow-hidden rounded-full bg-[var(--panel-2)]">
-                    <div
-                      className="h-full bg-[var(--brass)] transition-[width] duration-300"
-                      style={{ width: `${progressPercent(progress)}%` }}
-                    />
-                  </div>
-                  <p className="min-w-0 truncate text-[11px] text-[var(--muted)]">
-                    {progressText(locale, progress)}
-                  </p>
-                </>
-              ) : (
-                <LoaderCircle size={15} className="animate-spin text-[var(--muted)]" />
-              )}
-            </div>
-          ) : null}
-
           {visibleAgents.length === 0 ? (
             <p className="m-0 px-4 py-8 text-center text-[11.5px] text-[var(--muted)]">{automationCopy.notFound}</p>
           ) : (
