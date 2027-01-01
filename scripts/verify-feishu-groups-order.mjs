@@ -204,7 +204,14 @@ try {
     JSON.stringify(navInfo.labels),
   );
   ok("group settings has no divider and uses the message-bubble icon", navInfo.divider === 0 && navInfo.groupHtml.includes("var(--brass)") && !navInfo.groupHtml.includes("#3370FF"));
-  ok("connectors uses the two-tone unplug icon", navInfo.connectorHtml.includes("var(--brass)") && navInfo.connectorHtml.includes("m19 5 3-3"));
+  ok(
+    "connectors uses the two-tone magnet icon rotated toward upper-right",
+    navInfo.connectorHtml.includes("var(--brass)") &&
+      navInfo.connectorHtml.includes("rotate(180)") &&
+      navInfo.connectorHtml.includes("M2.352 10.648") &&
+      navInfo.connectorHtml.includes("m12 15 4 4") &&
+      navInfo.connectorHtml.includes("m5 8 4 4"),
+  );
   ok(
     "all rail icons match the same visual scale and center",
     navInfo.iconBounds.every(({ w, h, cx, cy }) => w >= 560 && w <= 680 && h >= 560 && h <= 680 && Math.abs(cx - 512) <= 8 && Math.abs(cy - 512) <= 8),
