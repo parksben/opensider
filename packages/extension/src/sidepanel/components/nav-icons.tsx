@@ -33,13 +33,13 @@ export function QuicksNavIcon({ size = 28, className, style }: NavIconProps) {
 export function ConnectorsNavIcon({ size = 28, className, style }: NavIconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 1024 1024" className={className} style={style} aria-hidden="true" focusable="false">
-      <g transform="scale(42.666667)" fill="none" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m19 5 3-3" stroke="currentColor" strokeWidth="1.75" />
-        <path d="m2 22 3-3" stroke="currentColor" strokeWidth="1.75" />
-        <path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" stroke="currentColor" strokeWidth="1.75" />
-        <path d="M7.5 13.5 10 11" stroke="var(--brass)" strokeWidth="1.45" />
-        <path d="M10.5 16.5 13 14" stroke="var(--brass)" strokeWidth="1.45" />
-        <path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z" stroke="currentColor" strokeWidth="1.75" />
+      <g transform="translate(512 512) scale(30.25) translate(-12 -12)" fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m19 5 3-3" stroke="currentColor" strokeWidth="2.05" />
+        <path d="m2 22 3-3" stroke="currentColor" strokeWidth="2.05" />
+        <path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" stroke="currentColor" strokeWidth="2.05" />
+        <path d="M7.5 13.5 10 11" stroke="var(--brass)" strokeWidth="1.8" />
+        <path d="M10.5 16.5 13 14" stroke="var(--brass)" strokeWidth="1.8" />
+        <path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z" stroke="currentColor" strokeWidth="2.05" />
       </g>
     </svg>
   );
@@ -48,10 +48,10 @@ export function ConnectorsNavIcon({ size = 28, className, style }: NavIconProps)
 export function GroupChatsNavIcon({ size = 28, className, style }: NavIconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 1024 1024" className={className} style={style} aria-hidden="true" focusable="false">
-      <g transform="scale(42.666667)" fill="none" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" stroke="currentColor" strokeWidth="1.75" />
-        <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" stroke="currentColor" strokeWidth="1.75" />
-        <path d="M6.3 6.2h4.8M6.3 9.1h2.8" stroke="var(--brass)" strokeWidth="1.4" />
+      <g transform="translate(512 512) scale(30.25) translate(-12 -12)" fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" stroke="currentColor" strokeWidth="2.05" />
+        <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" stroke="currentColor" strokeWidth="2.05" />
+        <path d="M6.3 6.2h4.8M6.3 9.1h2.8" stroke="var(--brass)" strokeWidth="1.6" />
       </g>
     </svg>
   );

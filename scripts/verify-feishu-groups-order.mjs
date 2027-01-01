@@ -182,6 +182,16 @@ try {
       divider: nav.querySelectorAll(':scope > div[aria-hidden][class*="h-px"]').length,
       groupHtml: buttons.find((button) => button.getAttribute("aria-label") === "Group chat settings")?.innerHTML ?? "",
       connectorHtml: buttons.find((button) => button.getAttribute("aria-label") === "Connectors")?.innerHTML ?? "",
+      iconBounds: buttons.map((button) => {
+        const box = button.querySelector("svg")?.getBBox();
+        return {
+          label: button.getAttribute("aria-label") ?? "",
+          w: box?.width ?? 0,
+          h: box?.height ?? 0,
+          cx: box ? box.x + box.width / 2 : 0,
+          cy: box ? box.y + box.height / 2 : 0,
+        };
+      }),
     };
   });
   const settingsIndex = navInfo.labels.findIndex((label) => /Settings/.test(label));
@@ -195,6 +205,11 @@ try {
   );
   ok("group settings has no divider and uses the message-bubble icon", navInfo.divider === 0 && navInfo.groupHtml.includes("var(--brass)") && !navInfo.groupHtml.includes("#3370FF"));
   ok("connectors uses the two-tone unplug icon", navInfo.connectorHtml.includes("var(--brass)") && navInfo.connectorHtml.includes("m19 5 3-3"));
+  ok(
+    "all rail icons match the same visual scale and center",
+    navInfo.iconBounds.every(({ w, h, cx, cy }) => w >= 560 && w <= 680 && h >= 560 && h <= 680 && Math.abs(cx - 512) <= 8 && Math.abs(cy - 512) <= 8),
+    JSON.stringify(navInfo.iconBounds),
+  );
   await groupsButton.click();
 
   const cardOrder = () =>
