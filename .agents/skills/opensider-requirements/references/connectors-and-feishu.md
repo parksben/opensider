@@ -185,6 +185,8 @@
 - **会话删除只解除会话绑定，不解散飞书群聊**：在会话列表删除存在飞书群聊绑定的会话时，不调用解散群接口，群聊与机器人仍保留在飞书中。
 - **群聊自动转为外部群并保留响应配置**：原会话绑定的群聊原地转为 `external` 外部群绑定（会话 ID 改为 `feishu-group-<chatId>`），保留群名、成员信息以及「是否响应 @所有人」「是否响应其他用户」配置；群聊继续展示在「群聊设置」中，两项配置仍可修改，后续群消息按外部群会话处理。
 - **清理旧会话 journal 避免回绑**：解绑时清掉已删除会话对应的飞书 journal，避免定时群同步的自愈逻辑把外部群绑定重新绑回已删除会话，也不把旧会话上下文带入后续群聊。
+- **删除孤立群会话也要清理 journal**：删除 `feishu-group-<chatId>` 会话时，即使当前面板状态里已找不到对应绑定，也要按 session id 清理遗留 journal；无绑定的 `feishu.unbind` 同样清理 journal。
+- **journal 派生会话必须遵守删除墓碑**：会话被删除后，`connectors.state`、`feishu.message`、`connectors.feishuReplay` 等 replay/journal 路径都不能用删除前（`createdAt <= deletedAt`）的消息重新创建或合并回该会话；只有删除之后的新消息才可创建新的外部群会话。Host 不再把无绑定对应的孤立 `feishu-group-*` journal 当作普通面板 journal 广播，活跃绑定的 journal 恢复与飞书主会话不受影响。
 
 ## 飞书主会话不支持重命名（2026-12-28）
 

@@ -225,6 +225,7 @@
 - Daemon `feishu.unbind` uses the helper, saves state, clears the old session journal, and broadcasts `feishu.binding` (detached) instead of `feishu.binding.removed`; host fallback applies the same helper/state/journal cleanup and returns the detached binding.
 - UI: add `feishu-detach.ts` (`detachFeishuBinding`) and use it in `deleteSession` so the optimistic local `connectorsData` keeps the group card as an external binding with its response toggles intact.
 - Tests cover session-bound and existing external bindings: conversion preserves response config, clears session routing fields/journal, and `repairExternalBindingsLocked` no longer reattaches the detached group to the deleted session.
+- Follow-up for orphan journal resurrection: `deleteSession` sends `feishu.unbind` for `feishu-group-*` even when no local binding exists; daemon `unbind` and Host fallback clear the supplied `sessionId` journal when no binding is found; Host `sendConnectorsState` skips unreferenced `feishu-group-*` journals in the generic journal loop; panel `handleConnectorsState`/`appendFeishuJournalMessage` filter journal messages at or before the tombstone time so only newer events can recreate an external group session.
 
 ## Feishu chat button spinner and remove success notice dialog (2026-12-28 continued)
 
