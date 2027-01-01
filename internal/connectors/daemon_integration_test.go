@@ -1117,3 +1117,57 @@ func TestUnbindKeepsExternalBindingConfig(t *testing.T) {
 		t.Fatalf("external session journal should be cleared: %v", err)
 	}
 }
+
+func TestUnbindWithoutBindingClearsOrphanJournal(t *testing.T) {
+	setupTestHome(t)
+	if err := SaveFeishuState(&FeishuState{
+		Bindings: map[string]*FeishuBinding{
+			"oc_keep": {
+				ChatID:    "oc_keep",
+				SessionID: "session-keep",
+				Origin:    "session",
+				CreatedAt: 100,
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	orphan := feishuGroupSessionID("oc_orphan")
+	if err := AppendJournal(orphan, JournalEvent{
+		Type:      "message",
+		ID:        "m1",
+		Role:      "user",
+		Text:      "old message",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendJournal("session-keep", JournalEvent{
+		Type:      "message",
+		ID:        "m2",
+		Role:      "user",
+		Text:      "keep me",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	payload, _ := json.Marshal(map[string]string{"sessionId": orphan, "chatId": "oc_orphan"})
+	resp := d.handleIPC(IPCMessage{Event: "feishu.unbind", Payload: payload})
+	if !resp.OK || resp.Error != "" {
+		t.Fatalf("unbind without binding failed: %#v", resp)
+	}
+	if _, err := os.Stat(journalPath(orphan)); !os.IsNotExist(err) {
+		t.Fatalf("orphan session journal should be cleared: %v", err)
+	}
+	if _, err := os.Stat(journalPath("session-keep")); err != nil {
+		t.Fatalf("unrelated session journal should be kept: %v", err)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if BindingByChat(state, "oc_keep") == nil {
+		t.Fatal("unrelated binding should be preserved")
+	}
+}

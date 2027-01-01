@@ -1118,6 +1118,11 @@ func (d *Daemon) unbind(sessionID, chatID string) (*FeishuBinding, error) {
 	}
 	if binding == nil {
 		if chatID != "" {
+			if sessionID = strings.TrimSpace(sessionID); sessionID != "" {
+				if err := ClearJournal(sessionID); err != nil {
+					log.Log("connectors: clear orphan journal failed: " + err.Error())
+				}
+			}
 			return nil, nil
 		}
 		return nil, errors.New("binding not found")

@@ -356,33 +356,7 @@ func (h *Host) sendConnectorsState() {
 	if snapshot, err := h.connectorDaemonCall("feishu.queuedSnapshot", nil, 3*time.Second); err == nil {
 		queues = snapshot
 	}
-	journals := map[string][]connectors.JournalEvent{}
-	if events, err := connectors.ReadJournal(connectors.FeishuMainSessionID); err == nil && len(events) > 0 {
-		journals[connectors.FeishuMainSessionID] = events
-	}
-	if state != nil {
-		for _, binding := range state.Bindings {
-			if binding == nil || binding.SessionID == "" {
-				continue
-			}
-			if events, err := connectors.ReadJournal(binding.SessionID); err == nil && len(events) > 0 {
-				journals[binding.SessionID] = events
-			}
-		}
-	}
-	// Panel-only conversations journal into the same directory; include them so a reopened
-	// panel can rebuild history from the authoritative journal.
-	for _, sessionID := range connectors.JournalSessionIDs() {
-		if sessionID == connectors.FeishuMainSessionID {
-			continue
-		}
-		if _, ok := journals[sessionID]; ok {
-			continue
-		}
-		if events, err := connectors.ReadJournal(sessionID); err == nil && len(events) > 0 {
-			journals[sessionID] = events
-		}
-	}
+	journals := connectorJournals(state)
 	h.connectorMu.Lock()
 	onboarding := cloneMap(h.connectorOnboarding)
 	daemonStatus := cloneMap(h.connectorDaemonStatus)
@@ -402,6 +376,39 @@ func (h *Host) sendConnectorsState() {
 		"onboarding": onboarding,
 		"daemon":     daemonStatus,
 	})
+}
+
+func connectorJournals(state *connectors.FeishuState) map[string][]connectors.JournalEvent {
+	journals := map[string][]connectors.JournalEvent{}
+	if events, err := connectors.ReadJournal(connectors.FeishuMainSessionID); err == nil && len(events) > 0 {
+		journals[connectors.FeishuMainSessionID] = events
+	}
+	if state != nil {
+		for _, binding := range state.Bindings {
+			if binding == nil || binding.SessionID == "" {
+				continue
+			}
+			if events, err := connectors.ReadJournal(binding.SessionID); err == nil && len(events) > 0 {
+				journals[binding.SessionID] = events
+			}
+		}
+	}
+	// Panel-only conversations journal into the same directory; include them so a reopened
+	// panel can rebuild history from the authoritative journal. External Feishu group
+	// sessions are covered only by their active bindings above; an orphaned
+	// feishu-group-* journal must never rebuild a deleted session.
+	for _, sessionID := range connectors.JournalSessionIDs() {
+		if sessionID == connectors.FeishuMainSessionID || strings.HasPrefix(sessionID, "feishu-group-") {
+			continue
+		}
+		if _, ok := journals[sessionID]; ok {
+			continue
+		}
+		if events, err := connectors.ReadJournal(sessionID); err == nil && len(events) > 0 {
+			journals[sessionID] = events
+		}
+	}
+	return journals
 }
 
 func feishuEnabledConfigured(store *connectors.Store) bool {
@@ -665,7 +672,15 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 							data = map[string]any{"binding": b, "detached": true}
 							err = nil
 						}
+					} else if sessionID != "" {
+						_ = connectors.ClearJournal(sessionID)
+						data = map[string]any{"detached": true}
+						err = nil
 					}
+				} else if sessionID != "" {
+					_ = connectors.ClearJournal(sessionID)
+					data = map[string]any{"detached": true}
+					err = nil
 				}
 			}
 		}
