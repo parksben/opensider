@@ -8,7 +8,7 @@ import type {
   AutomationState,
   HostToExt,
 } from "@shared";
-import { ChevronDown, Hash, LoaderCircle, Plus, Save } from "lucide-react";
+import { Bot, Check, ChevronDown, Hash, LoaderCircle, Plus, Save, Users } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DEFAULT_REGULAR_SCHEDULE,
@@ -65,7 +65,6 @@ type CronFormState = {
   modelId: string;
   workspace: string;
   notifyBot: boolean;
-  notifyGroups: boolean;
   notifyGroupIds: string[];
 };
 
@@ -148,65 +147,121 @@ function SelectField({
   );
 }
 
-function GroupMultiSelect({
+function DeliveryMultiSelect({
+  botLabel,
   options,
-  selected,
-  onChange,
+  botSelected,
+  selectedGroups,
+  onChangeBot,
+  onChangeGroups,
   placeholder,
+  noGroupsLabel,
 }: {
+  botLabel: string;
   options: Array<{ chatId: string; name: string }>;
-  selected: string[];
-  onChange: (next: string[]) => void;
+  botSelected: boolean;
+  selectedGroups: string[];
+  onChangeBot: () => void;
+  onChangeGroups: (next: string[]) => void;
   placeholder: string;
+  noGroupsLabel: string;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
     document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
-  const selectedSet = new Set(selected);
-  const selectedNames = options.filter((option) => selectedSet.has(option.chatId)).map((option) => option.name);
+  const selectedSet = new Set(selectedGroups);
+  const selectedLabels = [
+    ...(botSelected ? [botLabel] : []),
+    ...options.filter((option) => selectedSet.has(option.chatId)).map((option) => option.name),
+  ];
+  const toggleGroup = (chatId: string) => {
+    const next = new Set(selectedGroups);
+    if (next.has(chatId)) next.delete(chatId);
+    else next.add(chatId);
+    onChangeGroups([...next]);
+  };
+  const rowCls = "flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[12px] text-[var(--text)] hover:bg-[var(--hover)]";
+  const checkSlot = (selected: boolean) =>
+    selected ? (
+      <Check size={13} aria-hidden className="shrink-0 text-[var(--brass)]" />
+    ) : (
+      <span aria-hidden className="h-[13px] w-[13px] shrink-0" />
+    );
   return (
-    <div ref={rootRef} className="relative min-w-0">
+    <div ref={rootRef} className="relative min-w-0" data-delivery-multiselect-open={open ? "true" : undefined}>
       <button
+        ref={triggerRef}
         type="button"
         role="combobox"
+        aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={placeholder}
         onClick={() => setOpen((value) => !value)}
         className={`${inputCls} flex items-center justify-between gap-2 text-left`}
       >
-        <span className={`min-w-0 truncate ${selectedNames.length > 0 ? "" : "text-[var(--muted)]"}`}>
-          {selectedNames.length > 0 ? selectedNames.join(", ") : placeholder}
+        <span className={`min-w-0 truncate ${selectedLabels.length > 0 ? "" : "text-[var(--muted)]"}`}>
+          {selectedLabels.length > 0 ? selectedLabels.join(", ") : placeholder}
         </span>
         <ChevronDown size={13} aria-hidden className="shrink-0 text-[var(--muted)]" />
       </button>
       {open ? (
-        <div className="absolute bottom-full left-0 z-[80] mb-1.5 flex max-h-36 w-full flex-col gap-0.5 overflow-y-auto rounded-lg cs-edge bg-[var(--panel)] p-1 shadow-xl">
-          {options.map((group) => (
-            <label
-              key={group.chatId}
-              className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[12px] text-[var(--text)] hover:bg-[var(--hover)]"
-            >
-              <input
-                type="checkbox"
-                checked={selectedSet.has(group.chatId)}
-                onChange={(event) => {
-                  const next = new Set(selected);
-                  if (event.target.checked) next.add(group.chatId);
-                  else next.delete(group.chatId);
-                  onChange([...next]);
-                }}
-                className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
-              />
-              <span className="min-w-0 truncate" title={group.name}>{group.name}</span>
-            </label>
-          ))}
+        <div
+          role="listbox"
+          aria-multiselectable="true"
+          aria-label={placeholder}
+          className="absolute bottom-full left-0 z-[80] mb-1.5 flex max-h-44 w-full flex-col gap-0.5 overflow-y-auto rounded-lg cs-edge bg-[var(--panel)] p-1 shadow-xl"
+        >
+          <button
+            type="button"
+            role="option"
+            aria-selected={botSelected}
+            data-delivery-option="bot"
+            onClick={onChangeBot}
+            className={rowCls}
+          >
+            <Bot size={13} aria-hidden className="shrink-0 text-[var(--muted)]" />
+            <span className="min-w-0 flex-1 truncate">{botLabel}</span>
+            {checkSlot(botSelected)}
+          </button>
+          {options.map((group) => {
+            const selected = selectedSet.has(group.chatId);
+            return (
+              <button
+                key={group.chatId}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                data-delivery-option={group.chatId}
+                onClick={() => toggleGroup(group.chatId)}
+                className={rowCls}
+              >
+                <Users size={13} aria-hidden className="shrink-0 text-[var(--muted)]" />
+                <span className="min-w-0 flex-1 truncate" title={group.name}>{group.name}</span>
+                {checkSlot(selected)}
+              </button>
+            );
+          })}
+          {options.length === 0 ? (
+            <p className="m-0 px-1.5 py-1 text-[11px] text-[var(--muted)]">{noGroupsLabel}</p>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -298,7 +353,6 @@ function CronFormModal({
         modelId: recentModel || recentModelFor(providerId, meta),
         workspace: meta.workspace || "",
         notifyBot: true,
-        notifyGroups: false,
         notifyGroupIds: [],
       };
     }
@@ -327,7 +381,6 @@ function CronFormModal({
       modelId,
       workspace: job.workspace || meta.workspace || "",
       notifyBot: job.notify?.bot !== false,
-      notifyGroups: job.notify?.groups === true,
       notifyGroupIds: job.notify?.groupChatIds ?? [],
     };
   });
@@ -470,6 +523,7 @@ function CronFormModal({
         return;
       }
     }
+    const preservedNotify = !meta.feishuEnabled && job?.notify ? { ...job.notify } : undefined;
     const payload: AutomationCronJobInput = {
       id: job?.id,
       name: form.name.trim(),
@@ -481,10 +535,10 @@ function CronFormModal({
       providerId: form.providerId,
       modelId: form.modelId.trim(),
       workspace: form.workspace.trim(),
-      notify: {
+      notify: preservedNotify ?? {
         bot: form.notifyBot,
-        groups: form.notifyGroups,
-        groupChatIds: form.notifyGroups ? form.notifyGroupIds : [],
+        groups: form.notifyGroupIds.length > 0,
+        groupChatIds: form.notifyGroupIds,
       },
     };
     setSaving(true);
@@ -766,38 +820,16 @@ function CronFormModal({
         {meta.feishuEnabled ? (
           <div className={fieldCls}>
             <span className="truncate">{text.messageDelivery}</span>
-            <div className="grid grid-cols-2 gap-2">
-              <label className={`${inputCls} flex cursor-pointer items-center gap-2`}>
-                <input
-                  type="checkbox"
-                  checked={form.notifyBot}
-                  onChange={(event) => setForm((current) => ({ ...current, notifyBot: event.target.checked }))}
-                  className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
-                />
-                <span className="min-w-0 truncate">{text.notifyBot}</span>
-              </label>
-              <label className={`${inputCls} flex cursor-pointer items-center gap-2`}>
-                <input
-                  type="checkbox"
-                  checked={form.notifyGroups}
-                  onChange={(event) => setForm((current) => ({ ...current, notifyGroups: event.target.checked }))}
-                  className="h-3.5 w-3.5 shrink-0 accent-[var(--brass)]"
-                />
-                <span className="min-w-0 truncate">{text.notifyGroupChats}</span>
-              </label>
-            </div>
-            {form.notifyGroups ? (
-              groupOptions.length === 0 ? (
-                <p className="m-0 text-[11px] text-[var(--muted)]">{text.notifyNoGroups}</p>
-              ) : (
-                <GroupMultiSelect
-                  options={groupOptions}
-                  selected={form.notifyGroupIds}
-                  onChange={(next) => setForm((current) => ({ ...current, notifyGroupIds: next }))}
-                  placeholder={text.notifyGroupChats}
-                />
-              )
-            ) : null}
+            <DeliveryMultiSelect
+              botLabel={text.notifyBot}
+              options={groupOptions}
+              botSelected={form.notifyBot}
+              selectedGroups={form.notifyGroupIds}
+              onChangeBot={() => setForm((current) => ({ ...current, notifyBot: !current.notifyBot }))}
+              onChangeGroups={(next) => setForm((current) => ({ ...current, notifyGroupIds: next }))}
+              placeholder={text.messageDelivery}
+              noGroupsLabel={text.notifyNoGroups}
+            />
           </div>
         ) : null}
       </OverlayScrollArea>

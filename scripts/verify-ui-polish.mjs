@@ -441,43 +441,52 @@ try {
     cronCardText.replace(/\s+/g, " ").slice(0, 160),
   );
 
-  // 5c. Message delivery form: shown only when Feishu is enabled; Bot defaults checked
-  // and multiple bot group chats can be selected and persisted.
+  // 5c. Message delivery form: shown only when Feishu is enabled; one multi-select
+  // dropdown combines Bot and every group chat with check icons instead of checkboxes.
   await cronCard.hover();
   await cronCard.locator("[data-card-actions]").getByRole("button", { name: "Edit" }).click();
   const cronDialog = panel.getByRole("dialog");
   await cronDialog.waitFor({ state: "visible", timeout: 10_000 });
   const deliveryVisible = (await cronDialog.getByText("Message delivery", { exact: true }).count()) > 0;
   if (feishuEnabled) {
-    ok("Feishu enabled shows the message delivery form", deliveryVisible);
+    const deliveryTrigger = cronDialog.getByRole("combobox", { name: "Message delivery" });
+    ok(
+      "Feishu enabled shows the unified message delivery multi-select",
+      deliveryVisible &&
+        (await deliveryTrigger.count()) === 1 &&
+        (await cronDialog.getByRole("checkbox").count()) === 0,
+    );
     const deliveryBelowPrompt = await cronDialog.evaluate((dialog) => {
       const prompt = dialog.querySelector("textarea");
       const label = [...dialog.querySelectorAll("span")].find((span) => span.textContent?.trim() === "Message delivery");
       return Boolean(prompt && label && label.getBoundingClientRect().top > prompt.getBoundingClientRect().bottom);
     });
     ok("message delivery is the last form field", deliveryBelowPrompt);
-    const botBox = cronDialog.getByRole("checkbox", { name: "Bot" });
-    const groupsBox = cronDialog.getByRole("checkbox", { name: "Group chats" });
-    ok("the bot notification is checked by default", await botBox.isChecked());
-    ok("group chats are unchecked by default", !(await groupsBox.isChecked()));
-    await groupsBox.check();
-    const groupTrigger = cronDialog.getByRole("combobox", { name: "Group chats" });
-    await groupTrigger.waitFor({ state: "visible", timeout: 5_000 });
+    ok("delivery trigger defaults to bot", (await deliveryTrigger.innerText()).includes("Bot"));
+    await deliveryTrigger.click();
+    const botOption = cronDialog.getByRole("option", { name: "Bot" });
+    const opsOption = cronDialog.getByRole("option", { name: "Ops Group" });
+    const designOption = cronDialog.getByRole("option", { name: "Design Group" });
     ok(
-      "checking group chats shows a compact dropdown trigger",
-      (await groupTrigger.count()) === 1 &&
-        (await cronDialog.getByRole("checkbox", { name: "Ops Group" }).count()) === 0,
+      "opening the delivery dropdown lists the bot and groups with bot preselected",
+      (await botOption.count()) === 1 &&
+        (await opsOption.count()) === 1 &&
+        (await designOption.count()) === 1 &&
+        (await botOption.getAttribute("aria-selected")) === "true" &&
+        (await opsOption.getAttribute("aria-selected")) === "false" &&
+        (await designOption.getAttribute("aria-selected")) === "false",
     );
-    await groupTrigger.click();
-    const opsBox = cronDialog.getByRole("checkbox", { name: "Ops Group" });
-    const designBox = cronDialog.getByRole("checkbox", { name: "Design Group" });
+    await opsOption.click();
+    await designOption.click();
     ok(
-      "opening the group dropdown lists the bot's groups",
-      (await opsBox.count()) === 1 && (await designBox.count()) === 1,
+      "selecting delivery rows shows check icons and updates aria-selected",
+      (await opsOption.getAttribute("aria-selected")) === "true" &&
+        (await designOption.getAttribute("aria-selected")) === "true" &&
+        (await opsOption.locator("svg.lucide-check").count()) === 1 &&
+        (await designOption.locator("svg.lucide-check").count()) === 1 &&
+        (await botOption.locator("svg.lucide-check").count()) === 1,
     );
-    await opsBox.check();
-    await designBox.check();
-    await groupTrigger.click();
+    await deliveryTrigger.click();
     await cronDialog.getByRole("button", { name: "Save" }).click();
     await cronDialog.waitFor({ state: "hidden", timeout: 10_000 });
     const savedCrons = JSON.parse(readFileSync(join(sandbox.home, ".opensider", "automation", "crons.json"), "utf8"));
@@ -492,21 +501,32 @@ try {
     await cronCard.hover();
     await cronCard.locator("[data-card-actions]").getByRole("button", { name: "Edit" }).click();
     await cronDialog.waitFor({ state: "visible", timeout: 10_000 });
-    const reopenedTrigger = cronDialog.getByRole("combobox", { name: "Group chats" });
+    const reopenedTrigger = cronDialog.getByRole("combobox", { name: "Message delivery" });
     const reopenedTriggerText = await reopenedTrigger.innerText();
     ok(
       "reopening keeps the saved notification selection",
-      (await cronDialog.getByRole("checkbox", { name: "Bot" }).isChecked()) &&
-        (await cronDialog.getByRole("checkbox", { name: "Group chats" }).isChecked()) &&
+      reopenedTriggerText.includes("Bot") &&
         reopenedTriggerText.includes("Ops Group") &&
         reopenedTriggerText.includes("Design Group") &&
-        (await cronDialog.getByRole("checkbox", { name: "Ops Group" }).count()) === 0,
+        (await cronDialog.getByRole("checkbox").count()) === 0,
     );
     await reopenedTrigger.click();
+    const reopenedBot = cronDialog.getByRole("option", { name: "Bot" });
+    const reopenedOps = cronDialog.getByRole("option", { name: "Ops Group" });
+    const reopenedDesign = cronDialog.getByRole("option", { name: "Design Group" });
     ok(
-      "reopened dropdown shows the saved group checks",
-      (await cronDialog.getByRole("checkbox", { name: "Ops Group" }).isChecked()) &&
-        (await cronDialog.getByRole("checkbox", { name: "Design Group" }).isChecked()),
+      "reopened dropdown shows the saved check states",
+      (await reopenedBot.getAttribute("aria-selected")) === "true" &&
+        (await reopenedOps.getAttribute("aria-selected")) === "true" &&
+        (await reopenedDesign.getAttribute("aria-selected")) === "true" &&
+        (await reopenedOps.locator("svg.lucide-check").count()) === 1 &&
+        (await reopenedDesign.locator("svg.lucide-check").count()) === 1,
+    );
+    await panel.keyboard.press("Escape");
+    await cronDialog.getByRole("listbox").waitFor({ state: "hidden", timeout: 5_000 });
+    ok(
+      "Escape closes the delivery dropdown without closing the form",
+      await cronDialog.isVisible() && (await reopenedTrigger.getAttribute("aria-expanded")) === "false",
     );
     await panel.keyboard.press("Escape");
     await cronDialog.waitFor({ state: "hidden", timeout: 10_000 });

@@ -60,6 +60,23 @@ const COPY = {
     cronMonthlyAt: "Monthly on day {day} at {time}",
     cronMonthlyDaysAt: "Monthly on days {days} at {time}",
     cronCustom: "Custom schedule: {cron}",
+    cronSentence: "{time} {days}{months}",
+    cronCadenceSentence: "{cadence} {days}{months}",
+    cronEveryDayScope: "every day",
+    cronWeekdayScope: "on {days}",
+    cronMonthDayScope: "on day {days}",
+    cronMonthDaysScope: "on days {days}",
+    cronDayOrWeekdayScope: "on day {monthDays} or {weekdays}",
+    cronDaysOrWeekdayScope: "on days {monthDays} or {weekdays}",
+    cronInMonthsScope: "in {months}",
+    cronAtTimes: "at {times}",
+    cronCadenceEveryMinute: "every minute",
+    cronCadenceEveryMinutes: "every {n} minutes",
+    cronCadenceEveryHour: "every hour",
+    cronCadenceEveryHours: "every {n} hours",
+    cronHourlyAtMinutes: "every hour at minute {minutes}",
+    cronEveryHoursAtMinute: "every {n} hours at minute {minutes}",
+    cronRange: "{start} through {end}",
     weeks: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     onceAt: "Date and time",
     prompt: "Task prompt",
@@ -208,6 +225,23 @@ const COPY = {
     cronMonthlyAt: "每月 {days} 日 {time} 执行",
     cronMonthlyDaysAt: "每月 {days} 日 {time} 执行",
     cronCustom: "自定义周期：{cron}",
+    cronSentence: "{months}{days} {time} 执行",
+    cronCadenceSentence: "{months}{days}，{cadence}执行",
+    cronEveryDayScope: "每天",
+    cronWeekdayScope: "每{days}",
+    cronMonthDayScope: "每月 {days} 日",
+    cronMonthDaysScope: "每月 {days} 日",
+    cronDayOrWeekdayScope: "每月 {monthDays} 日或每{weekdays}",
+    cronDaysOrWeekdayScope: "每月 {monthDays} 日或每{weekdays}",
+    cronInMonthsScope: "在{months}",
+    cronAtTimes: "{times}",
+    cronCadenceEveryMinute: "每分钟",
+    cronCadenceEveryMinutes: "每隔 {n} 分钟",
+    cronCadenceEveryHour: "每小时",
+    cronCadenceEveryHours: "每隔 {n} 小时",
+    cronHourlyAtMinutes: "每小时 {minutes} 分",
+    cronEveryHoursAtMinute: "每隔 {n} 小时 {minutes} 分",
+    cronRange: "{start}至{end}",
     weeks: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
     onceAt: "执行时间",
     prompt: "任务内容",
@@ -330,22 +364,29 @@ function parseCronAtom(raw: string, names?: Record<string, number>): number | nu
   return Number.isFinite(value) ? value : null;
 }
 
-function parseCronField(field: string, min: number, max: number, names?: Record<string, number>): boolean {
-  if (!field) return false;
-  let matched = false;
+type ExpandedCronField = { values: number[]; wildcard: boolean };
+
+function expandCronField(
+  field: string,
+  min: number,
+  max: number,
+  names?: Record<string, number>,
+): ExpandedCronField | null {
+  if (!field) return null;
+  const seen = new Set<number>();
   for (const part of field.split(",")) {
-    if (!part) return false;
+    if (!part) return null;
     let base = part;
     let step = 1;
     const slash = part.indexOf("/");
     if (slash >= 0) {
       base = part.slice(0, slash);
       const rawStep = part.slice(slash + 1);
-      if (!/^\d+$/.test(rawStep)) return false;
+      if (!/^\d+$/.test(rawStep)) return null;
       step = Number(rawStep);
-      if (!Number.isSafeInteger(step) || step <= 0) return false;
+      if (!Number.isSafeInteger(step) || step <= 0) return null;
     }
-    if (!base) return false;
+    if (!base) return null;
     let start: number;
     let end: number;
     if (base === "*") {
@@ -353,28 +394,38 @@ function parseCronField(field: string, min: number, max: number, names?: Record<
       end = max;
     } else if (base.includes("-")) {
       const bounds = base.split("-");
-      if (bounds.length !== 2) return false;
+      if (bounds.length !== 2) return null;
       const a = parseCronAtom(bounds[0], names);
       const b = parseCronAtom(bounds[1], names);
-      if (a === null || b === null || a < min || b > max || a > b) return false;
+      if (a === null || b === null || a < min || b > max || a > b) return null;
       start = a;
       end = b;
     } else {
       const value = parseCronAtom(base, names);
-      if (value === null || value < min || value > max) return false;
+      if (value === null || value < min || value > max) return null;
       start = value;
       end = slash >= 0 ? max : value;
     }
-    if (start <= end) matched = true;
+    for (let value = start; value <= end; value += step) seen.add(value);
   }
-  return matched;
+  if (seen.size === 0) return null;
+  return {
+    values: [...seen].sort((a, b) => a - b),
+    wildcard: field === "*",
+  };
 }
 
-/**
- * Validate a 5-field cron expression with the same grammar as the Go parser in
- * internal/automation/cron.go before inspecting or describing it.
- */
-export function validateCronExpression(cron: string | undefined): string | null {
+type ParsedCron = {
+  normalized: string;
+  fields: string[];
+  minutes: ExpandedCronField;
+  hours: ExpandedCronField;
+  daysOfMonth: ExpandedCronField;
+  months: ExpandedCronField;
+  weekdays: ExpandedCronField;
+};
+
+function parseCronExpression(cron: string | undefined): ParsedCron | null {
   const fields = (cron ?? "").trim().split(/\s+/);
   if (fields.length !== 5 || fields.some((field) => !field)) return null;
   const checks: Array<[string, number, number, Record<string, number>?]> = [
@@ -384,10 +435,34 @@ export function validateCronExpression(cron: string | undefined): string | null 
     [fields[3], 1, 12, MONTH_NAMES],
     [fields[4], 0, 7, WEEKDAY_NAMES],
   ];
+  const expanded: ExpandedCronField[] = [];
   for (const [field, min, max, names] of checks) {
-    if (!parseCronField(field, min, max, names)) return null;
+    const parsed = expandCronField(field, min, max, names);
+    if (!parsed) return null;
+    expanded.push(parsed);
   }
-  return fields.join(" ");
+  const [minutes, hours, daysOfMonth, months, rawWeekdays] = expanded;
+  const weekdays = {
+    wildcard: rawWeekdays.wildcard,
+    values: [...new Set(rawWeekdays.values.map((day) => (day === 7 ? 0 : day)))].sort((a, b) => a - b),
+  };
+  return {
+    normalized: fields.join(" "),
+    fields,
+    minutes,
+    hours,
+    daysOfMonth,
+    months,
+    weekdays,
+  };
+}
+
+/**
+ * Validate a 5-field cron expression with the same grammar as the Go parser in
+ * internal/automation/cron.go before inspecting or describing it.
+ */
+export function validateCronExpression(cron: string | undefined): string | null {
+  return parseCronExpression(cron)?.normalized ?? null;
 }
 
 export type RegularFrequency = "minutes" | "hours" | "daily" | "weekly" | "monthly";
@@ -495,101 +570,192 @@ function formatTime(hour: number, minute: number): string {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
-function expandNumericList(field: string, min: number, max: number): number[] | null {
-  const values: number[] = [];
-  for (const part of field.split(",")) {
-    if (!part) return null;
-    if (part.includes("-")) {
-      const bounds = part.split("-");
-      if (bounds.length !== 2) return null;
-      const start = parsePlainInt(bounds[0], min, max);
-      const end = parsePlainInt(bounds[1], min, max);
-      if (start === null || end === null || start > end) return null;
-      for (let value = start; value <= end; value += 1) values.push(value);
-    } else {
-      const value = parsePlainInt(part, min, max);
-      if (value === null) return null;
-      values.push(value);
-    }
-  }
-  return values.length ? values : null;
+function formatValueList(labels: string[], locale: Locale): string {
+  return labels.join(locale === "zh" ? "、" : ", ");
 }
 
-function formatWeekdays(rawField: string, locale: Locale): string | null {
-  const raw = expandNumericList(rawField, 0, 7);
-  if (!raw) return null;
-  const set = new Set(raw.map((day) => (day === 7 ? 0 : day)));
+function formatMonthName(month: number, locale: Locale): string {
+  if (locale === "zh") return `${month}月`;
+  const formatter = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
+  return formatter.format(new Date(Date.UTC(2026, month - 1, 1)));
+}
+
+function formatWeekdays(values: number[], locale: Locale, text: AutomationText): string | null {
+  const set = new Set(values.map((day) => (day === 7 ? 0 : day)));
   const days = REGULAR_WEEKDAYS.filter((day) => set.has(day));
   if (!days.length) return null;
-  const text = automationText(locale);
   const label = (day: number) => text.weeks[REGULAR_WEEKDAYS.indexOf(day as (typeof REGULAR_WEEKDAYS)[number])];
   if (days.length === 1) return label(days[0]);
   const positions = days.map((day) => REGULAR_WEEKDAYS.indexOf(day as (typeof REGULAR_WEEKDAYS)[number]));
   const contiguous = positions.every((position, index) => index === 0 || position === positions[index - 1] + 1);
   if (contiguous && days.length >= 3) {
-    return locale === "zh"
-      ? `${label(days[0])}至${label(days[days.length - 1])}`
-      : `${label(days[0])} through ${label(days[days.length - 1])}`;
+    return text.cronRange.replace("{start}", label(days[0])).replace("{end}", label(days[days.length - 1]));
   }
-  return days.map(label).join(locale === "zh" ? "、" : ", ");
+  return formatValueList(days.map(label), locale);
 }
 
-function formatMonthDays(rawField: string, locale: Locale): string | null {
-  const raw = expandNumericList(rawField, 1, 31);
-  if (!raw) return null;
-  const days = [...new Set(raw)].sort((a, b) => a - b);
+function formatMonthDays(values: number[], locale: Locale, text: AutomationText): string | null {
+  const days = [...new Set(values)].sort((a, b) => a - b);
   if (!days.length) return null;
+  if (days.length === 1) return String(days[0]);
   const contiguous = days.every((day, index) => index === 0 || day === days[index - 1] + 1);
   if (contiguous && days.length >= 3) {
-    return locale === "zh"
-      ? `${days[0]} 至 ${days[days.length - 1]}`
-      : `${days[0]} through ${days[days.length - 1]}`;
+    return text.cronRange.replace("{start}", String(days[0])).replace("{end}", String(days[days.length - 1]));
   }
-  return days.join(locale === "zh" ? "、" : ", ");
+  return formatValueList(days.map(String), locale);
 }
+
+function formatMonths(values: number[], locale: Locale, text: AutomationText): string {
+  const months = [...new Set(values)].sort((a, b) => a - b);
+  const labels = months.map((month) => formatMonthName(month, locale));
+  if (labels.length <= 1) return labels[0] ?? "";
+  const contiguous = months.every((month, index) => index === 0 || month === months[index - 1] + 1);
+  if (contiguous && months.length >= 3) {
+    return text.cronRange.replace("{start}", labels[0]).replace("{end}", labels[labels.length - 1]);
+  }
+  return formatValueList(labels, locale);
+}
+
+const MAX_CRON_TIMES = 24;
+const MAX_CRON_LIST = 8;
 
 export function describeCron(cron: string | undefined, locale: Locale): string {
   const text = automationText(locale);
-  const normalized = validateCronExpression(cron);
-  if (!normalized) return (cron ?? "").trim() || text.never;
-  const [minuteField, hourField, dayField, monthField, weekdayField] = normalized.split(" ");
-  if (minuteField === "*" && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
-    return text.cronEveryMinute;
+  const parsed = parseCronExpression(cron);
+  if (!parsed) return (cron ?? "").trim() || text.never;
+  const custom = () => text.cronCustom.replace("{cron}", parsed.normalized);
+  const [minuteField, hourField] = parsed.fields;
+  const dowValues = parsed.weekdays.values;
+  const domValues = [...new Set(parsed.daysOfMonth.values)].sort((a, b) => a - b);
+  const monthValues = [...new Set(parsed.months.values)].sort((a, b) => a - b);
+  const dowAll = parsed.weekdays.wildcard || dowValues.length === 7;
+  const domAll = parsed.daysOfMonth.wildcard || domValues.length === 31;
+  const monthsAll = parsed.months.wildcard || monthValues.length === 12;
+  let dayMode: "all" | "dom" | "dow" | "both";
+  if (parsed.daysOfMonth.wildcard) {
+    dayMode = parsed.weekdays.wildcard || dowAll ? "all" : "dow";
+  } else if (parsed.weekdays.wildcard) {
+    dayMode = domAll ? "all" : "dom";
+  } else if (domAll || dowAll) {
+    dayMode = "all";
+  } else {
+    dayMode = "both";
   }
+  const weekdaysActive = dayMode === "dow" || dayMode === "both";
+  const monthDaysActive = dayMode === "dom" || dayMode === "both";
+  const monthsActive = !monthsAll;
+  const domContiguous = domValues.every((day, index) => index === 0 || day === domValues[index - 1] + 1);
+  if (monthDaysActive && domValues.length > MAX_CRON_LIST && !domContiguous) return custom();
+  const weekdaysText = weekdaysActive ? formatWeekdays(dowValues, locale, text) : null;
+  const monthDaysText = monthDaysActive ? formatMonthDays(domValues, locale, text) : null;
+  const monthDaysCount = domValues.length;
+  let dayScope = "";
+  if (weekdaysActive && monthDaysActive) {
+    const template = monthDaysCount > 1 ? text.cronDaysOrWeekdayScope : text.cronDayOrWeekdayScope;
+    dayScope = template
+      .replace("{monthDays}", monthDaysText ?? "")
+      .replace("{weekdays}", weekdaysText ?? "");
+  } else if (weekdaysActive) {
+    dayScope = text.cronWeekdayScope.replace("{days}", weekdaysText ?? "");
+  } else if (monthDaysActive) {
+    const template = monthDaysCount > 1 ? text.cronMonthDaysScope : text.cronMonthDayScope;
+    dayScope = template.replace("{days}", monthDaysText ?? "");
+  }
+  const monthScope = monthsActive
+    ? text.cronInMonthsScope.replace("{months}", formatMonths(monthValues, locale, text))
+    : "";
+  const dayActive = dayMode !== "all";
+  const noScope = !dayActive && !monthsActive;
+  const capitalize = (value: string) => (locale === "en" ? value.replace(/^./, (char) => char.toUpperCase()) : value);
+
+  const composeSentence = (timeClause: string, day: string): string => {
+    const months = locale === "en" && day && monthScope ? ` ${monthScope}` : monthScope;
+    const raw = text.cronSentence
+      .replace("{time}", timeClause)
+      .replace("{days}", day)
+      .replace("{months}", months);
+    return capitalize(raw);
+  };
+  const composeCadence = (phrase: string): string => {
+    if (noScope) return capitalize(phrase);
+    const months = locale === "en" && dayScope && monthScope ? ` ${monthScope}` : monthScope;
+    const raw = text.cronCadenceSentence
+      .replace("{cadence}", phrase)
+      .replace("{days}", dayScope)
+      .replace("{months}", months);
+    return capitalize(raw);
+  };
+
+  const minutes = parsed.minutes.values;
+  const hours = parsed.hours.values;
+  const minuteWild = parsed.minutes.wildcard || minutes.length === 60;
+  const hourWild = parsed.hours.wildcard || hours.length === 24;
   const minuteStep = /^\*\/(\d+)$/.exec(minuteField);
-  if (minuteStep && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
-    const n = parsePlainInt(minuteStep[1], 1, 59);
-    if (n === 1) return text.cronEveryMinute;
-    if (n) return text.cronEveryMinutes.replace("{n}", String(n));
-  }
-  const hour = parsePlainInt(hourField, 0, 23);
-  if (minuteField === "0" && hourField === "*" && dayField === "*" && monthField === "*" && weekdayField === "*") {
-    return text.cronEveryHour;
-  }
   const hourStep = /^\*\/(\d+)$/.exec(hourField);
-  if (minuteField === "0" && hourStep && dayField === "*" && monthField === "*" && weekdayField === "*") {
-    const n = parsePlainInt(hourStep[1], 1, 23);
-    if (n === 1) return text.cronEveryHour;
-    if (n) return text.cronEveryHours.replace("{n}", String(n));
+
+  if (minuteWild && hourWild) {
+    if (noScope) return text.cronEveryMinute;
+    return composeCadence(text.cronCadenceEveryMinute);
   }
-  const minute = minuteField === "*" ? null : parsePlainInt(minuteField, 0, 59);
-  if (minute !== null && hour !== null && monthField === "*") {
-    const time = formatTime(hour, minute);
-    if (dayField === "*" && weekdayField === "*") return text.cronDailyAt.replace("{time}", time);
-    if (dayField === "*") {
-      const weekdays = formatWeekdays(weekdayField, locale);
-      if (weekdays) return text.cronWeeklyAt.replace("{days}", weekdays).replace("{time}", time);
+  if (hourWild && minuteStep) {
+    const n = parsePlainInt(minuteStep[1], 1, 59);
+    if (n) {
+      if (n === 1) return noScope ? text.cronEveryMinute : composeCadence(text.cronCadenceEveryMinute);
+      if (noScope) return text.cronEveryMinutes.replace("{n}", String(n));
+      return composeCadence(text.cronCadenceEveryMinutes.replace("{n}", String(n)));
     }
-    if (weekdayField === "*") {
-      const monthDays = formatMonthDays(dayField, locale);
-      if (monthDays) {
-        const dayCount = new Set(expandNumericList(dayField, 1, 31) ?? []).size;
-        const template = dayCount > 1 ? text.cronMonthlyDaysAt : text.cronMonthlyAt;
-        return template.replace("{day}", monthDays).replace("{days}", monthDays).replace("{time}", time);
+  }
+  if (hourWild) {
+    if (minutes.length > MAX_CRON_TIMES) return custom();
+    const minuteLabels = formatValueList(minutes.map(String), locale);
+    if (minutes.length === 1 && minutes[0] === 0) {
+      if (noScope) return text.cronEveryHour;
+      return composeCadence(text.cronCadenceEveryHour);
+    }
+    const phrase = text.cronHourlyAtMinutes.replace("{minutes}", minuteLabels);
+    if (noScope) return capitalize(phrase);
+    return composeCadence(phrase);
+  }
+  if (hourStep && minutes.length === 1) {
+    const n = parsePlainInt(hourStep[1], 1, 23);
+    const minute = minutes[0];
+    if (n) {
+      if (n === 1) {
+        if (minute === 0) return noScope ? text.cronEveryHour : composeCadence(text.cronCadenceEveryHour);
+        const phrase = text.cronHourlyAtMinutes.replace("{minutes}", String(minute));
+        return noScope ? capitalize(phrase) : composeCadence(phrase);
+      }
+      if (minute === 0) {
+        if (noScope) return text.cronEveryHours.replace("{n}", String(n));
+        return composeCadence(text.cronCadenceEveryHours.replace("{n}", String(n)));
+      }
+      const phrase = text.cronEveryHoursAtMinute.replace("{n}", String(n)).replace("{minutes}", String(minute));
+      return noScope ? capitalize(phrase) : composeCadence(phrase);
+    }
+  }
+
+  const times: string[] = [];
+  for (const hour of hours) {
+    for (const minute of minutes) times.push(formatTime(hour, minute));
+  }
+  if (times.length === 0 || times.length > MAX_CRON_TIMES) return custom();
+  if (times.length === 1) {
+    const time = times[0];
+    if (noScope) return text.cronDailyAt.replace("{time}", time);
+    if (dayActive && !monthsActive) {
+      if (dayMode === "dow" && weekdaysText) {
+        return text.cronWeeklyAt.replace("{days}", weekdaysText).replace("{time}", time);
+      }
+      if (dayMode === "dom" && monthDaysText) {
+        const template = monthDaysCount > 1 ? text.cronMonthlyDaysAt : text.cronMonthlyAt;
+        return template.replace("{day}", monthDaysText).replace("{days}", monthDaysText).replace("{time}", time);
       }
     }
+    const timeClause = text.cronAtTimes.replace("{times}", time);
+    return composeSentence(timeClause, dayScope || text.cronEveryDayScope);
   }
-  return text.cronCustom.replace("{cron}", normalized);
+  const timeClause = text.cronAtTimes.replace("{times}", formatValueList(times, locale));
+  return composeSentence(timeClause, dayScope || text.cronEveryDayScope);
 }
 
 export function describeRegularSchedule(schedule: RegularSchedule, locale: Locale): string {

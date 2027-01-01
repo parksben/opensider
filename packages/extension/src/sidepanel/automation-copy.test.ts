@@ -107,8 +107,43 @@ describe("cron expression helpers", () => {
     assert.equal(describeCron("5 10 15 * *", "zh"), "每月 15 日 10:05 执行");
     assert.equal(describeCron("0 9 1,15 * *", "en"), "Monthly on days 1, 15 at 09:00");
     assert.equal(describeCron("0 9 1,15 * *", "zh"), "每月 1、15 日 09:00 执行");
-    assert.equal(describeCron("0 9 * * MON-FRI", "en"), "Custom schedule: 0 9 * * MON-FRI");
+    assert.equal(describeCron("0 9 * * MON-FRI", "en"), "Every Monday through Friday at 09:00");
+    assert.equal(describeCron("0 9 * * MON-FRI", "zh"), "每周一至周五 09:00 执行");
     assert.equal(describeCron("bad", "en"), "bad");
+  });
+
+  it("describes named fields, month filters, OR days, steps and multiple times", () => {
+    const cases: Array<[string, string, string]> = [
+      ["0 9 1 JAN *", "At 09:00 on day 1 in January", "在1月每月 1 日 09:00 执行"],
+      ["0 9 1 * 1", "At 09:00 on day 1 or Monday", "每月 1 日或每周一 09:00 执行"],
+      ["0 9 1,15 * 1-5", "At 09:00 on days 1, 15 or Monday through Friday", "每月 1、15 日或每周一至周五 09:00 执行"],
+      ["0 9 * JAN MON", "At 09:00 on Monday in January", "在1月每周一 09:00 执行"],
+      ["0 9 * JAN-MAR 1-5/2", "At 09:00 on Monday, Wednesday, Friday in January through March", "在1月至3月每周一、周三、周五 09:00 执行"],
+      ["0 9 * * 7", "Every Sunday at 09:00", "每周日 09:00 执行"],
+      ["0 9 * * 1,3,5", "Every Monday, Wednesday, Friday at 09:00", "每周一、周三、周五 09:00 执行"],
+      ["*/15 * * * MON-FRI", "Every 15 minutes on Monday through Friday", "每周一至周五，每隔 15 分钟执行"],
+      ["5,35 * * * *", "Every hour at minute 5, 35", "每小时 5、35 分"],
+      ["30 */2 * * *", "Every 2 hours at minute 30", "每隔 2 小时 30 分"],
+      ["0 9,18 * * *", "At 09:00, 18:00 every day", "每天 09:00、18:00 执行"],
+      ["0 */2 * * MON", "Every 2 hours on Monday", "每周一，每隔 2 小时执行"],
+      ["0 9 1-5 * *", "Monthly on days 1 through 5 at 09:00", "每月 1至5 日 09:00 执行"],
+      ["*/15 9-17 * * *", "Custom schedule: */15 9-17 * * *", "自定义周期：*/15 9-17 * * *"],
+      ["0 9 */1 * *", "Every day at 09:00", "每天 09:00 执行"],
+      ["0 9 * */1 *", "Every day at 09:00", "每天 09:00 执行"],
+      ["0 9 * * */1", "Every day at 09:00", "每天 09:00 执行"],
+      ["0 9 */1 * 1", "Every day at 09:00", "每天 09:00 执行"],
+      ["0 9 1-31 * *", "Every day at 09:00", "每天 09:00 执行"],
+      ["0 9 * * 0-6", "Every day at 09:00", "每天 09:00 执行"],
+      ["0 9 1 */1 *", "Monthly on day 1 at 09:00", "每月 1 日 09:00 执行"],
+      ["0 9 * */1 1", "Every Monday at 09:00", "每周一 09:00 执行"],
+      ["0-59 * * * *", "Every minute", "每分钟执行一次"],
+      ["0 0-23 * * *", "Every hour", "每小时执行一次"],
+      ["0 9 */2 * *", "Custom schedule: 0 9 */2 * *", "自定义周期：0 9 */2 * *"],
+    ];
+    for (const [cron, en, zh] of cases) {
+      assert.equal(describeCron(cron, "en"), en, cron);
+      assert.equal(describeCron(cron, "zh"), zh, cron);
+    }
   });
 });
 
