@@ -175,23 +175,60 @@ try {
   await panel.goto(`chrome-extension://${extensionId}/src/sidepanel/index.html`);
   const groupsButton = panel.getByRole("button", { name: "Group chat settings" });
   await groupsButton.waitFor({ state: "visible", timeout: 30_000 });
-  const navInfo = await panel.locator('nav[aria-label="OpenSider"]').evaluate((nav) => {
+  const navInfo = await panel.locator('nav[aria-label="OpenSider"]').evaluate(async (nav) => {
     const buttons = [...nav.querySelectorAll(":scope > button")];
+    const measureIcon = async (button) => {
+      const label = button.getAttribute("aria-label") ?? "";
+      const svg = button.querySelector("svg");
+      if (!svg) return { label, w: 0, h: 0, cx: 0, cy: 0 };
+      const clone = svg.cloneNode(true);
+      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      clone.setAttribute("width", "224");
+      clone.setAttribute("height", "224");
+      const markup = clone.outerHTML.replace(/currentColor/g, "#000").replace(/var\(--brass\)/g, "#8a6a2f");
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(new Error(`failed to render ${label}`));
+        img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = 224;
+      canvas.height = 224;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, 224, 224);
+      ctx.drawImage(img, 0, 0, 224, 224);
+      const pixels = ctx.getImageData(0, 0, 224, 224).data;
+      let minX = 224;
+      let minY = 224;
+      let maxX = -1;
+      let maxY = -1;
+      for (let y = 0; y < 224; y++) {
+        for (let x = 0; x < 224; x++) {
+          const i = (y * 224 + x) * 4;
+          if ((pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3 < 245) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      return {
+        label,
+        w: maxX - minX + 1,
+        h: maxY - minY + 1,
+        cx: (minX + maxX + 1) / 2,
+        cy: (minY + maxY + 1) / 2,
+      };
+    };
     return {
       labels: buttons.map((button) => button.getAttribute("aria-label") ?? ""),
       divider: nav.querySelectorAll(':scope > div[aria-hidden][class*="h-px"]').length,
       groupHtml: buttons.find((button) => button.getAttribute("aria-label") === "Group chat settings")?.innerHTML ?? "",
       connectorHtml: buttons.find((button) => button.getAttribute("aria-label") === "Connectors")?.innerHTML ?? "",
-      iconBounds: buttons.map((button) => {
-        const box = button.querySelector("svg")?.getBBox();
-        return {
-          label: button.getAttribute("aria-label") ?? "",
-          w: box?.width ?? 0,
-          h: box?.height ?? 0,
-          cx: box ? box.x + box.width / 2 : 0,
-          cy: box ? box.y + box.height / 2 : 0,
-        };
-      }),
+      iconBounds: await Promise.all(buttons.map((button) => measureIcon(button))),
     };
   });
   const settingsIndex = navInfo.labels.findIndex((label) => /Settings/.test(label));
@@ -205,16 +242,16 @@ try {
   );
   ok("group settings has no divider and uses the message-bubble icon", navInfo.divider === 0 && navInfo.groupHtml.includes("var(--brass)") && !navInfo.groupHtml.includes("#3370FF"));
   ok(
-    "connectors uses the two-tone magnet icon rotated toward upper-right",
+    "connectors uses the two-tone plug icon tilted toward upper-right",
     navInfo.connectorHtml.includes("var(--brass)") &&
-      navInfo.connectorHtml.includes("rotate(180)") &&
-      navInfo.connectorHtml.includes("M2.352 10.648") &&
-      navInfo.connectorHtml.includes("m12 15 4 4") &&
-      navInfo.connectorHtml.includes("m5 8 4 4"),
+      navInfo.connectorHtml.includes("rotate(45)") &&
+      navInfo.connectorHtml.includes("M12 22v-5") &&
+      navInfo.connectorHtml.includes("M9.2 12h5.6") &&
+      navInfo.connectorHtml.includes("M9.8 17h4.4"),
   );
   ok(
     "all rail icons match the same visual scale and center",
-    navInfo.iconBounds.every(({ w, h, cx, cy }) => w >= 560 && w <= 680 && h >= 560 && h <= 680 && Math.abs(cx - 512) <= 8 && Math.abs(cy - 512) <= 8),
+    navInfo.iconBounds.every(({ w, h, cx, cy }) => w >= 122 && w <= 150 && h >= 122 && h <= 150 && Math.abs(cx - 112) <= 4 && Math.abs(cy - 112) <= 4),
     JSON.stringify(navInfo.iconBounds),
   );
   await groupsButton.click();

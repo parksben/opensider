@@ -33,10 +33,13 @@ export function QuicksNavIcon({ size = 28, className, style }: NavIconProps) {
 export function ConnectorsNavIcon({ size = 28, className, style }: NavIconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 1024 1024" className={className} style={style} aria-hidden="true" focusable="false">
-      <g transform="translate(512 512) rotate(180) scale(30.25) translate(-12 -12)" fill="none" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M2.352 10.648a1.205 1.205 0 0 0 0 1.704l2.296 2.296a1.205 1.205 0 0 0 1.704 0l6.029-6.029a1 1 0 1 1 3 3l-6.029 6.029a1.205 1.205 0 0 0 0 1.704l2.296 2.296a1.205 1.205 0 0 0 1.704 0l6.365-6.367A1 1 0 0 0 8.716 4.282z" stroke="currentColor" strokeWidth="2.05" />
-        <path d="m12 15 4 4" stroke="var(--brass)" strokeWidth="2.05" />
-        <path d="m5 8 4 4" stroke="var(--brass)" strokeWidth="2.05" />
+      <g transform="translate(473.5 550.5) rotate(45) scale(36.5) translate(-12 -12)" fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 22v-5" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M15 8V2" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M9 8V2" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M9.2 12h5.6" stroke="var(--brass)" strokeWidth="1.5" />
+        <path d="M9.8 17h4.4" stroke="var(--brass)" strokeWidth="1.6" />
       </g>
     </svg>
   );
