@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   filterBuriedSessions,
+  filterMessagesAfterDeletion,
   isSessionBuried,
   mergeDeletedSessions,
   pruneDeletedSessions,
@@ -26,6 +27,22 @@ test("filterBuriedSessions removes tombstoned sessions without mutating the inpu
   assert.deepEqual(filtered.map((session) => session.id), ["live"]);
   assert.equal(sessions.length, 2);
   assert.equal(filterBuriedSessions(sessions, {}), sessions);
+});
+
+test("journal messages at or before a tombstone are dropped while newer ones survive", () => {
+  const deletedAt = "2027-01-01T00:10:00.000Z";
+  const messages = [
+    { id: "old", createdAt: new Date("2027-01-01T00:05:00.000Z") },
+    { id: "edge", createdAt: new Date(deletedAt) },
+    { id: "invalid", createdAt: new Date("not-a-date") },
+    { id: "new", createdAt: new Date("2027-01-01T00:11:00.000Z") },
+  ];
+  assert.deepEqual(
+    filterMessagesAfterDeletion(messages, deletedAt).map((message) => message.id),
+    ["new"],
+  );
+  assert.equal(filterMessagesAfterDeletion(messages, undefined), messages);
+  assert.equal(filterMessagesAfterDeletion(messages, "bad-date"), messages);
 });
 
 test("mergeDeletedSessions keeps the latest deletion time and prune drops expired entries", () => {

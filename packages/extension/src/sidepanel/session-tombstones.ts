@@ -78,3 +78,31 @@ export function filterBuriedSessions<T extends { id?: string; updatedAt?: unknow
   });
   return changed ? out : sessions;
 }
+
+/**
+ * A journal/chat message survives a deletion tombstone only when its timestamp is usable
+ * and strictly after the deletion time. Missing/invalid timestamps lose, matching
+ * isSessionBuried.
+ */
+export function isTimestampAfterDeletion(
+  createdAt: Date | string | number | undefined | null,
+  deletedAt: string | undefined | null,
+): boolean {
+  if (!deletedAt) return true;
+  const deleted = Date.parse(deletedAt);
+  if (!Number.isFinite(deleted)) return true;
+  let at = Number.NaN;
+  if (createdAt instanceof Date) at = createdAt.getTime();
+  else if (typeof createdAt === "number") at = createdAt;
+  else if (typeof createdAt === "string") at = Date.parse(createdAt);
+  return Number.isFinite(at) && at > deleted;
+}
+
+export function filterMessagesAfterDeletion<T extends { createdAt?: Date | string | null }>(
+  messages: T[],
+  deletedAt: string | undefined | null,
+): T[] {
+  if (!deletedAt) return messages;
+  if (!Number.isFinite(Date.parse(deletedAt))) return messages;
+  return messages.filter((message) => isTimestampAfterDeletion(message.createdAt, deletedAt));
+}

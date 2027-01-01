@@ -46,6 +46,8 @@ import { StateChunkSink } from "../state-transfer";
 import { mergeMissingHostSessions, mergeRecoveredSessions } from "./recovery-merge";
 import {
   filterBuriedSessions,
+  filterMessagesAfterDeletion,
+  isTimestampAfterDeletion,
   mergeDeletedSessions,
   pruneDeletedSessions,
   sameDeletedSessions,
@@ -1984,14 +1986,19 @@ export function App() {
         .map((binding) => [binding.sessionId, binding]),
     );
     setSessions((current) => {
-      let list = [...current];
+      const tombstones = deletedSessionsRef.current;
+      let list = filterBuriedSessions([...current], tombstones);
       for (const [sessionId, events] of Object.entries(next.journals ?? {})) {
         if (sessionId === "feishu-main") continue;
         const externalBinding = externalBindings.get(sessionId);
         const includeSender = Boolean(externalBinding) || sessionId.startsWith("feishu-group-");
-        const incoming = events
-          .map((event) => journalMessageToChat(event, includeSender))
-          .filter((item): item is ChatMessage => Boolean(item));
+        const deletedAt = tombstones[sessionId];
+        const incoming = filterMessagesAfterDeletion(
+          events
+            .map((event) => journalMessageToChat(event, includeSender))
+            .filter((item): item is ChatMessage => Boolean(item)),
+          deletedAt,
+        );
         let index = list.findIndex((item) => item.id === sessionId);
         if (index < 0) {
           if (!includeSender || incoming.length === 0) continue;
@@ -2006,7 +2013,12 @@ export function App() {
         const bindingRevision=next.feishu.bindings.find((b)=>b.sessionId===sessionId)?.historyRevision ?? next.feishu.state?.panelRevisions?.[sessionId] ?? 0;
         const ownRevision = session.historyRevision ?? 0;
         if (bindingRevision<ownRevision) continue;
-        const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
+        const bindingEvent = [...events].reverse().find(
+          (event) =>
+            event.type === "binding" &&
+            event.acpSessionId &&
+            (!deletedAt || isTimestampAfterDeletion(event.createdAt, deletedAt)),
+        );
         const newerBranch = bindingRevision > ownRevision;
         let branchMessages: ChatMessage[];
         if (newerBranch) {
@@ -2116,6 +2128,7 @@ export function App() {
       );
     const message = journalMessageToChat(event, externalSession);
     if (!message) return;
+    if (!isTimestampAfterDeletion(message.createdAt, deletedSessionsRef.current[sessionId])) return;
     if (message.role === "assistant") feishuStreamingAssistantIdsRef.current.delete(message.id);
     if (sessionId === "feishu-main") {
       if (feishuMainRemovedIdsRef.current.has(message.id)) return;
@@ -5299,7 +5312,11 @@ export function App() {
         connectorsDataRef.current = updatedData;
         setConnectorsData(updatedData);
       }
-      void connectorCommand("feishu.unbind", { sessionId: id, chatId: binding.chatId }).catch(() => undefined);
+    }
+    const unbindChatId =
+      binding?.chatId || (id.startsWith("feishu-group-") ? id.slice("feishu-group-".length) : "");
+    if (unbindChatId) {
+      void connectorCommand("feishu.unbind", { sessionId: id, chatId: unbindChatId }).catch(() => undefined);
     }
     if (doomed && runningIdsRef.current.has(id)) {
       if (doomed.acpSessionId) sendRef.current({ type: "cancel", sessionId: doomed.acpSessionId });
