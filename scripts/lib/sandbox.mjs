@@ -173,7 +173,7 @@ export async function waitForWorker(context, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     try {
-      if (await worker.evaluate(() => typeof chrome !== "undefined")) return worker;
+      if (await worker.evaluate(() => typeof chrome !== "undefined" && typeof chrome.runtime?.id === "string")) return worker;
     } catch {
       // The worker may still be booting; keep polling until the deadline.
     }
