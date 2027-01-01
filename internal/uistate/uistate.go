@@ -87,14 +87,16 @@ func Save(state map[string]any) error {
 	if err != nil {
 		return err
 	}
+	explicitDeletion := len(mergeTombstones(nil, state["deletedSessions"])) > 0 || len(removedSessionIDSet(state)) > 0
 	// An empty first frame after a reinstall must not wipe the mirror.
-	if !HasHistory(state) && HasHistory(existing) {
+	if !HasHistory(state) && HasHistory(existing) && !explicitDeletion {
 		return nil
 	}
+	if existing == nil {
+		existing = map[string]any{"version": 1}
+	}
+	graves := mergeGraves(existing, state)
 	if checkpoint, _ := state["checkpoint"].(bool); checkpoint {
-		if existing == nil {
-			existing = map[string]any{"version": 1}
-		}
 		items := sessionList(existing["sessions"])
 		for _, incoming := range sessionList(state["sessions"]) {
 			found := false
@@ -109,34 +111,46 @@ func Save(state map[string]any) error {
 				items = append(items, incoming)
 			}
 		}
-		merged := make([]any, len(items))
-		for i, item := range items {
-			merged[i] = item
+		filtered := make([]any, 0, len(items))
+		for _, item := range items {
+			if buried(item, graves[str(item["id"])]) {
+				continue
+			}
+			filtered = append(filtered, item)
 		}
-		existing["sessions"] = merged
+		existing["sessions"] = filtered
 		existing["savedAt"] = state["savedAt"]
+		applyTombstones(existing, graves)
 		return writeSplit(path, existing, hashes)
 	}
 	// Recovery imports and sessions missing from a partial/stale panel snapshot must
-	// survive a save. Only ids explicitly listed in removedSessionIds are dropped.
-	removed := removedSessionIDSet(state)
-	incomingIDs := map[string]bool{}
-	for _, item := range sessionList(state["sessions"]) {
-		incomingIDs[str(item["id"])] = true
-	}
+	// survive a save. Only tombstoned ids (including legacy removedSessionIds) are dropped.
 	incoming := sessionList(state["sessions"])
-	for _, item := range sessionList(existing["sessions"]) {
+	seen := map[string]bool{}
+	mergedSessions := make([]any, 0, len(incoming))
+	for _, item := range incoming {
 		id := str(item["id"])
-		if id == "" || incomingIDs[id] || removed[id] {
+		if id != "" {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+		}
+		if buried(item, graves[id]) {
 			continue
 		}
-		incoming = append(incoming, item)
+		mergedSessions = append(mergedSessions, item)
 	}
-	mergedSessions := make([]any, len(incoming))
-	for i, item := range incoming {
-		mergedSessions[i] = item
+	for _, item := range sessionList(existing["sessions"]) {
+		id := str(item["id"])
+		if id == "" || seen[id] || buried(item, graves[id]) {
+			continue
+		}
+		seen[id] = true
+		mergedSessions = append(mergedSessions, item)
 	}
 	state["sessions"] = mergedSessions
+	applyTombstones(state, graves)
 	delete(state, "removedSessionIds")
 	return writeSplit(path, state, hashes)
 }

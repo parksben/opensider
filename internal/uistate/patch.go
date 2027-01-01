@@ -74,11 +74,12 @@ func savePatch(path string, state map[string]any) error {
 		}
 	}
 
+	graves := mergeGraves(existing, state)
 	removed := removedSessionIDSet(state)
 	merged := map[string]any{"version": 1}
 	for key, value := range state {
 		switch key {
-		case "sessions", "sessionOrder", "patch", "checkpoint", "removedSessionIds":
+		case "sessions", "sessionOrder", "patch", "checkpoint", "removedSessionIds", "deletedSessions":
 			continue
 		}
 		merged[key] = value
@@ -88,6 +89,7 @@ func savePatch(path string, state map[string]any) error {
 			merged["savedAt"] = savedAt
 		}
 	}
+	applyTombstones(merged, graves)
 
 	result := make([]any, 0, len(sessionOrder))
 	keep := map[string]bool{}
@@ -99,6 +101,15 @@ func savePatch(path string, state map[string]any) error {
 		seen[id] = true
 		file, hasFile := sessionFile(path, id)
 		if incoming, ok := incomingByID[id]; ok {
+			if buried(incoming, graves[id]) {
+				if old, exists := existingByID[id]; exists && !buried(old, graves[id]) {
+					result = append(result, old)
+					if hasFile && fileExists(file) {
+						keep[filepath.Base(file)] = true
+					}
+				}
+				continue
+			}
 			if archived(incoming) {
 				// Archived transcripts live on under sessions/<id>.json; never overwrite
 				// them with the panel's empty body.
@@ -139,6 +150,9 @@ func savePatch(path string, state map[string]any) error {
 			continue
 		}
 		if old, ok := existingByID[id]; ok {
+			if buried(old, graves[id]) {
+				continue
+			}
 			result = append(result, old)
 			if hasFile && fileExists(file) {
 				keep[filepath.Base(file)] = true
@@ -151,7 +165,7 @@ func savePatch(path string, state map[string]any) error {
 	// the same rule.
 	for _, old := range existingSessions {
 		id := str(old["id"])
-		if id == "" || seen[id] || removed[id] {
+		if id == "" || seen[id] || removed[id] || buried(old, graves[id]) {
 			continue
 		}
 		result = append(result, old)

@@ -56,6 +56,7 @@ func loadSplit(path string) (map[string]any, map[string]string, error) {
 		}
 	}
 	hashes := indexHashes(state)
+	graves := mergeTombstones(nil, state["deletedSessions"])
 	hydrate(path, state)
 	if recovery, ok := readMap(filepath.Join(filepath.Dir(path), "recovered-sessions.json")); ok {
 		seen := map[string]bool{}
@@ -63,11 +64,22 @@ func loadSplit(path string) (map[string]any, map[string]string, error) {
 			seen[str(session["id"])] = true
 		}
 		for _, session := range sessionList(recovery["sessions"]) {
-			if !seen[str(session["id"])] {
+			id := str(session["id"])
+			if !seen[id] && !buried(session, graves[id]) {
 				state["sessions"] = append(state["sessions"].([]any), session)
 				state["savedAt"] = recovery["savedAt"]
 			}
 		}
+	}
+	if len(graves) > 0 {
+		filtered := make([]any, 0)
+		for _, session := range sessionList(state["sessions"]) {
+			if buried(session, graves[str(session["id"])]) {
+				continue
+			}
+			filtered = append(filtered, session)
+		}
+		state["sessions"] = filtered
 	}
 	return state, hashes, nil
 }

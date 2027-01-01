@@ -157,3 +157,9 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - A partial panel cache or older panel state must never delete Host-mirrored sessions. Host full and patch saves preserve existing sessions absent from the incoming state; deletion is honored only through the explicit session-deletion signal (`removedSessionIds` in the browser Host, `deletedSessions` tombstones in VS Code).
 - A local cache that contains a strict subset of Host history must yield to the richer Host mirror, and missing history-bearing sessions are merged without overwriting live local sessions or running turns. A stale replayed mirror must not reset panel UI state (drawer pin, active tab, draft) or unarchive ordinary archived sessions when the missing history is already represented locally; only metadata-only recovery placeholders are upgraded in place from host transcripts.
 - Daemon journals remain the last-resort recovery source for bound conversations if the panel index is lost.
+
+## Session deletion durability (2027-01-01)
+
+- Deleting a local session must stick across panel refresh/reopen even when the Host mirror or the background service worker still holds a pre-deletion snapshot. Deletions are persisted as tombstones (`deletedSessions`, id → ISO deletion time, pruned after 30 days) alongside the existing explicit `removedSessionIds` signal for older Host compatibility.
+- Host and panel hydration must never resurrect a tombstoned session from a stale mirror, recovery replay or partial cache; sessions updated after their tombstone (explicitly recreated) survive. Tombstoned sessions are removed from the Host index and their body files are cleaned up by the normal orphan pass.
+- Mirror writes carrying a deletion must not wait for asynchronous IndexedDB/storage writes: closing or refreshing right after deleting still delivers the deletion to the Host.

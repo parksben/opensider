@@ -43,3 +43,25 @@ test('does not unarchive an ordinary archived session from a stale mirror', () =
   const result = mergeMissingHostSessions([archived], [staleHost]);
   assert.equal(result[0], archived);
 });
+
+test('never resurrects a tombstoned host session', () => {
+  const deletedAt = '2027-01-01T00:10:00.000Z';
+  const live = { id: 'live', updatedAt: '2027-01-01T00:00:00.000Z', messages: [{ id: 'm' }] };
+  const gone = { id: 'gone', updatedAt: '2027-01-01T00:00:00.000Z', messages: [{ id: 'old' }] };
+  const result = mergeMissingHostSessions([live], [live, gone], { gone: deletedAt });
+  assert.deepEqual(result.map((session) => session.id), ['live']);
+});
+
+test('a host tombstone removes a session from live memory and recovery additions', () => {
+  const deletedAt = '2027-01-01T00:10:00.000Z';
+  const live = { id: 'live', updatedAt: '2027-01-01T00:00:00.000Z', messages: [{ id: 'm' }] };
+  const stale = { id: 'stale', updatedAt: '2027-01-01T00:00:00.000Z', messages: [{ id: 'old' }] };
+  const result = mergeMissingHostSessions([live, stale], [live], { stale: deletedAt });
+  assert.deepEqual(result.map((session) => session.id), ['live']);
+  const recovered = mergeRecoveredSessions(
+    [live],
+    [{ id: 'recovered', updatedAt: '2027-01-01T00:00:00.000Z', recoveryPending: true }],
+    { recovered: deletedAt },
+  );
+  assert.deepEqual(recovered.map((session) => session.id), ['live']);
+});

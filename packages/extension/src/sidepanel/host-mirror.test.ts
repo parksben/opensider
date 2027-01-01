@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { acceptHostMirror, preferHostState, type StateSnapshot } from "./host-mirror.ts";
+import { acceptHostMirror, hostAddsHistory, preferHostState, type StateSnapshot } from "./host-mirror.ts";
 
 /**
  * A state as the panel holds it. `messages` decides whether it "has history" (that is what
@@ -211,5 +211,35 @@ describe("acceptHostMirror", () => {
     // savedAt still decides.
     const divergent = { ...local, sessions: [...local.sessions, { id: "local-new", messages: [{ role: "user" }] }] };
     assert.equal(preferHostState(divergent, host), false);
+  });
+});
+
+describe("tombstoned sessions", () => {
+  it("ignores a tombstoned host-only session when detecting missing history", () => {
+    const deletedAt = "2027-01-01T00:10:00.000Z";
+    const live = { id: "live", updatedAt: "2027-01-01T00:00:00.000Z", messages: [{ role: "user" }] };
+    const gone = { id: "gone", updatedAt: "2027-01-01T00:00:00.000Z", messages: [{ role: "user" }] };
+    const local = { savedAt: "2027-01-01T00:09:00.000Z", deletedSessions: { gone: deletedAt }, sessions: [live] } as StateSnapshot;
+    const host = { savedAt: "2027-01-01T00:12:00.000Z", sessions: [live, gone] } as StateSnapshot;
+    assert.equal(hostAddsHistory(local, host), false);
+  });
+
+  it("does not treat a host mirror's tombstoned copy as recovery history", () => {
+    const deletedAt = "2027-01-01T00:10:00.000Z";
+    const live = { id: "live", updatedAt: "2027-01-01T00:00:00.000Z", messages: [{ role: "user" }] };
+    const gone = { id: "gone", updatedAt: "2027-01-01T00:00:00.000Z", messages: [{ role: "user" }] };
+    const local = { savedAt: "2027-01-01T00:09:00.000Z", deletedSessions: { gone: deletedAt }, sessions: [live] } as StateSnapshot;
+    const host = { savedAt: "2027-01-01T00:05:00.000Z", sessions: [live, gone] } as StateSnapshot;
+    assert.equal(
+      acceptHostMirror({
+        host,
+        local,
+        memorySessions: local.sessions,
+        running: 0,
+        wroteAt: Date.parse("2027-01-01T00:09:00.000Z"),
+        dirty: false,
+      }),
+      false,
+    );
   });
 });

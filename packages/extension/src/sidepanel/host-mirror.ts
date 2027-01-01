@@ -5,10 +5,49 @@
  * 这个模块不能反向依赖 persist（那会把 i18n 之类的浏览器依赖一起拖进来，纯逻辑就没法
  * 单测了）。
  */
+type DeletedSessions = Record<string, string>;
+
+function mergeDeletedSessions(...maps: Array<DeletedSessions | undefined | null>): DeletedSessions {
+  const out: DeletedSessions = {};
+  for (const map of maps) {
+    if (!map) continue;
+    for (const [id, raw] of Object.entries(map)) {
+      if (!id || typeof raw !== "string") continue;
+      const next = Date.parse(raw);
+      if (!Number.isFinite(next)) continue;
+      const previous = out[id] ? Date.parse(out[id]) : Number.NaN;
+      if (!Number.isFinite(previous) || next >= previous) out[id] = raw;
+    }
+  }
+  return out;
+}
+
+function filterBuriedSessions<T extends { id?: string; updatedAt?: string }>(
+  sessions: T[],
+  deleted: DeletedSessions,
+): T[] {
+  if (Object.keys(deleted).length === 0) return sessions;
+  let changed = false;
+  const out = sessions.filter((session) => {
+    const id = typeof session?.id === "string" ? session.id : "";
+    const deletedAt = id ? deleted[id] : undefined;
+    if (!deletedAt) return true;
+    const grave = Date.parse(deletedAt);
+    if (!Number.isFinite(grave)) return true;
+    const updated = typeof session.updatedAt === "string" ? Date.parse(session.updatedAt) : Number.NaN;
+    if (Number.isFinite(updated) && updated > grave) return true;
+    changed = true;
+    return false;
+  });
+  return changed ? out : sessions;
+}
+
 export type StateSnapshot = {
   savedAt?: string;
+  deletedSessions?: Record<string, string>;
   sessions: Array<{
     id?: string;
+    updatedAt?: string;
     messages?: unknown[];
     acpSessionId?: string;
     acpByProvider?: Record<string, string>;
@@ -27,6 +66,15 @@ export function hasSessionHistory(sessions: StateSnapshot["sessions"]): boolean 
   return sessions.some(sessionHasHistory);
 }
 
+function visibleSnapshots(local: StateSnapshot, host: StateSnapshot) {
+  const deleted = mergeDeletedSessions(local.deletedSessions, host.deletedSessions);
+  return {
+    deleted,
+    localSessions: filterBuriedSessions(local.sessions, deleted),
+    hostSessions: filterBuriedSessions(host.sessions, deleted),
+  };
+}
+
 /**
  * True when the host snapshot contains every history-bearing session the local snapshot
  * knows about and also carries a history-bearing session id the local snapshot does not
@@ -37,18 +85,19 @@ export function hasSessionHistory(sessions: StateSnapshot["sessions"]): boolean 
  * mergeMissingHostSessions instead of replacing the whole panel state.
  */
 export function hostAddsHistory(local: StateSnapshot, host: StateSnapshot): boolean {
+  const { localSessions, hostSessions } = visibleSnapshots(local, host);
   const localIds = new Set(
-    local.sessions
+    localSessions
       .map((session) => session.id)
       .filter((id): id is string => Boolean(id)),
   );
   const hostHistoryIds = new Set(
-    host.sessions
+    hostSessions
       .filter(sessionHasHistory)
       .map((session) => session.id)
       .filter((id): id is string => Boolean(id)),
   );
-  const localHistory = local.sessions.filter(sessionHasHistory);
+  const localHistory = localSessions.filter(sessionHasHistory);
   const localHistoryIds = localHistory
     .map((session) => session.id)
     .filter((id): id is string => Boolean(id));
@@ -63,11 +112,14 @@ export function hostAddsHistory(local: StateSnapshot, host: StateSnapshot): bool
  * 「镜像有历史、本地空」是重装 / 换机器之后的恢复路径，无条件听镜像；否则谁新听谁的。
  */
 export function preferHostState(local: StateSnapshot, host: StateSnapshot): boolean {
-  const hostHas = hasSessionHistory(host.sessions);
-  const localHas = hasSessionHistory(local.sessions);
+  const { deleted, localSessions, hostSessions } = visibleSnapshots(local, host);
+  const localView = { ...local, deletedSessions: deleted, sessions: localSessions };
+  const hostView = { ...host, deletedSessions: deleted, sessions: hostSessions };
+  const hostHas = hasSessionHistory(hostView.sessions);
+  const localHas = hasSessionHistory(localView.sessions);
   if (hostHas && !localHas) return true;
   if (!hostHas) return false;
-  if (hostAddsHistory(local, host)) return true;
+  if (hostAddsHistory(localView, hostView)) return true;
   const hostAt = Date.parse(host.savedAt ?? "");
   const localAt = Date.parse(local.savedAt ?? "");
   if (Number.isFinite(hostAt) && Number.isFinite(localAt)) return hostAt > localAt;
@@ -103,8 +155,12 @@ export function acceptHostMirror(input: {
   dirty: boolean;
 }): boolean {
   if (!input.local) return true;
-  const hostHas = hasSessionHistory(input.host.sessions);
-  const memoryHas = hasSessionHistory(input.memorySessions);
+  const deleted = mergeDeletedSessions(input.local.deletedSessions, input.host.deletedSessions);
+  const host = { ...input.host, deletedSessions: deleted, sessions: filterBuriedSessions(input.host.sessions, deleted) };
+  const memory = filterBuriedSessions(input.memorySessions, deleted);
+  const local = { ...input.local, deletedSessions: deleted, sessions: filterBuriedSessions(input.local.sessions, deleted) };
+  const hostHas = hasSessionHistory(host.sessions);
+  const memoryHas = hasSessionHistory(memory);
   // 镜像有历史、内存没有：这是「重装 / 换机器」的恢复路径。
   if (hostHas && !memoryHas) return true;
   if (!hostHas) return false;
@@ -116,9 +172,9 @@ export function acceptHostMirror(input: {
   // local cache was just written and looks newer by savedAt. Compare against the live
   // memory, not the hydration snapshot — recovery-only merges may already have added
   // those sessions, and re-applying the mirror would reset panel UI state.
-  if (hostAddsHistory({ ...input.local, sessions: input.memorySessions }, input.host)) return true;
+  if (hostAddsHistory({ ...local, sessions: memory }, host)) return true;
   // 镜像不比我们自己写出去的那份新：它只可能更旧。
   const mirrorAt = Date.parse(input.host.savedAt ?? "");
   if (input.wroteAt > 0 && Number.isFinite(mirrorAt) && mirrorAt <= input.wroteAt) return false;
-  return preferHostState(input.local, input.host);
+  return preferHostState(local, host);
 }

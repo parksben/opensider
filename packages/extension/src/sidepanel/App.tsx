@@ -44,6 +44,13 @@ import { browserToolId, browserUpdateAccepted } from "./tool-presence";
 import { ARCHIVE_CHECK_MS, ARCHIVE_REQUEST_TIMEOUT_MS, ARCHIVE_RETRY_MS, pickSessionsToArchive } from "./archive";
 import { StateChunkSink } from "../state-transfer";
 import { mergeMissingHostSessions, mergeRecoveredSessions } from "./recovery-merge";
+import {
+  filterBuriedSessions,
+  mergeDeletedSessions,
+  pruneDeletedSessions,
+  sameDeletedSessions,
+  type DeletedSessions,
+} from "./session-tombstones";
 import { checkpointRestoreTarget } from "./checkpoint";
 import { connectSidebar } from "./bridge";
 import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoItem } from "./chat-types";
@@ -364,6 +371,8 @@ export function App() {
   const [contextUsageBySession, setContextUsageBySession] = useState<Record<string, ContextUsage>>({});
   const [runningIds, setRunningIds] = useState<string[]>([]);
   const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
+  /** Deleted session tombstones: id → ISO deletion time (see session-tombstones.ts). */
+  const [deletedSessions, setDeletedSessions] = useState<DeletedSessions>({});
   const [feishuInteractions, setFeishuInteractions] = useState<Record<string, FeishuInteraction>>({});
   const [replyingInteractions, setReplyingInteractions] = useState<Set<string>>(new Set());
   const [permissions, setPermissions] = useState<Record<string, PermissionRequest>>({});
@@ -453,7 +462,7 @@ export function App() {
   const skipIdleConnectRef = useRef(false);
   // Host 是否已经扫完 Agent 列表（agents / idle 任一条到过）。自动连接的判断要等它。
   const hostScannedRef = useRef(false);
-  const removedSessionIdsRef = useRef<Set<string>>(new Set());
+  const deletedSessionsRef = useRef<DeletedSessions>({});
   // Sessions with a local reset/regenerate request in flight: journals still show the
   // pre-reset branch until the daemon rewrites them, so don't let connector state events
   // merge old messages back or lower the adopted revision.
@@ -582,15 +591,24 @@ export function App() {
     );
   };
 
+  const updateDeletedSessions = (next: DeletedSessions) => {
+    if (sameDeletedSessions(deletedSessionsRef.current, next)) return;
+    deletedSessionsRef.current = next;
+    setDeletedSessions(next);
+  };
+
   const applyLoaded = (state: LoadedState) => {
-    const fallback = selectableFallback(state.sessions.length > 0 ? state.sessions : [emptySession()]);
+    const deleted = pruneDeletedSessions(mergeDeletedSessions(deletedSessionsRef.current, state.deletedSessions));
+    const visibleSessions = filterBuriedSessions(state.sessions, deleted);
+    const fallback = selectableFallback(visibleSessions.length > 0 ? visibleSessions : [emptySession()]);
     const nextSessions = fallback.sessions;
     const nextSelectedId = pickSelectableSessionId(nextSessions, state.selectedId);
+    updateDeletedSessions(deleted);
     applyLocale(state.locale);
     setLocale(state.locale);
     applyThemePreference(state.theme);
     setTheme(state.theme);
-    setSessions(current => mergeRecoveredSessions(nextSessions, current));
+    setSessions(current => mergeRecoveredSessions(nextSessions, current, deleted));
     setSelectedId(nextSelectedId);
     // 选中态跟着「这条会话 × 这个 Agent」的记忆走，而不是拿全局那份 last-picked。
     const loadedSelected = nextSessions.find((session) => session.id === nextSelectedId) ?? nextSessions[0];
@@ -615,7 +633,7 @@ export function App() {
     queuesRef.current = state.queues;
     setQueues(state.queues);
     setContextUsageBySession(state.contextUsageBySession ?? {});
-    loadedRef.current = { ...state, sessions: nextSessions, selectedId: nextSelectedId };
+    loadedRef.current = { ...state, sessions: nextSessions, selectedId: nextSelectedId, deletedSessions: deleted };
     // 会话列表被整表替换（host 镜像灌回）：悬挂的请求可能指向已不存在的本地会话，清掉。
     bindRegistry.current.clear();
     pendingRegen.current.clear();
@@ -1971,18 +1989,31 @@ export function App() {
         const session = list[index];
         if (pendingResetSessionsRef.current.has(sessionId)) continue;
         const bindingRevision=next.feishu.bindings.find((b)=>b.sessionId===sessionId)?.historyRevision ?? next.feishu.state?.panelRevisions?.[sessionId] ?? 0;
-        if (bindingRevision<(session.historyRevision ?? 0)) continue;
+        const ownRevision = session.historyRevision ?? 0;
+        if (bindingRevision<ownRevision) continue;
         const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
-        let updated: Session = {
-          ...session,
-          // The daemon owns the branch revision for panel-only sessions; adopt a higher
-          // authoritative revision so a reset in another panel doesn't desync this one.
-          historyRevision: bindingRevision > (session.historyRevision ?? 0) ? bindingRevision : session.historyRevision,
+        const newerBranch = bindingRevision > ownRevision;
+        let branchMessages: ChatMessage[];
+        if (newerBranch) {
+          // The daemon reset the branch (restore checkpoint / regenerate / another panel):
+          // the journal replaces the old branch instead of unioning with stale local messages.
+          const localById = new Map(session.messages.map((message) => [message.id, message]));
+          branchMessages = incoming.map((message) => {
+            const local = localById.get(message.id);
+            return local && local.role === message.role ? local : message;
+          });
+        } else {
           // Pending user bubbles belong to the retired steer path; the daemon queue lists
           // queued messages now, so any leftover placeholder is stale.
-          messages: mergeJournalMessages(session.messages, incoming).filter(
+          branchMessages = mergeJournalMessages(session.messages, incoming).filter(
             (message) => !(message.role === "user" && message.pending),
-          ),
+          );
+        }
+        let updated: Session = {
+          ...session,
+          historyRevision: newerBranch ? bindingRevision : session.historyRevision,
+          ...(newerBranch ? { acpSessionId: undefined, acpByProvider: undefined, todos: [], artifacts: [] } : {}),
+          messages: branchMessages,
         };
         const acpSessionId = bindingEvent?.acpSessionId || externalBinding?.acpSessionId;
         if (acpSessionId && !runningIdsRef.current.has(sessionId)) {
@@ -2589,6 +2620,9 @@ export function App() {
         let list = current;
         let index = list.findIndex((item) => item.id === sessionId);
         if (index < 0) {
+          // A replay buffer from the background service worker can outlive a deleted
+          // session; never let it recreate a tombstoned conversation.
+          if (deletedSessionsRef.current[sessionId]) return current;
           const created =
             sessionId === "feishu-main"
               ? buildFeishuMainSession([], undefined)
@@ -2754,7 +2788,10 @@ export function App() {
       const recoveries = (msg as unknown as { recoveries?: unknown[] }).recoveries;
       if (recoveries?.length) {
         const recovered = parseHostState({ version: 1, sessions: recoveries });
-        if (recovered) setSessions(current => mergeRecoveredSessions(current, recovered.sessions));
+        if (recovered) {
+          const deleted = deletedSessionsRef.current;
+          setSessions(current => mergeRecoveredSessions(current, recovered.sessions, deleted));
+        }
       }
       if (msg.workspace) setStatePath(uiStatePath(msg.workspace));
       if (msg.providerId) {
@@ -2782,7 +2819,11 @@ export function App() {
       }
       if (msg.state?.recoveryOnly) {
         const recovery = parseHostState(msg.state);
-        if (recovery) setSessions(current => mergeRecoveredSessions(current, recovery.sessions));
+        if (recovery) {
+          const deleted = pruneDeletedSessions(mergeDeletedSessions(deletedSessionsRef.current, recovery.deletedSessions));
+          updateDeletedSessions(deleted);
+          setSessions(current => mergeRecoveredSessions(current, recovery.sessions, deleted));
+        }
         return;
       }
       if (!hydratedRef.current) {
@@ -2792,32 +2833,51 @@ export function App() {
         return;
       }
       const host = parseHostState(msg.state);
-      // 面板已经起来了：Host 每次 `hello` 都会把手里那份镜像推过来，而它几乎总是比内存旧
-      // （一轮在跑时正文不落盘、大状态写盘要几秒）。无脑灌回会把刚切好的 Agent 和正在跑的
-      // 正文一起倒回去，所以只接受「确实比我们手里新」的那份（见 persist.acceptHostMirror）。
-      if (
-        host &&
-        acceptHostMirror({
-          host,
-          local: loadedRef.current,
-          memorySessions: sessionsRef.current,
-          running: runningIdsRef.current.size,
-          wroteAt: wroteAtRef.current,
-          dirty: persistTimer.current !== 0,
-        })
-      ) {
-        applyLoaded(host);
-        localCacheNeedsSeedRef.current = true;
-      } else if (host) {
-        const merged = mergeMissingHostSessions(sessionsRef.current, host.sessions);
-        if (merged !== sessionsRef.current) {
-          sessionsRef.current = merged;
-          if (loadedRef.current) loadedRef.current = { ...loadedRef.current, sessions: merged };
-          setSessions(merged);
-          localCacheNeedsSeedRef.current = true;
+      if (host) {
+        const mergedDeleted = pruneDeletedSessions(mergeDeletedSessions(deletedSessionsRef.current, host.deletedSessions));
+        const hostFiltered: LoadedState = {
+          ...host,
+          deletedSessions: mergedDeleted,
+          sessions: filterBuriedSessions(host.sessions, mergedDeleted),
+        };
+        const memoryFiltered = filterBuriedSessions(sessionsRef.current, mergedDeleted);
+        if (memoryFiltered !== sessionsRef.current) {
+          sessionsRef.current = memoryFiltered;
+          setSessions(memoryFiltered);
+          if (loadedRef.current) loadedRef.current = { ...loadedRef.current, sessions: memoryFiltered, deletedSessions: mergedDeleted };
         }
+        if (!sameDeletedSessions(deletedSessionsRef.current, mergedDeleted)) updateDeletedSessions(mergedDeleted);
+        const localWithDeleted = loadedRef.current
+          ? { ...loadedRef.current, deletedSessions: mergedDeleted }
+          : null;
+        // 面板已经起来了：Host 每次 `hello` 都会把手里那份镜像推过来，而它几乎总是比内存旧
+        // （一轮在跑时正文不落盘、大状态写盘要几秒）。无脑灌回会把刚切好的 Agent 和正在跑的
+        // 正文一起倒回去，所以只接受「确实比我们手里新」的那份（见 persist.acceptHostMirror）。
+        if (
+          acceptHostMirror({
+            host: hostFiltered,
+            local: localWithDeleted,
+            memorySessions: sessionsRef.current,
+            running: runningIdsRef.current.size,
+            wroteAt: wroteAtRef.current,
+            dirty: persistTimer.current !== 0,
+          })
+        ) {
+          applyLoaded(hostFiltered);
+          localCacheNeedsSeedRef.current = true;
+        } else {
+          const merged = mergeMissingHostSessions(sessionsRef.current, hostFiltered.sessions, mergedDeleted);
+          if (merged !== sessionsRef.current) {
+            sessionsRef.current = merged;
+            if (loadedRef.current) loadedRef.current = { ...loadedRef.current, sessions: merged, deletedSessions: mergedDeleted };
+            setSessions(merged);
+            localCacheNeedsSeedRef.current = true;
+          }
+        }
+        seedMirrorBaselineFromLoaded(hostFiltered ?? null);
+      } else {
+        seedMirrorBaselineFromLoaded(null);
       }
-      seedMirrorBaselineFromLoaded(host ?? null);
       setHostMirrorReady(true);
       return;
     }
@@ -3676,9 +3736,25 @@ export function App() {
       if (pendingHost !== undefined) {
         const host = pendingHostParsed;
         if (host) {
-          const chosen = preferHostState(state, host) ? host : state;
-          if (chosen === host) localCacheNeedsSeedRef.current = true;
-          loaded = { ...chosen, sessions: mergeMissingHostSessions(chosen.sessions, host.sessions) };
+          const mergedDeleted = pruneDeletedSessions(mergeDeletedSessions(state.deletedSessions, host.deletedSessions));
+          const localSnap = {
+            ...state,
+            deletedSessions: mergedDeleted,
+            sessions: filterBuriedSessions(state.sessions, mergedDeleted),
+          };
+          const hostSnap = {
+            ...host,
+            deletedSessions: mergedDeleted,
+            sessions: filterBuriedSessions(host.sessions, mergedDeleted),
+          };
+          const chosenHost = preferHostState(localSnap, hostSnap);
+          if (chosenHost) localCacheNeedsSeedRef.current = true;
+          const chosen = chosenHost ? hostSnap : localSnap;
+          loaded = {
+            ...(chosenHost ? host : state),
+            sessions: mergeMissingHostSessions(chosen.sessions, hostSnap.sessions, mergedDeleted),
+            deletedSessions: mergedDeleted,
+          };
         }
       }
       if (unpinned) loaded = { ...loaded, drawerPinned: false };
@@ -3759,6 +3835,7 @@ export function App() {
       drawerPinned,
       drawerWidth,
       queues,
+      deletedSessionsRef.current,
       contextUsageBySession,
       // Artifacts are per turn: clear/report must reach disk even while a turn is
       // streaming, or reopening the panel would bring the previous turn's list back.
@@ -3794,6 +3871,7 @@ export function App() {
         drawerPinned,
         sessionDrawerWidth: drawerWidth,
         sessions: subset,
+        deletedSessions: deletedSessionsRef.current,
         queues,
         contextUsageBySession,
       });
@@ -3803,7 +3881,7 @@ export function App() {
       allIds: string[],
     ) => {
       if (!hostMirrorReady) return;
-      const removed = [...removedSessionIdsRef.current];
+      const removed = Object.keys(deletedSessionsRef.current);
       const removedField = removed.length ? { removedSessionIds: removed } : {};
       if (hostSupportsStatePatchRef.current && hostHasStateRef.current) {
         sendRef.current({
@@ -3864,9 +3942,12 @@ export function App() {
       wroteAtRef.current = Date.parse(payload.savedAt ?? "") || Date.now();
       localCacheNeedsSeedRef.current = false;
       remember(sessions, allIds);
-      void saveStatePatch(localPayload, allIds).finally(() => {
+      // The mirror must not wait behind the async IndexedDB/storage write: pagehide and
+      // an immediate refresh can unload before those promises settle, and losing the
+      // deletion patch would let a pre-deletion mirror resurrect the session.
+      sendMirror(payload, changed, allIds);
+      void saveStatePatch(localPayload, allIds).then(() => {
         localCacheSessionIdsRef.current = new Set(allIds);
-        sendMirror(payload, changed, allIds);
       });
       persistDigest.current = digest;
       persistSettingsDigest.current = settingsDigest;
@@ -3882,9 +3963,9 @@ export function App() {
       const payload = buildPayload(changed);
       const localPayload = localEditsFor(changed, payload);
       remember(sessions, allIds);
-      void saveStatePatch(localPayload, allIds).finally(() => {
+      sendMirror(payload, changed, allIds);
+      void saveStatePatch(localPayload, allIds).then(() => {
         localCacheSessionIdsRef.current = new Set(allIds);
-        sendMirror(payload, changed, allIds);
       });
     };
     persistFlush.current = write;
@@ -3912,6 +3993,7 @@ export function App() {
     drawerWidth,
     sessions,
     queues,
+    deletedSessions,
     contextUsageBySession,
   ]);
 
@@ -5185,7 +5267,7 @@ export function App() {
   const deleteSession = (id: string) => {
     const doomed = sessionsRef.current.find((session) => session.id === id);
     if (doomed?.feishuMain) return;
-    removedSessionIdsRef.current.add(id);
+    updateDeletedSessions(pruneDeletedSessions({ ...deletedSessionsRef.current, [id]: new Date().toISOString() }));
     const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === id);
     if (binding) {
       const currentData = connectorsDataRef.current;

@@ -558,3 +558,199 @@ func TestPatchUpdatesOnlyChangedSessions(t *testing.T) {
 		t.Fatal("archiving through a patch overwrote the body file")
 	}
 }
+
+func TestDeletedSessionsTombstoneRemovesAndStaysDeleted(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	old := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	initial := map[string]any{
+		"version": 1,
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": old, "messages": []any{map[string]any{"id": "m-a"}}},
+			map[string]any{"id": "b", "updatedAt": old, "messages": []any{map[string]any{"id": "m-b"}}},
+		},
+	}
+	if err := Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	deletedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	patch := map[string]any{
+		"patch":           true,
+		"savedAt":         deletedAt,
+		"deletedSessions": map[string]any{"a": deletedAt},
+		"sessionOrder":    []any{"b"},
+		"sessions":        []any{},
+	}
+	if err := Save(patch); err != nil {
+		t.Fatal(err)
+	}
+	index := readIndex(t, filepath.Join(home, ".opensider", "ui-state.json"))
+	if len(sessionList(index["sessions"])) != 1 || str(sessionList(index["sessions"])[0]["id"]) != "b" {
+		t.Fatalf("tombstoned session survived: %v", index["sessions"])
+	}
+	if _, err := os.Stat(filepath.Join(home, ".opensider", "sessions", "a.json")); !os.IsNotExist(err) {
+		t.Fatal("tombstoned session body file was left behind")
+	}
+	if _, ok := index["deletedSessions"].(map[string]any)["a"]; !ok {
+		t.Fatal("tombstone was not persisted")
+	}
+
+	// A stale panel that still holds the deleted session must not resurrect it.
+	stale := map[string]any{
+		"patch":        true,
+		"savedAt":      time.Now().UTC().Format(time.RFC3339),
+		"sessionOrder": []any{"b", "a"},
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": old, "messages": []any{map[string]any{"id": "m-a"}}},
+		},
+	}
+	if err := Save(stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".opensider", "sessions", "a.json")); !os.IsNotExist(err) {
+		t.Fatal("stale panel resurrected a tombstoned session")
+	}
+	if items := sessionList(readIndex(t, filepath.Join(home, ".opensider", "ui-state.json"))["sessions"]); len(items) != 1 {
+		t.Fatalf("sessions after stale patch = %d", len(items))
+	}
+}
+
+func TestDeletedSessionRecreatedAfterTombstoneSurvives(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	deletedAt := time.Now().Add(-time.Minute).UTC()
+	old := deletedAt.Add(-time.Hour).UTC().Format(time.RFC3339)
+	initial := map[string]any{
+		"version": 1,
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": old, "messages": []any{map[string]any{"id": "m-old"}}},
+		},
+	}
+	if err := Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(map[string]any{
+		"patch":           true,
+		"savedAt":         deletedAt.Format(time.RFC3339),
+		"deletedSessions": map[string]any{"a": deletedAt.Format(time.RFC3339Nano)},
+		"sessionOrder":    []any{},
+		"sessions":        []any{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recreatedAt := deletedAt.Add(30 * time.Second).UTC().Format(time.RFC3339)
+	if err := Save(map[string]any{
+		"patch":        true,
+		"savedAt":      recreatedAt,
+		"sessionOrder": []any{"a"},
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": recreatedAt, "messages": []any{map[string]any{"id": "m-new"}}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := LoadMap()
+	if !ok {
+		t.Fatal("missing state")
+	}
+	items := sessionList(got["sessions"])
+	if len(items) != 1 || str(items[0]["id"]) != "a" {
+		t.Fatalf("recreated session missing: %v", items)
+	}
+	if messages := items[0]["messages"].([]any); len(messages) != 1 || str(messages[0].(map[string]any)["id"]) != "m-new" {
+		t.Fatalf("recreated body wrong: %v", messages)
+	}
+}
+
+func TestRemovedSessionIdsPersistsTombstoneAgainstStaleReplay(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	old := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	initial := map[string]any{
+		"version": 1,
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": old, "messages": []any{map[string]any{"id": "m-a"}}},
+		},
+	}
+	if err := Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(map[string]any{
+		"savedAt":           time.Now().UTC().Format(time.RFC3339),
+		"removedSessionIds": []any{"a"},
+		"sessions":          []any{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	index := readIndex(t, filepath.Join(home, ".opensider", "ui-state.json"))
+	if len(sessionList(index["sessions"])) != 0 {
+		t.Fatalf("removed session still indexed: %v", index["sessions"])
+	}
+	if _, ok := index["deletedSessions"].(map[string]any)["a"]; !ok {
+		t.Fatal("removedSessionIds did not persist a tombstone")
+	}
+	// An older full-state replay still carrying the session must not bring it back.
+	if err := Save(map[string]any{
+		"savedAt": time.Now().UTC().Format(time.RFC3339),
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": old, "messages": []any{map[string]any{"id": "m-a"}}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if items := sessionList(readIndex(t, filepath.Join(home, ".opensider", "ui-state.json"))["sessions"]); len(items) != 0 {
+		t.Fatalf("stale full state resurrected removed session: %v", items)
+	}
+}
+
+func TestRecoveredSessionsSkipTombstonedEntries(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	old := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	deletedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := Save(map[string]any{
+		"version": 1,
+		"savedAt": deletedAt,
+		"deletedSessions": map[string]any{
+			"recovered": deletedAt,
+		},
+		"sessions": []any{
+			map[string]any{"id": "alive", "updatedAt": old, "messages": []any{map[string]any{"id": "m"}}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recovery := map[string]any{
+		"savedAt": time.Now().UTC().Format(time.RFC3339),
+		"sessions": []any{
+			map[string]any{"id": "recovered", "updatedAt": old, "messages": []any{map[string]any{"id": "r"}}},
+		},
+	}
+	raw, _ := json.Marshal(recovery)
+	if err := os.WriteFile(filepath.Join(home, ".opensider", "recovered-sessions.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := LoadMap()
+	if !ok {
+		t.Fatal("missing state")
+	}
+	for _, session := range sessionList(got["sessions"]) {
+		if str(session["id"]) == "recovered" {
+			t.Fatal("tombstoned recovery entry was resurrected")
+		}
+	}
+}
+
+func TestPruneTombstonesDropsExpiredGraves(t *testing.T) {
+	now := time.Now()
+	pruned := pruneTombstones(map[string]time.Time{
+		"fresh": now.Add(-time.Hour),
+		"stale": now.Add(-31 * 24 * time.Hour),
+	})
+	if _, ok := pruned["fresh"]; !ok {
+		t.Fatal("fresh tombstone was pruned")
+	}
+	if _, ok := pruned["stale"]; ok {
+		t.Fatal("expired tombstone was retained")
+	}
+}

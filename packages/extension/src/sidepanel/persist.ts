@@ -12,6 +12,7 @@ import { normalizeOptionMemory, type AgentOptionMemory } from "./agent-option-me
 import { isPlaceholderTitle } from "./title";
 import { readStateCache, writeStateCachePatch } from "./state-cache";
 import { omitFeishuGroupWelcome } from "./feishu-welcome";
+import { filterBuriedSessions, pruneDeletedSessions, type DeletedSessions } from "./session-tombstones";
 
 export const STATE_KEY = "opensider/state";
 
@@ -139,6 +140,8 @@ export type PersistedState = {
   queues?: Record<string, QueuedMessage[]>;
   /** Last agent-reported context usage per local session id. */
   contextUsageBySession?: Record<string, ContextUsage>;
+  /** Deleted session tombstones: id → ISO deletion time (pruned after 30 days). */
+  deletedSessions?: DeletedSessions;
   sessions: Array<Omit<Session, "messages"> & { messages: StoredMessage[] }>;
 };
 
@@ -445,6 +448,7 @@ export type LoadedState = {
   drawerPinned: boolean;
   sessionDrawerWidth: number;
   sessions: Session[];
+  deletedSessions: DeletedSessions;
   queues: Record<string, QueuedMessage[]>;
   contextUsageBySession: Record<string, ContextUsage>;
 };
@@ -496,6 +500,7 @@ function emptyLoaded(savedAt?: string): LoadedState {
     drawerPinned: false,
     sessionDrawerWidth: SESSION_DRAWER_DEFAULT,
     sessions: [],
+    deletedSessions: {},
     queues: {},
     contextUsageBySession: {},
   };
@@ -550,7 +555,8 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     legacyByProvider: data.agentOptionByProvider,
     selectedModelByProvider,
   });
-  const sessions = data.sessions
+  const deletedSessions = pruneDeletedSessions(data.deletedSessions);
+  const sessions = filterBuriedSessions(data.sessions, deletedSessions)
     .map(hydrateSession)
     .map((session) => (selectedProviderId ? migrateSessionBindings(session, selectedProviderId) : session))
     .map((session) => {
@@ -597,6 +603,7 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     drawerPinned: data.drawerPinned !== undefined ? data.drawerPinned === true : data.sessionsOpen === true,
     sessionDrawerWidth: clampSessionDrawerWidth(data.sessionDrawerWidth ?? SESSION_DRAWER_DEFAULT),
     sessions,
+    deletedSessions,
     queues: hydrateQueues(data.queues, sessions),
     contextUsageBySession,
   };
@@ -625,9 +632,11 @@ export function toPersistedState(state: {
   drawerPinned: boolean;
   sessionDrawerWidth: number;
   sessions: Session[];
+  deletedSessions?: DeletedSessions;
   queues: Record<string, QueuedMessage[]>;
   contextUsageBySession?: Record<string, ContextUsage>;
 }): PersistedState {
+  const deletedSessions = pruneDeletedSessions(state.deletedSessions);
   return {
     version: 1,
     savedAt: new Date().toISOString(),
@@ -647,6 +656,7 @@ export function toPersistedState(state: {
     ...(state.contextUsageBySession && Object.keys(state.contextUsageBySession).length
       ? { contextUsageBySession: state.contextUsageBySession }
       : {}),
+    ...(Object.keys(deletedSessions).length ? { deletedSessions } : {}),
     sessions: state.sessions.map(serializeSession),
   };
 }
