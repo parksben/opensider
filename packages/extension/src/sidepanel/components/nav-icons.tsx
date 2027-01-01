@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 
 export type NavIconProps = { size?: number; className?: string; style?: CSSProperties };
 
-/** Two-tone navigation rail icons from iconfont: #45168322, #45168326, #45168319, #45168717, #45168739, #45168372. */
+/** Two-tone navigation rail icons; Connectors / Group chats follow Lucide unplug / messages-square. */
 
 export function SessionsNavIcon({ size = 28, className, style }: NavIconProps) {
   return (
@@ -33,9 +33,25 @@ export function QuicksNavIcon({ size = 28, className, style }: NavIconProps) {
 export function ConnectorsNavIcon({ size = 28, className, style }: NavIconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 1024 1024" className={className} style={style} aria-hidden="true" focusable="false">
-      <g transform="rotate(45 512 512)">
-        <path d="M682.666667 181.333333a32 32 0 0 1 32 32v96H810.666667a32 32 0 0 1 32 32v122.837334a250.538667 250.538667 0 0 1-175.829334 239.018666l-39.168 117.589334a32 32 0 0 1-30.336 21.888h-170.666666a32.042667 32.042667 0 0 1-30.378667-21.888l-39.210667-117.589334a250.453333 250.453333 0 0 1-175.744-239.018666V341.333333A32 32 0 0 1 213.333333 309.333333h96V213.333333a32 32 0 0 1 64 0v96h277.333334V213.333333a32 32 0 0 1 32-32z m-232.96 597.333334h124.544l21.333333-64H428.373333l21.333334 64z m-204.373334-314.496c0 46.165333 17.109333 90.538667 47.829334 124.714666l6.826666 7.168c34.944 34.986667 82.346667 54.613333 131.84 54.613334h160.341334a186.496 186.496 0 0 0 186.496-186.496V373.333333H245.333333v90.837334z" fill="currentColor" />
-        <path d="M576 522.666667a32 32 0 0 1 0 64h-128a32 32 0 0 1 0-64h128z" fill="var(--brass)" />
+      <g transform="scale(42.666667)" fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m19 5 3-3" stroke="currentColor" strokeWidth="1.75" />
+        <path d="m2 22 3-3" stroke="currentColor" strokeWidth="1.75" />
+        <path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" stroke="currentColor" strokeWidth="1.75" />
+        <path d="M7.5 13.5 10 11" stroke="var(--brass)" strokeWidth="1.45" />
+        <path d="M10.5 16.5 13 14" stroke="var(--brass)" strokeWidth="1.45" />
+        <path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z" stroke="currentColor" strokeWidth="1.75" />
+      </g>
+    </svg>
+  );
+}
+
+export function GroupChatsNavIcon({ size = 28, className, style }: NavIconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 1024 1024" className={className} style={style} aria-hidden="true" focusable="false">
+      <g transform="scale(42.666667)" fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" stroke="currentColor" strokeWidth="1.75" />
+        <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" stroke="currentColor" strokeWidth="1.75" />
+        <path d="M6.3 6.2h4.8M6.3 9.1h2.8" stroke="var(--brass)" strokeWidth="1.4" />
       </g>
     </svg>
   );

@@ -3,12 +3,12 @@ import { ArrowRightToLine, PictureInPicture2 } from "lucide-react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import type { MainTab } from "../persist";
-import { FeishuIcon } from "./brand-icons";
 import { IconButton } from "./IconButton";
 import {
   AgentNavIcon,
   ConnectorsNavIcon,
   CronsNavIcon,
+  GroupChatsNavIcon,
   QuicksNavIcon,
   SessionsNavIcon,
   SettingsNavIcon,
@@ -17,10 +17,10 @@ import {
 
 const ITEMS: Array<{ id: MainTab; label: MessageKey; icon: ComponentType<NavIconProps> }> = [
   { id: "sessions", label: "drawerTabSessions", icon: SessionsNavIcon },
+  { id: "agent", label: "navAgent", icon: AgentNavIcon },
   { id: "crons", label: "navCrons", icon: CronsNavIcon },
   { id: "quicks", label: "navQuicks", icon: QuicksNavIcon },
   { id: "connectors", label: "navConnectors", icon: ConnectorsNavIcon },
-  { id: "agent", label: "navAgent", icon: AgentNavIcon },
   { id: "settings", label: "drawerTabSettings", icon: SettingsNavIcon },
 ];
 
@@ -46,6 +46,13 @@ export function NavRail({
   onToggleDetached?: () => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
+  const entries = [
+    ...ITEMS.filter((item) => item.id !== "settings"),
+    ...(showFeishuGroups
+      ? [{ id: "feishuGroups" as const, label: "connectorsGroups" as const, icon: GroupChatsNavIcon }]
+      : []),
+    ...ITEMS.filter((item) => item.id === "settings"),
+  ];
   return (
     <nav
       aria-label="OpenSider"
@@ -64,7 +71,7 @@ export function NavRail({
           </IconButton>
         </div>
       ) : null}
-      {ITEMS.map((item) => {
+      {entries.map((item) => {
         const Icon = item.icon;
         const active = activeTab === item.id;
         const settingsUpdate = item.id === "settings" && updateAvailable;
@@ -96,22 +103,6 @@ export function NavRail({
           </IconButton>
         );
       })}
-      {showFeishuGroups ? (
-        <>
-          <div aria-hidden className="my-1 h-px w-6 shrink-0 bg-[var(--line)]" />
-          <IconButton
-            label={label("connectorsGroups")}
-            side="left"
-            aria-current={activeTab === "feishuGroups" ? "page" : undefined}
-            onClick={() => onSelect("feishuGroups")}
-            className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-              activeTab === "feishuGroups" ? "bg-[var(--hover-strong)]" : ""
-            }`}
-          >
-            <FeishuIcon size={18} className="shrink-0" />
-          </IconButton>
-        </>
-      ) : null}
     </nav>
   );
 }

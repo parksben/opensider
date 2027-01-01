@@ -105,8 +105,9 @@ const ipcServer = net.createServer((socket) => {
         socket.write(`${JSON.stringify({ type: "response", id: request.id, ok: true })}\n`);
         continue;
       }
+      const data = request.event === "status" ? { version: "dev", startedAt: Date.now() } : {};
       socket.write(
-        `${JSON.stringify({ type: "response", id: request.id, ok: true, data: {} })}\n`,
+        `${JSON.stringify({ type: "response", id: request.id, ok: true, data })}\n`,
       );
     }
   });
@@ -174,6 +175,26 @@ try {
   await panel.goto(`chrome-extension://${extensionId}/src/sidepanel/index.html`);
   const groupsButton = panel.getByRole("button", { name: "Group chat settings" });
   await groupsButton.waitFor({ state: "visible", timeout: 30_000 });
+  const navInfo = await panel.locator('nav[aria-label="OpenSider"]').evaluate((nav) => {
+    const buttons = [...nav.querySelectorAll(":scope > button")];
+    return {
+      labels: buttons.map((button) => button.getAttribute("aria-label") ?? ""),
+      divider: nav.querySelectorAll(':scope > div[aria-hidden][class*="h-px"]').length,
+      groupHtml: buttons.find((button) => button.getAttribute("aria-label") === "Group chat settings")?.innerHTML ?? "",
+      connectorHtml: buttons.find((button) => button.getAttribute("aria-label") === "Connectors")?.innerHTML ?? "",
+    };
+  });
+  const settingsIndex = navInfo.labels.findIndex((label) => /Settings/.test(label));
+  ok(
+    "Agents is the second nav entry and group settings sits directly above Settings",
+    navInfo.labels[0] === "Sessions" &&
+      navInfo.labels[1] === "Agents" &&
+      settingsIndex > 1 &&
+      navInfo.labels[settingsIndex - 1] === "Group chat settings",
+    JSON.stringify(navInfo.labels),
+  );
+  ok("group settings has no divider and uses the message-bubble icon", navInfo.divider === 0 && navInfo.groupHtml.includes("var(--brass)") && !navInfo.groupHtml.includes("#3370FF"));
+  ok("connectors uses the two-tone unplug icon", navInfo.connectorHtml.includes("var(--brass)") && navInfo.connectorHtml.includes("m19 5 3-3"));
   await groupsButton.click();
 
   const cardOrder = () =>
